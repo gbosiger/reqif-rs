@@ -1,0 +1,12 @@
+mod alternative_id;
+mod content;
+mod datatype_definition;
+mod header;
+mod identifiable;
+mod relation_group;
+mod root;
+mod spec_object;
+mod spec_relation;
+mod spec_type;
+mod specification;
+mod tool_extension;

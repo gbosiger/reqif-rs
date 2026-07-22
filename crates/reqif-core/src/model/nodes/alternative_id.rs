@@ -1,0 +1,18 @@
+use crate::model::spec::*;
+use crate::model::{ReqIfAttributeKind, ReqIfNodeKind, ReqIfValueKind};
+
+pub struct ReqIfAlternativeId;
+
+impl ReqIfNodeSpec for ReqIfAlternativeId {
+    const KIND: ReqIfNodeKind = ReqIfNodeKind::AlternativeId;
+    const ASSOCIATION_SPECS: &'static [ReqIfAssociationSpec] = &[ReqIfAssociationSpec {
+        kind: ReqIfNodeKind::Identifiable,
+        association_type: ReqIfAssociationType::Reference,
+        cardinality: ReqIfCardinality::Required,
+    }];
+    const ATTRIBUTE_SPECS: &'static [ReqIfAttributeSpec] = &[ReqIfAttributeSpec {
+        kind: ReqIfAttributeKind::Identifier,
+        cardinality: ReqIfCardinality::Required,
+        datatype: ReqIfValueKind::String,
+    }];
+}
