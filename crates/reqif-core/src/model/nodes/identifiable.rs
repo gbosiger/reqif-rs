@@ -3,7 +3,7 @@ use crate::model::{ReqIfAttributeKind, ReqIfNodeKind, ReqIfValueKind};
 
 pub struct ReqIfIdentifiable;
 
-impl ReqIfNodeSpec for ReqIfIdentifiable {
+impl ReqIfNodeSpecDefinition for ReqIfIdentifiable {
     const KIND: ReqIfNodeKind = ReqIfNodeKind::Identifiable;
     const ASSOCIATION_SPECS: &'static [ReqIfAssociationSpec] = &[ReqIfAssociationSpec {
         kind: ReqIfNodeKind::AlternativeId,

@@ -3,7 +3,7 @@ use crate::model::{ReqIfAttributeKind, ReqIfNodeKind, ReqIfValueKind};
 
 pub struct ReqIfHeader;
 
-impl ReqIfNodeSpec for ReqIfHeader {
+impl ReqIfNodeSpecDefinition for ReqIfHeader {
     const KIND: ReqIfNodeKind = ReqIfNodeKind::Header;
     const ASSOCIATION_SPECS: &'static [ReqIfAssociationSpec] = &[ReqIfAssociationSpec {
         kind: ReqIfNodeKind::Root,
