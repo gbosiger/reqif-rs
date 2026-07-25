@@ -1,9 +1,10 @@
-use crate::model::ReqIfAttributeKind;
-use crate::model::ReqIfNodeKind;
+use crate::model::defs::ReqIfAttributeKind;
+use crate::model::defs::ReqIfNodeKind;
+use crate::model::spec::ReqIfNodeSpec;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReqIfLocationData {
-    stack: Vec<ReqIfNodeKind>,
+    stack: Vec<ReqIfNodeSpec>,
     current_attr: Option<ReqIfAttributeKind>,
 }
 

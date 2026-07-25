@@ -1,5 +1,5 @@
+use crate::model::defs::{ReqIfAttributeKind, ReqIfNodeKind, ReqIfValueKind};
 use crate::model::spec::*;
-use crate::model::{ReqIfAttributeKind, ReqIfNodeKind, ReqIfValueKind};
 
 pub struct ReqIfAlternativeId;
 

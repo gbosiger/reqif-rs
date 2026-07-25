@@ -1,4 +1,4 @@
-use crate::model::ReqIfNodeKind;
+use crate::model::defs::ReqIfNodeKind;
 use crate::model::spec::*;
 
 pub struct ReqIfDatatypeDefinition;

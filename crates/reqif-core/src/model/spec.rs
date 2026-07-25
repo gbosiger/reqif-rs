@@ -84,6 +84,8 @@ impl ReqIfNodeSpec {
     }
 
     pub fn can_move_to(&self, target: ReqIfNodeKind) -> bool {
-        self.association_to(target).is_some()
+        self.associations
+            .iter()
+            .any(|association| association.kind == target)
     }
 }
