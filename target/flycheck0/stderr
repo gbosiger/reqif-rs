@@ -1,2 +1,0 @@
-warning: /home/gebo/Projects/rust/cargo-reqif2/Cargo.toml: unused manifest key: workspace.package.name
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
