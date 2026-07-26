@@ -87,6 +87,12 @@ impl ReqIfLocation {
         }
     }
 
+    pub fn fork_and_move_to(&self, target: ReqIfNodeKind) -> Result<Self, ReqIfLocationError> {
+        let mut new_location = self.clone();
+        new_location.move_to(target)?;
+        Ok(new_location)
+    }
+
     pub fn back(&mut self) -> Result<(), ReqIfLocationError> {
         match self.data.last_node().kind {
             ReqIfNodeKind::Root => Err(ReqIfLocationError::CannotMoveBackFromRoot),
@@ -136,5 +142,13 @@ mod tests {
         assert_eq!(location.kind(), ReqIfNodeKind::Header);
         assert!(location.back().is_ok());
         assert_eq!(location.kind(), ReqIfNodeKind::Root);
+    }
+
+    #[test]
+    fn fork_and_move_to() {
+        let location = ReqIfLocation::new();
+        let new_location = location.fork_and_move_to(ReqIfNodeKind::Header).unwrap();
+        assert_eq!(new_location.kind(), ReqIfNodeKind::Header);
+        assert_eq!(location.kind(), ReqIfNodeKind::Root); // Original location remains unchanged
     }
 }
