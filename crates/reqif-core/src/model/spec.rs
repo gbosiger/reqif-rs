@@ -56,6 +56,7 @@ pub struct ReqIfAssociationSpec {
 
 pub trait ReqIfNodeSpecDefinition {
     const KIND: ReqIfNodeKind;
+    const ABSTRACTS: &'static [ReqIfAbstractKind] = &[];
     const ASSOCIATION_SPECS: &'static [ReqIfAssociationSpec];
     const ATTRIBUTE_SPECS: &'static [ReqIfAttributeSpec];
 }
@@ -63,6 +64,7 @@ pub trait ReqIfNodeSpecDefinition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ReqIfNodeSpec {
     pub kind: ReqIfNodeKind,
+    pub abstracts: &'static [ReqIfAbstractKind],
     pub associations: &'static [ReqIfAssociationSpec],
     pub attributes: &'static [ReqIfAttributeSpec],
 }
@@ -71,21 +73,9 @@ impl ReqIfNodeSpec {
     pub const fn of<T: ReqIfNodeSpecDefinition>() -> Self {
         Self {
             kind: T::KIND,
+            abstracts: T::ABSTRACTS,
             associations: T::ASSOCIATION_SPECS,
             attributes: T::ATTRIBUTE_SPECS,
         }
-    }
-
-    pub fn association_to(&self, target: ReqIfNodeKind) -> Option<ReqIfAssociationSpec> {
-        self.associations
-            .iter()
-            .find(|association| association.kind == target)
-            .copied()
-    }
-
-    pub fn supports_attr(&self, attr: ReqIfAttributeKind) -> bool {
-        self.attributes
-            .iter()
-            .any(|attribute| attribute.kind == attr)
     }
 }

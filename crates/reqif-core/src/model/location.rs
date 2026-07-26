@@ -50,12 +50,20 @@ impl ReqIfLocation {
         self.data.last_node().attributes
     }
 
-    pub fn supports_association_to(&self, node: ReqIfNodeKind) -> bool {
-        self.data.last_node().association_to(node).is_some()
+    pub fn supports_association(&self, node: ReqIfNodeKind) -> bool {
+        self.data
+            .last_node()
+            .associations
+            .iter()
+            .any(|association| association.kind == node)
     }
 
     pub fn supports_attribute(&self, attr: ReqIfAttributeKind) -> bool {
-        self.data.last_node().supports_attr(attr)
+        self.data
+            .last_node()
+            .attributes
+            .iter()
+            .any(|attribute| attribute.kind == attr)
     }
 
     pub fn move_to(&mut self, target: ReqIfNodeKind) -> Result<(), ReqIfLocationError> {
@@ -112,6 +120,13 @@ mod tests {
         let location = ReqIfLocation::new();
         assert!(location.supports_attribute(ReqIfAttributeKind::Lang));
         assert!(!location.supports_attribute(ReqIfAttributeKind::LongName));
+    }
+
+    #[test]
+    fn test_supports_association() {
+        let location = ReqIfLocation::new();
+        assert!(location.supports_association(ReqIfNodeKind::Header));
+        assert!(!location.supports_association(ReqIfNodeKind::SpecObject));
     }
 
     #[test]

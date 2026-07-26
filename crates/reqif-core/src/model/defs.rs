@@ -15,6 +15,15 @@ pub enum ReqIfNodeKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReqIfAbstractKind {
+    Identifiable,
+    SpecObject,
+    SpecRelation,
+    SpecType,
+    Specification,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReqIfAttributeKind {
     Description,
     Identifier,
