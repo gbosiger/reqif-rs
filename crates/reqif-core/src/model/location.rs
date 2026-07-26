@@ -1,47 +1,26 @@
-use crate::model::defs::ReqIfAttributeKind;
-use crate::model::defs::ReqIfNodeKind;
-use crate::model::spec::ReqIfNodeSpec;
+use crate::model::defs::*;
+use crate::model::nodes::ReqIfRoot;
+use crate::model::spec::{ReqIfAssociationType, ReqIfAttributeSpec, ReqIfNodeSpec};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReqIfLocationError {
+    InvalidAssociation {
+        from: ReqIfNodeKind,
+        to: ReqIfNodeKind,
+    },
+    CannotMoveBackFromRoot,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ReqIfLocationData {
+struct ReqIfLocationData {
     stack: Vec<ReqIfNodeSpec>,
-    current_attr: Option<ReqIfAttributeKind>,
 }
 
 impl ReqIfLocationData {
-    pub(crate) fn new_root() -> Self {
-        Self {
-            stack: vec![ReqIfNodeKind::Root],
-            current_attr: None,
-        }
-    }
-
-    pub(crate) fn kind(&self) -> ReqIfNodeKind {
-        *self.stack.last().expect("Stack is empty")
-    }
-
-    pub(crate) fn current_path(&self) -> &[ReqIfNodeKind] {
-        &self.stack
-    }
-
-    pub(crate) fn current_attribute(&self) -> Option<ReqIfAttributeKind> {
-        self.current_attr
-    }
-
-    pub(crate) fn clear_attribute(&mut self) {
-        self.current_attr = None;
-    }
-
-    pub(crate) fn set_attribute(&mut self, attribute: ReqIfAttributeKind) {
-        self.current_attr = Some(attribute);
-    }
-
-    pub(crate) fn push(&mut self, target: ReqIfNodeKind) {
-        self.stack.push(target);
-    }
-
-    pub(crate) fn pop(&mut self) -> Option<ReqIfNodeKind> {
-        self.stack.pop()
+    fn last_node(&self) -> &ReqIfNodeSpec {
+        self.stack
+            .last()
+            .expect("Location stack should never be empty")
     }
 }
 
@@ -53,19 +32,94 @@ pub struct ReqIfLocation {
 impl ReqIfLocation {
     pub fn new() -> Self {
         Self {
-            data: ReqIfLocationData::new_root(),
+            data: ReqIfLocationData {
+                stack: vec![ReqIfNodeSpec::of::<ReqIfRoot>()],
+            },
         }
     }
 
     pub fn kind(&self) -> ReqIfNodeKind {
-        self.data.kind()
+        self.data.last_node().kind
     }
 
-    pub fn current_path(&self) -> &[ReqIfNodeKind] {
-        self.data.current_path()
+    pub fn current_path(&self) -> &[ReqIfNodeSpec] {
+        self.data.stack.as_slice()
     }
 
-    pub fn current_attribute(&self) -> Option<ReqIfAttributeKind> {
-        self.data.current_attribute()
+    pub fn attributes(&self) -> &[ReqIfAttributeSpec] {
+        self.data.last_node().attributes
+    }
+
+    pub fn supports_association_to(&self, node: ReqIfNodeKind) -> bool {
+        self.data.last_node().association_to(node).is_some()
+    }
+
+    pub fn supports_attribute(&self, attr: ReqIfAttributeKind) -> bool {
+        self.data.last_node().supports_attr(attr)
+    }
+
+    pub fn move_to(&mut self, target: ReqIfNodeKind) -> Result<(), ReqIfLocationError> {
+        match self
+            .data
+            .last_node()
+            .associations
+            .iter()
+            .find(|association| {
+                association.kind == target
+                    && association.association_type == ReqIfAssociationType::Composite
+            }) {
+            Some(_) => {
+                self.data.stack.push(target.into());
+                Ok(())
+            }
+            None => Err(ReqIfLocationError::InvalidAssociation {
+                from: self.kind(),
+                to: target,
+            }),
+        }
+    }
+
+    pub fn back(&mut self) -> Result<(), ReqIfLocationError> {
+        match self.data.last_node().kind {
+            ReqIfNodeKind::Root => Err(ReqIfLocationError::CannotMoveBackFromRoot),
+            _ => {
+                self.data.stack.pop();
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Default for ReqIfLocation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_location_initialization() {
+        let location = ReqIfLocation::default();
+        assert_eq!(location.kind(), ReqIfNodeKind::Root);
+        assert_eq!(location.current_path().len(), 1);
+    }
+
+    #[test]
+    fn test_supports_attribute() {
+        let location = ReqIfLocation::new();
+        assert!(location.supports_attribute(ReqIfAttributeKind::Lang));
+        assert!(!location.supports_attribute(ReqIfAttributeKind::LongName));
+    }
+
+    #[test]
+    fn test_move_to_and_back() {
+        let mut location = ReqIfLocation::new();
+        assert!(location.move_to(ReqIfNodeKind::Header).is_ok());
+        assert_eq!(location.kind(), ReqIfNodeKind::Header);
+        assert!(location.back().is_ok());
+        assert_eq!(location.kind(), ReqIfNodeKind::Root);
     }
 }

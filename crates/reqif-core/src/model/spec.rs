@@ -1,4 +1,4 @@
-use crate::model::{ReqIfAttributeKind, ReqIfNodeKind, ReqIfValueKind};
+use crate::model::defs::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReqIfCardinality {
@@ -83,9 +83,9 @@ impl ReqIfNodeSpec {
             .copied()
     }
 
-    pub fn can_move_to(&self, target: ReqIfNodeKind) -> bool {
-        self.associations
+    pub fn supports_attr(&self, attr: ReqIfAttributeKind) -> bool {
+        self.attributes
             .iter()
-            .any(|association| association.kind == target)
+            .any(|attribute| attribute.kind == attr)
     }
 }

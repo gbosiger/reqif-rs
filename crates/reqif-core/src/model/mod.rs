@@ -1,5 +1,5 @@
-mod defs;
-mod location;
+pub mod defs;
+pub mod location;
 pub mod nodes;
 pub mod spec;
 

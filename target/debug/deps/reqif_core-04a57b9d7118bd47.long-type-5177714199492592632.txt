@@ -1,0 +1,1 @@
+std::iter::MapWhile<std::slice::Iter<'_, model::spec::ReqIfAssociationSpec>, {closure@crates/reqif-core/src/model/location.rs:71:24: 71:35}>
