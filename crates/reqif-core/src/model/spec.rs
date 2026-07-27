@@ -62,7 +62,7 @@ pub trait ReqIfNodeSpecDefinition {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ReqIfNodeSpec {
+pub(crate) struct ReqIfNodeSpec {
     pub kind: ReqIfNodeKind,
     pub abstracts: &'static [ReqIfAbstractKind],
     pub associations: &'static [ReqIfAssociationSpec],

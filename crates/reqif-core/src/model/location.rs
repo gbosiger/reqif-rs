@@ -42,8 +42,12 @@ impl ReqIfLocation {
         self.data.last_node().kind
     }
 
-    pub fn current_path(&self) -> &[ReqIfNodeSpec] {
-        self.data.stack.as_slice()
+    pub fn current_path(&self) -> Vec<ReqIfNodeKind> {
+        self.data
+            .stack
+            .iter()
+            .map(|node| node.kind)
+            .collect::<Vec<_>>()
     }
 
     pub fn attributes(&self) -> &[ReqIfAttributeSpec] {
