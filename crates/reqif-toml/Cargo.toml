@@ -1,0 +1,8 @@
+[package]
+name = "reqif-toml"
+version = { workspace = true }
+edition = { workspace = true }
+authors = { workspace = true }
+
+[dependencies]
+toml_parser = "1"
