@@ -1,7 +1,6 @@
-pub mod defs;
-pub mod location;
+pub mod kinds;
 pub mod nodes;
-pub mod spec;
+pub mod schema;
 
 pub const REQIF_SPEC_VERSION: &str = "1.2";
 

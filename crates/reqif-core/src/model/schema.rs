@@ -1,4 +1,4 @@
-use crate::model::defs::*;
+use crate::model::kinds::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReqIfCardinality {
@@ -54,7 +54,7 @@ pub struct ReqIfAssociationSpec {
     pub cardinality: ReqIfCardinality,
 }
 
-pub trait ReqIfNodeSpecDefinition {
+pub trait NodeSpecDefinition {
     const KIND: ReqIfNodeKind;
     const ABSTRACTS: &'static [ReqIfAbstractKind] = &[];
     const ASSOCIATION_SPECS: &'static [ReqIfAssociationSpec];
@@ -62,15 +62,15 @@ pub trait ReqIfNodeSpecDefinition {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct ReqIfNodeSpec {
+pub(crate) struct NodeSpec {
     pub kind: ReqIfNodeKind,
     pub abstracts: &'static [ReqIfAbstractKind],
     pub associations: &'static [ReqIfAssociationSpec],
     pub attributes: &'static [ReqIfAttributeSpec],
 }
 
-impl ReqIfNodeSpec {
-    pub const fn of<T: ReqIfNodeSpecDefinition>() -> Self {
+impl NodeSpec {
+    pub const fn of<T: NodeSpecDefinition>() -> Self {
         Self {
             kind: T::KIND,
             abstracts: T::ABSTRACTS,

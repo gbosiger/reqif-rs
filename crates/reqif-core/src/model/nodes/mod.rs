@@ -24,24 +24,24 @@ pub use spec_type::*;
 pub use specification::*;
 pub use tool_extension::*;
 
-use crate::model::defs::ReqIfNodeKind;
-use crate::model::spec::ReqIfNodeSpec;
+use crate::model::kinds::ReqIfNodeKind;
+use crate::model::schema::NodeSpec;
 
-impl From<ReqIfNodeKind> for ReqIfNodeSpec {
+impl From<ReqIfNodeKind> for NodeSpec {
     fn from(kind: ReqIfNodeKind) -> Self {
         match kind {
-            ReqIfNodeKind::Root => ReqIfNodeSpec::of::<ReqIfRoot>(),
-            ReqIfNodeKind::Header => ReqIfNodeSpec::of::<ReqIfHeader>(),
-            ReqIfNodeKind::Content => ReqIfNodeSpec::of::<ReqIfContent>(),
-            ReqIfNodeKind::ToolExtension => ReqIfNodeSpec::of::<ReqIfToolExtension>(),
-            ReqIfNodeKind::Identifiable => ReqIfNodeSpec::of::<ReqIfIdentifiable>(),
-            ReqIfNodeKind::AlternativeId => ReqIfNodeSpec::of::<ReqIfAlternativeId>(),
-            ReqIfNodeKind::SpecObject => ReqIfNodeSpec::of::<ReqIfSpecObject>(),
-            ReqIfNodeKind::SpecRelation => ReqIfNodeSpec::of::<ReqIfSpecRelation>(),
-            ReqIfNodeKind::SpecType => ReqIfNodeSpec::of::<ReqIfSpecType>(),
-            ReqIfNodeKind::Specification => ReqIfNodeSpec::of::<ReqIfSpecification>(),
-            ReqIfNodeKind::RelationGroup => ReqIfNodeSpec::of::<ReqIfRelationGroup>(),
-            ReqIfNodeKind::DatatypeDefinition => ReqIfNodeSpec::of::<ReqIfDatatypeDefinition>(),
+            ReqIfNodeKind::Root => NodeSpec::of::<ReqIfRoot>(),
+            ReqIfNodeKind::Header => NodeSpec::of::<ReqIfHeader>(),
+            ReqIfNodeKind::Content => NodeSpec::of::<ReqIfContent>(),
+            ReqIfNodeKind::ToolExtension => NodeSpec::of::<ReqIfToolExtension>(),
+            ReqIfNodeKind::Identifiable => NodeSpec::of::<ReqIfIdentifiable>(),
+            ReqIfNodeKind::AlternativeId => NodeSpec::of::<ReqIfAlternativeId>(),
+            ReqIfNodeKind::SpecObject => NodeSpec::of::<ReqIfSpecObject>(),
+            ReqIfNodeKind::SpecRelation => NodeSpec::of::<ReqIfSpecRelation>(),
+            ReqIfNodeKind::SpecType => NodeSpec::of::<ReqIfSpecType>(),
+            ReqIfNodeKind::Specification => NodeSpec::of::<ReqIfSpecification>(),
+            ReqIfNodeKind::RelationGroup => NodeSpec::of::<ReqIfRelationGroup>(),
+            ReqIfNodeKind::DatatypeDefinition => NodeSpec::of::<ReqIfDatatypeDefinition>(),
         }
     }
 }

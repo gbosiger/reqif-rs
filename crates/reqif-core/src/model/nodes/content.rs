@@ -1,9 +1,9 @@
-use crate::model::defs::ReqIfNodeKind;
-use crate::model::spec::*;
+use crate::model::kinds::ReqIfNodeKind;
+use crate::model::schema::*;
 
 pub struct ReqIfContent;
 
-impl ReqIfNodeSpecDefinition for ReqIfContent {
+impl NodeSpecDefinition for ReqIfContent {
     const KIND: ReqIfNodeKind = ReqIfNodeKind::Content;
     const ASSOCIATION_SPECS: &'static [ReqIfAssociationSpec] = &[
         ReqIfAssociationSpec {

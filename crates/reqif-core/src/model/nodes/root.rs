@@ -1,9 +1,9 @@
-use crate::model::defs::{ReqIfAttributeKind, ReqIfNodeKind, ReqIfValueKind};
-use crate::model::spec::*;
+use crate::model::kinds::{ReqIfAttributeKind, ReqIfNodeKind, ReqIfValueKind};
+use crate::model::schema::*;
 
 pub struct ReqIfRoot;
 
-impl ReqIfNodeSpecDefinition for ReqIfRoot {
+impl NodeSpecDefinition for ReqIfRoot {
     const KIND: ReqIfNodeKind = ReqIfNodeKind::Root;
     const ASSOCIATION_SPECS: &'static [ReqIfAssociationSpec] = &[
         ReqIfAssociationSpec {
