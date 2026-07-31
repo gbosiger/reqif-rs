@@ -149,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn fork_and_descend_to() {
+    fn test_fork_and_descend_to() {
         let cursor = SchemaCursor::new();
         let new_cursor = cursor.fork_and_descend_to(ReqIfNodeKind::Header).unwrap();
         assert_eq!(new_cursor.kind(), ReqIfNodeKind::Header);
