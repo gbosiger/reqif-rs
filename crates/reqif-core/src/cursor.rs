@@ -1,110 +1,116 @@
 use crate::model::kinds::*;
-use crate::model::nodes::ReqIfRoot;
-use crate::model::schema::{NodeSpec, ReqIfAssociationType, ReqIfAttributeSpec};
+use crate::model::schema::{NodeSpecDefinition, ReqIfAttributeSpec, SchemaEdge};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchemaCursorError {
     InvalidAssociation {
         from: ReqIfNodeKind,
+        role: ReqIfAssociationRole,
         to: ReqIfNodeKind,
     },
     CannotAscendFromRoot,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LocationData {
-    stack: Vec<NodeSpec>,
+/// The incoming role distinguishes paths with the same target class, such as
+/// XHTML's value and original value. Only the root has no incoming role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchemaLocation {
+    pub kind: ReqIfNodeKind,
+    pub role: Option<ReqIfAssociationRole>,
 }
 
-impl LocationData {
-    fn last_node(&self) -> &NodeSpec {
-        self.stack
-            .last()
-            .expect("Location stack should never be empty")
-    }
-}
-
+/// Traverses concrete classes along containment roles. This checks schema
+/// structure, not document occurrence counts, identities, or reference values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaCursor {
-    data: LocationData,
+    stack: Vec<SchemaLocation>,
 }
 
 impl SchemaCursor {
     pub fn new() -> Self {
         Self {
-            data: LocationData {
-                stack: vec![NodeSpec::of::<ReqIfRoot>()],
-            },
+            stack: vec![SchemaLocation {
+                kind: ReqIfNodeKind::Root,
+                role: None,
+            }],
         }
     }
 
     pub fn kind(&self) -> ReqIfNodeKind {
-        self.data.last_node().kind
+        self.stack
+            .last()
+            .expect("cursor always contains the root")
+            .kind
     }
 
-    pub fn path(&self) -> Vec<ReqIfNodeKind> {
-        self.data
-            .stack
-            .iter()
-            .map(|node| node.kind)
-            .collect::<Vec<_>>()
+    pub fn path(&self) -> &[SchemaLocation] {
+        &self.stack
     }
 
-    pub fn attributes(&self) -> &[ReqIfAttributeSpec] {
-        self.data.last_node().attributes
+    pub fn attributes(&self) -> impl Iterator<Item = ReqIfAttributeSpec> {
+        self.kind().attributes()
     }
 
-    pub fn supports_association(&self, node: ReqIfNodeKind) -> bool {
-        self.data
-            .last_node()
-            .associations
-            .iter()
-            .any(|association| association.kind == node)
+    /// Includes both containment and reference associations.
+    pub fn supports_association(&self, role: ReqIfAssociationRole, target: ReqIfNodeKind) -> bool {
+        self.kind().accepts(role, target)
     }
 
     pub fn supports_attribute(&self, attr: ReqIfAttributeKind) -> bool {
-        self.data
-            .last_node()
-            .attributes
-            .iter()
-            .any(|attribute| attribute.kind == attr)
+        self.kind().attribute(attr).is_some()
     }
 
-    pub fn descend_to(&mut self, target: ReqIfNodeKind) -> Result<(), SchemaCursorError> {
-        match self
-            .data
-            .last_node()
-            .associations
-            .iter()
-            .find(|association| {
-                association.kind == target
-                    && association.association_type == ReqIfAssociationType::Composite
-            }) {
-            Some(_) => {
-                self.data.stack.push(target.into());
-                Ok(())
-            }
-            None => Err(SchemaCursorError::InvalidAssociation {
+    pub fn descend_to(
+        &mut self,
+        role: ReqIfAssociationRole,
+        target: ReqIfNodeKind,
+    ) -> Result<(), SchemaCursorError> {
+        if !self.kind().contains(role, target) {
+            return Err(SchemaCursorError::InvalidAssociation {
                 from: self.kind(),
+                role,
                 to: target,
-            }),
+            });
         }
+        self.stack.push(SchemaLocation {
+            kind: target,
+            role: Some(role),
+        });
+        Ok(())
     }
 
-    pub fn fork_and_descend_to(&self, target: ReqIfNodeKind) -> Result<Self, SchemaCursorError> {
-        let mut new_location = self.clone();
-        new_location.descend_to(target)?;
-        Ok(new_location)
+    /// Use a const-checked edge while still checking the dynamic cursor position
+    /// and rejecting references (which are not containment steps).
+    pub fn descend<From: NodeSpecDefinition, To: NodeSpecDefinition>(
+        &mut self,
+        edge: SchemaEdge<From, To>,
+    ) -> Result<(), SchemaCursorError> {
+        if self.kind() != From::KIND {
+            return Err(SchemaCursorError::InvalidAssociation {
+                from: self.kind(),
+                role: edge.spec().role,
+                to: To::KIND,
+            });
+        }
+        self.descend_to(edge.spec().role, To::KIND)
+    }
+
+    pub fn fork_and_descend_to(
+        &self,
+        role: ReqIfAssociationRole,
+        target: ReqIfNodeKind,
+    ) -> Result<Self, SchemaCursorError> {
+        let mut cursor = self.clone();
+        cursor.descend_to(role, target)?;
+        Ok(cursor)
     }
 
     pub fn ascend(&mut self) -> Result<(), SchemaCursorError> {
-        match self.data.last_node().kind {
-            ReqIfNodeKind::Root => Err(SchemaCursorError::CannotAscendFromRoot),
-            _ => {
-                self.data.stack.pop();
-                Ok(())
-            }
+        if self.stack.len() == 1 {
+            return Err(SchemaCursorError::CannotAscendFromRoot);
         }
+        self.stack.pop();
+        Ok(())
     }
 }
 
@@ -117,42 +123,104 @@ impl Default for SchemaCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::nodes::*;
+    use ReqIfAssociationRole as R;
+    use ReqIfNodeKind as N;
 
     #[test]
-    fn test_location_initialization() {
-        let cursor = SchemaCursor::default();
-        assert_eq!(cursor.kind(), ReqIfNodeKind::Root);
-        assert_eq!(cursor.path().len(), 1);
-    }
-
-    #[test]
-    fn test_supports_attribute() {
-        let cursor = SchemaCursor::new();
+    fn root_and_fork() {
+        let mut cursor = SchemaCursor::new();
+        assert_eq!(cursor.kind(), N::Root);
+        assert_eq!(
+            cursor.path(),
+            &[SchemaLocation {
+                kind: N::Root,
+                role: None
+            }]
+        );
         assert!(cursor.supports_attribute(ReqIfAttributeKind::Lang));
         assert!(!cursor.supports_attribute(ReqIfAttributeKind::LongName));
+        assert!(cursor.supports_association(R::Header, N::Header));
+        assert_eq!(
+            cursor.ascend(),
+            Err(SchemaCursorError::CannotAscendFromRoot)
+        );
+        let fork = cursor.fork_and_descend_to(R::Header, N::Header).unwrap();
+        assert_eq!(fork.kind(), N::Header);
+        assert_eq!(cursor.kind(), N::Root);
     }
 
     #[test]
-    fn test_supports_association() {
-        let cursor = SchemaCursor::new();
-        assert!(cursor.supports_association(ReqIfNodeKind::Header));
-        assert!(!cursor.supports_association(ReqIfNodeKind::SpecObject));
-    }
-
-    #[test]
-    fn test_descend_and_ascend() {
+    fn concrete_datatype_in_abstract_slot() {
+        const CONTENT: SchemaEdge<ReqIfRoot, ReqIfContent> = SchemaEdge::new(R::Content);
+        const STRING: SchemaEdge<ReqIfContent, ReqIfDatatypeDefinitionString> =
+            SchemaEdge::new(R::Datatypes);
         let mut cursor = SchemaCursor::new();
-        assert!(cursor.descend_to(ReqIfNodeKind::Header).is_ok());
-        assert_eq!(cursor.kind(), ReqIfNodeKind::Header);
-        assert!(cursor.ascend().is_ok());
-        assert_eq!(cursor.kind(), ReqIfNodeKind::Root);
+        assert!(cursor.descend(STRING).is_err());
+        cursor.descend(CONTENT).unwrap();
+        cursor.descend(STRING).unwrap();
+        assert!(cursor.supports_attribute(ReqIfAttributeKind::Identifier));
+        assert!(cursor.supports_attribute(ReqIfAttributeKind::MaxLength));
+        assert_eq!(cursor.attributes().count(), 5);
+        cursor.ascend().unwrap();
+        assert_eq!(cursor.kind(), N::Content);
     }
 
     #[test]
-    fn test_fork_and_descend_to() {
-        let cursor = SchemaCursor::new();
-        let new_cursor = cursor.fork_and_descend_to(ReqIfNodeKind::Header).unwrap();
-        assert_eq!(new_cursor.kind(), ReqIfNodeKind::Header);
-        assert_eq!(cursor.kind(), ReqIfNodeKind::Root); // Original cursor remains unchanged
+    fn invalid_steps_do_not_change_position() {
+        let mut cursor = SchemaCursor::new();
+        cursor.descend_to(R::Content, N::Content).unwrap();
+        let before = cursor.clone();
+        assert!(
+            cursor
+                .descend_to(R::Datatypes, N::DatatypeDefinition)
+                .is_err()
+        );
+        assert!(cursor.descend_to(R::Datatypes, N::SpecObject).is_err());
+        assert!(cursor.descend_to(R::Header, N::Header).is_err());
+        assert_eq!(cursor, before);
+        cursor.descend_to(R::SpecObjects, N::SpecObject).unwrap();
+        let before = cursor.clone();
+        assert!(cursor.supports_association(R::Type, N::SpecObjectType));
+        assert!(cursor.descend_to(R::Type, N::SpecObjectType).is_err());
+        assert_eq!(cursor, before);
+    }
+
+    #[test]
+    fn xhtml_roles_survive_in_paths() {
+        let mut cursor = SchemaCursor::new();
+        cursor.descend_to(R::Content, N::Content).unwrap();
+        cursor.descend_to(R::SpecObjects, N::SpecObject).unwrap();
+        cursor
+            .descend_to(R::Values, N::AttributeValueXhtml)
+            .unwrap();
+        let value = cursor
+            .fork_and_descend_to(R::TheValue, N::XhtmlContent)
+            .unwrap();
+        let original = cursor
+            .fork_and_descend_to(R::OriginalValue, N::XhtmlContent)
+            .unwrap();
+        assert_eq!(value.kind(), original.kind());
+        assert_ne!(value.path(), original.path());
+    }
+
+    #[test]
+    fn default_value_needs_no_element_owner() {
+        let mut cursor = SchemaCursor::new();
+        for (role, kind) in [
+            (R::Content, N::Content),
+            (R::SpecTypes, N::SpecObjectType),
+            (R::SpecAttributes, N::AttributeDefinitionEnumeration),
+            (R::DefaultValue, N::AttributeValueEnumeration),
+        ] {
+            cursor.descend_to(role, kind).unwrap();
+        }
+        assert_eq!(cursor.kind(), N::AttributeValueEnumeration);
+        assert!(
+            cursor
+                .kind()
+                .associations()
+                .all(|a| a.target != N::SpecElementWithAttributes)
+        );
     }
 }
