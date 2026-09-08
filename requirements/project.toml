@@ -1,0 +1,78 @@
+# Fragments loaded together form one document. This resource owns its header
+# and shared definitions; Rust source contributes additional requirement objects.
+[reqif]
+lang = "en"
+
+[reqif.header]
+identifier = "DOC-CARGO-REQIF2"
+creation_time = "2026-09-07T00:00:00Z"
+reqif_tool_id = "cargo-reqif2"
+reqif_version = "1.2"
+source_tool_id = "cargo-reqif2"
+title = "cargo-reqif2 tooling requirements"
+
+[reqif.defaults]
+last_change = "2026-09-08T00:00:00Z"
+
+[[reqif.datatype]]
+id = "DT-REQUIREMENT-TEXT"
+kind = "string"
+long_name = "Requirement text"
+max_length = 4096
+
+[[reqif.spec-object-type]]
+id = "TYPE-TOOL-REQUIREMENT"
+long_name = "Tool requirement"
+attributes = ["ATTR-STATEMENT", "ATTR-VERIFICATION"]
+
+[[reqif.attribute-definition]]
+id = "ATTR-STATEMENT"
+key = "statement"
+long_name = "Statement"
+datatype = "DT-REQUIREMENT-TEXT"
+
+[[reqif.attribute-definition]]
+id = "ATTR-VERIFICATION"
+key = "verification"
+long_name = "Verification reference"
+datatype = "DT-REQUIREMENT-TEXT"
+
+[[reqif.spec-object]]
+id = "REQ-LOAD-INDEPENDENT"
+long_name = "Worker-owned fragments"
+type = "TYPE-TOOL-REQUIREMENT"
+[reqif.spec-object.values]
+statement = "Each resource loader shall produce an owned fragment without requiring references to other resources to be resolved during parsing."
+verification = "crates/reqif-toml/tests/loader.rs::cross_resource_forward_references_join_with_metadata_and_provenance"
+
+[[reqif.spec-object]]
+id = "REQ-LOAD-ORDER"
+long_name = "Deterministic loading"
+type = "TYPE-TOOL-REQUIREMENT"
+[reqif.spec-object.values]
+statement = "Parallel resource loading shall return fragments and diagnostics in caller-specified resource order, independently of worker completion order."
+verification = "crates/reqif-core/src/loader.rs::tests::completion_order_does_not_change_results_or_diagnostics"
+
+[[reqif.spec-object]]
+id = "REQ-JOIN-REFERENCES"
+long_name = "Cross-resource reference resolution"
+type = "TYPE-TOOL-REQUIREMENT"
+[reqif.spec-object.values]
+statement = "Joining fragments shall resolve references across all resources, including declarations in later resources, and reject references to missing or incompatible declarations."
+verification = "crates/reqif-core/src/store.rs::tests::missing_and_wrong_references_are_rejected_at_every_role"
+
+[[reqif.spec-object]]
+id = "REQ-JOIN-ATOMIC"
+long_name = "Validated store boundary"
+type = "TYPE-TOOL-REQUIREMENT"
+[reqif.spec-object.values]
+statement = "A join that encounters a duplicate identifier or an invalid document constraint shall return diagnostics and shall not expose a partially validated store. Duplicate diagnostics shall identify both declarations."
+verification = "crates/reqif-core/src/store.rs::tests::duplicates_share_namespace_and_preserve_first_provenance"
+
+[[reqif.spec-object]]
+id = "REQ-INPUT-STRICT"
+long_name = "Reject unsupported authoring fields"
+type = "TYPE-TOOL-REQUIREMENT"
+[reqif.spec-object.values]
+statement = "The TOML loader shall reject unknown fields and unsupported ReqIF families instead of silently dropping authored requirements data."
+verification = "crates/reqif-toml/tests/loader.rs::unknown_fields_are_rejected_at_every_level"

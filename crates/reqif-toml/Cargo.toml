@@ -5,7 +5,8 @@ edition = { workspace = true }
 authors = { workspace = true }
 
 [dependencies]
-toml_parser = "1"
+reqif-core = { path = "../reqif-core" }
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 
 [dev-dependencies]
 toml = { version = "1", default-features = false, features = ["parse", "std", "serde"] }

@@ -1,0 +1,469 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+use reqif_core::{source::LoadedSource, store::Store};
+use tempfile::TempDir;
+
+const HEADER: &str = r#"
+[reqif.header]
+identifier = "DOC"
+creation_time = "2026-09-07T00:00:00Z"
+reqif_tool_id = "test"
+reqif_version = "1.2"
+source_tool_id = "test"
+title = "CLI test"
+"#;
+
+fn cli(cwd: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cargo-req"))
+        .current_dir(cwd)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn success(output: &Output) -> String {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout.clone()).unwrap()
+}
+
+fn failure(output: &Output, expected: &str) {
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(expected),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn project(metadata: &str) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        format!("[workspace]\nmembers = []\n{metadata}\n"),
+    )
+    .unwrap();
+    fs::write(dir.path().join("header.toml"), HEADER).unwrap();
+    dir
+}
+
+#[test]
+fn explicit_inputs_override_metadata_and_work_without_a_project() {
+    let dir = project("[workspace.metadata.req]\nfiles = 42");
+    let output = cli(
+        dir.path(),
+        &["--input", "header.toml", "check", "--jobs", "2"],
+    );
+    assert!(success(&output).contains("1 resource(s)"));
+    fs::remove_file(dir.path().join("Cargo.toml")).unwrap();
+    success(&cli(
+        dir.path(),
+        &["req", "--jobs", "1", "check", "--input", "header.toml"],
+    ));
+    failure(
+        &cli(dir.path(), &["check", "req", "--input", "header.toml"]),
+        "unexpected argument",
+    );
+}
+
+#[test]
+fn clap_rejects_zero_jobs_and_unknown_formats() {
+    let dir = project("");
+    let output = cli(dir.path(), &["check", "--jobs", "0"]);
+    assert_eq!(output.status.code(), Some(2));
+    failure(&output, "invalid value");
+    failure(
+        &cli(dir.path(), &["export", "--format", "json"]),
+        "invalid value",
+    );
+}
+
+#[test]
+fn repeated_inputs_accumulate_on_both_sides_of_subcommand() {
+    let dir = project("");
+    fs::write(dir.path().join("datatype.toml"), datatype("DT")).unwrap();
+    let output = cli(
+        dir.path(),
+        &[
+            "--input",
+            "header.toml",
+            "check",
+            "--input",
+            "datatype.toml",
+        ],
+    );
+    assert!(success(&output).contains("2 resource(s)"));
+}
+
+#[test]
+fn malformed_empty_missing_and_unknown_inputs_fail() {
+    for metadata in [
+        "[workspace.metadata]\nreq = 42",
+        "[workspace.metadata.req]\nfiles = 42",
+        "[workspace.metadata.req]\nfiles = [42]",
+        "[workspace.metadata.req]\nfiles = [\"\"]",
+        "[workspace.metadata.req]\nfile = []",
+        "[workspace.metadata.req]\nsources = \"true\"",
+        "[workspace.metadata.req]\nsources = true\nfiles = 42",
+        "[workspace.metadata.req]",
+        "[workspace.metadata.req]\nsources = false",
+    ] {
+        let dir = project(metadata);
+        failure(&cli(dir.path(), &["check"]), "metadata.req");
+    }
+    for metadata in ["", "[workspace.metadata.req]\nfiles = []"] {
+        let dir = project(metadata);
+        failure(&cli(dir.path(), &["check"]), "no requirement resources");
+    }
+    let dir = project("[workspace.metadata.req]\nfiles = [\"missing.toml\"]");
+    failure(&cli(dir.path(), &["check"]), "missing.toml");
+    fs::write(dir.path().join("unknown.txt"), HEADER).unwrap();
+    failure(
+        &cli(dir.path(), &["check", "--input", "unknown.txt"]),
+        "unknown resource extension",
+    );
+    fs::create_dir(dir.path().join("directory.toml")).unwrap();
+    failure(
+        &cli(dir.path(), &["check", "--input", "directory.toml"]),
+        "directory.toml",
+    );
+}
+
+#[test]
+fn discovery_orders_workspace_then_sorted_members_and_deduplicates() {
+    let dir = project("");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"
+[workspace]
+members = ["z", "a"]
+exclude = ["dep"]
+resolver = "2"
+[workspace.metadata.req]
+files = ["header.toml", "workspace.toml", "./header.toml"]
+"#,
+    )
+    .unwrap();
+    for name in ["z", "a", "dep"] {
+        fs::create_dir(dir.path().join(name)).unwrap();
+        fs::write(dir.path().join(name).join("lib.rs"), "").unwrap();
+        let metadata = if name == "dep" {
+            "files = 42"
+        } else {
+            "files = [\"second.toml\", \"first.toml\", \"../header.toml\"]"
+        };
+        let dependency = if name == "a" {
+            "[dependencies]\ndep = { path = \"../dep\" }"
+        } else {
+            ""
+        };
+        fs::write(dir.path().join(name).join("Cargo.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n[package.metadata.req]\n{metadata}\n{dependency}\n")).unwrap();
+        for file in ["second", "first"] {
+            fs::write(
+                dir.path().join(name).join(format!("{file}.toml")),
+                datatype(&format!("{name}-{file}")),
+            )
+            .unwrap();
+        }
+    }
+    fs::write(dir.path().join("workspace.toml"), datatype("workspace")).unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    let xml = success(&cli(
+        elsewhere.path(),
+        &[
+            "--manifest-path",
+            manifest.to_str().unwrap(),
+            "export",
+            "--jobs",
+            "2",
+        ],
+    ));
+    let names = ["workspace", "a-second", "a-first", "z-second", "z-first"];
+    let positions: Vec<_> = names
+        .iter()
+        .map(|name| xml.find(&format!("IDENTIFIER=\"{name}\"")).unwrap())
+        .collect();
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    let output = cli(dir.path(), &["check"]);
+    assert!(success(&output).contains("6 resource(s)"));
+}
+
+fn datatype(id: &str) -> String {
+    format!(
+        "[[reqif.content.datatypes.string]]\nidentifier = \"{id}\"\nlast_change = \"2026-09-07T00:00:00Z\"\nmax_length = 100\n"
+    )
+}
+
+#[test]
+fn source_discovery_is_opt_in_per_package_or_workspace() {
+    for (metadata, count) in [
+        ("", 1),
+        ("[package.metadata.req]\nsources = true", 2),
+        ("[workspace.metadata.req]\nsources = true", 3),
+    ] {
+        let dir = project("");
+        fs::create_dir(dir.path().join("member")).unwrap();
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"root\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n[workspace]\nmembers = [\"member\"]\n{metadata}\n"
+            ),
+        ).unwrap();
+        fs::write(
+            dir.path().join("member/Cargo.toml"),
+            "[package]\nname = \"member\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n[package.metadata.req]\nfiles = [\"../header.toml\"]\nsources = false\n",
+        ).unwrap();
+        fs::write(dir.path().join("lib.rs"), "").unwrap();
+        fs::write(dir.path().join("member/lib.rs"), "").unwrap();
+        // A root-level target must not cause a scan of its entire parent.
+        fs::write(dir.path().join("fixture.rs"), "not Rust").unwrap();
+        assert!(success(&cli(dir.path(), &["check"])).contains(&format!("{count} resource(s)")));
+        assert!(
+            success(&cli(dir.path(), &["check", "--input", "header.toml"]))
+                .contains("1 resource(s)")
+        );
+    }
+}
+
+#[test]
+fn source_scan_appends_sorted_files_and_deduplicates_configured_targets() {
+    let dir = project("");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"
+[package]
+name = "scan"
+version = "0.1.0"
+[workspace]
+[workspace.metadata.req]
+files = ["header.toml", "workspace.toml"]
+[package.metadata.req]
+files = ["src/z.rs", "package.toml"]
+sources = true
+[lib]
+path = "custom/lib.rs"
+[[bin]]
+name = "custom-bin"
+path = "custom/bin.rs"
+[[test]]
+name = "custom-test"
+path = "custom/test.rs"
+[[example]]
+name = "custom-example"
+path = "custom/example.rs"
+[[bench]]
+name = "custom-bench"
+path = "custom/bench.rs"
+"#,
+    )
+    .unwrap();
+    for directory in [
+        "src/nested",
+        "tests",
+        "examples",
+        "benches",
+        "custom",
+        "vendor",
+        "target",
+        "src/target",
+        "src/.git",
+    ] {
+        fs::create_dir_all(dir.path().join(directory)).unwrap();
+    }
+    for name in ["workspace", "package"] {
+        fs::write(dir.path().join(format!("{name}.toml")), datatype(name)).unwrap();
+    }
+    let files = [
+        "benches/bench.rs",
+        "custom/bench.rs",
+        "custom/bin.rs",
+        "custom/example.rs",
+        "custom/lib.rs",
+        "custom/test.rs",
+        "examples/example.rs",
+        "src/nested/a.rs",
+        "src/z.rs",
+        "tests/test.rs",
+    ];
+    for file in files {
+        fs::write(
+            dir.path().join(file),
+            format!(
+                "#[cfg(any())]\nmod disabled {{ reqif_core::requirements!(r#\"{}\"#); }}",
+                datatype(&file.replace('/', "-"))
+            ),
+        )
+        .unwrap();
+    }
+    for file in [
+        "build.rs",
+        "custom/sibling.rs",
+        "vendor/fixture.rs",
+        "target/generated.rs",
+        "src/target/generated.rs",
+        "src/.git/fixture.rs",
+        "src/unrelated.toml",
+    ] {
+        fs::write(dir.path().join(file), "not valid Rust or ReqIF TOML").unwrap();
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("nested/a.rs", dir.path().join("src/alias.rs")).unwrap();
+        std::os::unix::fs::symlink("../vendor", dir.path().join("src/linked")).unwrap();
+        std::os::unix::fs::symlink(".", dir.path().join("src/loop.rs")).unwrap();
+    }
+    assert!(success(&cli(dir.path(), &["check"])).contains("13 resource(s)"));
+    let xml = success(&cli(dir.path(), &["export"]));
+    let mut names = vec!["workspace", "src/z.rs", "package"];
+    names.extend(files.into_iter().filter(|file| *file != "src/z.rs"));
+    let positions: Vec<_> = names
+        .iter()
+        .map(|name| {
+            xml.find(&format!("IDENTIFIER=\"{}\"", name.replace('/', "-")))
+                .unwrap()
+        })
+        .collect();
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    fs::write(dir.path().join("src/nested/broken.rs"), "fn {").unwrap();
+    failure(&cli(dir.path(), &["check"]), "broken.rs");
+    assert!(
+        success(&cli(dir.path(), &["check", "--input", "header.toml"])).contains("1 resource(s)")
+    );
+}
+
+#[test]
+fn export_stdout_and_atomic_file_roundtrip() {
+    let dir = project("[workspace.metadata.req]\nfiles = [\"header.toml\"]");
+    let output = cli(dir.path(), &["export", "--format", "xml"]);
+    let xml = success(&output);
+    assert!(xml.starts_with("<?xml"));
+    assert!(output.stderr.is_empty());
+    let resource = reqif_xml::load(LoadedSource::new("output.reqif".into(), xml.clone())).unwrap();
+    Store::join(vec![resource]).unwrap();
+    assert_eq!(
+        success(&cli(
+            dir.path(),
+            &["--output", "-", "--format", "xml", "export"]
+        )),
+        xml
+    );
+    fs::write(dir.path().join("out.reqif"), "old content").unwrap();
+    assert!(success(&cli(dir.path(), &["export", "--output", "out.reqif"])).is_empty());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.reqif")).unwrap(),
+        xml
+    );
+    success(&cli(dir.path(), &["check", "--input", "out.reqif"]));
+    fs::write(dir.path().join("out.xml"), &xml).unwrap();
+    success(&cli(dir.path(), &["check", "--input", "out.xml"]));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 4);
+}
+
+#[test]
+fn failed_validation_or_serialization_preserves_output() {
+    let dir = project("");
+    let output = dir.path().join("out.xml");
+    fs::write(&output, "keep me").unwrap();
+    for invalid in [
+        "[reqif",
+        "[reqif]",
+        &HEADER.replace("CLI test", "bad\\u0001character"),
+    ] {
+        fs::write(dir.path().join("bad.toml"), invalid).unwrap();
+        let result = cli(
+            dir.path(),
+            &["export", "--input", "bad.toml", "--output", "out.xml"],
+        );
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert_eq!(fs::read_to_string(&output).unwrap(), "keep me");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 4);
+    }
+}
+
+#[test]
+fn output_cannot_alias_input() {
+    let dir = project("");
+    failure(
+        &cli(
+            dir.path(),
+            &[
+                "export",
+                "--input",
+                "header.toml",
+                "--output",
+                "./header.toml",
+            ],
+        ),
+        "aliases input",
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("header.toml", dir.path().join("alias.toml")).unwrap();
+        failure(
+            &cli(
+                dir.path(),
+                &["export", "--input", "header.toml", "--output", "alias.toml"],
+            ),
+            "aliases input",
+        );
+        failure(
+            &cli(
+                dir.path(),
+                &["export", "--input", "alias.toml", "--output", "header.toml"],
+            ),
+            "aliases input",
+        );
+        assert!(
+            success(&cli(
+                dir.path(),
+                &["check", "--input", "header.toml", "--input", "alias.toml"]
+            ))
+            .contains("1 resource(s)")
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(dir.path().join("header.toml")).unwrap(),
+        HEADER
+    );
+}
+
+#[test]
+fn checks_and_exports_this_workspace_corpus() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let manifest = root.join("Cargo.toml");
+    let dir = tempfile::tempdir().unwrap();
+    let args = ["check", "--manifest-path", manifest.to_str().unwrap()];
+    assert!(success(&cli(dir.path(), &args)).contains("5 resource(s): 10 requirement object(s)"));
+    let xml = success(&cli(
+        dir.path(),
+        &["export", "--manifest-path", manifest.to_str().unwrap()],
+    ));
+    let store = Store::join(vec![
+        reqif_xml::load(LoadedSource::new("corpus.xml".into(), xml)).unwrap(),
+    ])
+    .unwrap();
+    assert!(store.find("REQ-RUST-SOURCE").is_some());
+    assert!(store.find("REQ-DEMO-ADD").is_some());
+    let coverage_type = store.find("TYPE-DEMO-COVERAGE").unwrap();
+    let coverage: Vec<_> = store
+        .of_kind(reqif_core::model::kinds::ReqIfNodeKind::SpecObject)
+        .filter(|(_, node)| {
+            node.reference(reqif_core::model::kinds::ReqIfAssociationRole::Type)
+                == Some(coverage_type)
+        })
+        .collect();
+    assert_eq!(coverage.len(), 2);
+}

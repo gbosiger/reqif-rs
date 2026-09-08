@@ -2,8 +2,18 @@
 resolver = "2"
 members = [
     "crates/reqif-core",
-    "crates/reqif-toml"    
+    "crates/reqif-toml",
+    "crates/reqif-rust",
+    "crates/reqif-xml",
+    "crates/cargo-req",
+    "crates/reqif-macros",
+    "crates/reqif-syntax",
+    "examples/coverage-demo",
+    "examples/coverage-demo/macros",
 ]
+
+[workspace.metadata.req]
+files = ["requirements/project.toml", "crates/reqif-rust/src/lib.rs"]
 
 [workspace.package]
 version = "0.1.0"

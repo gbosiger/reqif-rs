@@ -3,3 +3,8 @@ name = "reqif-core"
 version = { workspace = true }
 edition = { workspace = true }
 authors = { workspace = true }
+
+[dependencies]
+roxmltree = "0.21"
+time = { version = "0.3", features = ["parsing"] }
+uuid = { version = "1", features = ["v5"] }

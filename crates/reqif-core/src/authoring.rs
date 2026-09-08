@@ -1,0 +1,2654 @@
+//! Generic, spanned authoring syntax shared by compact TOML and Rust.
+//! These records are syntax, not a second ReqIF structural schema.
+use crate::events::Value;
+use std::ops::Range;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuthoringValue {
+    pub kind: AuthoringValueKind,
+    pub span: Range<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AuthoringValueKind {
+    Scalar(Value<'static>),
+    Array(Vec<AuthoringValue>),
+    Table(Vec<(String, AuthoringValue)>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Declaration {
+    /// `annotation-use` carries a generic table with string `path`, `item`, and
+    /// `target`, boolean `symbolic`, and optional string `error` and `profile`.
+    /// Unregistered paths are ignored unless an explicit profile is supplied;
+    /// deferred frontend errors are reported only for selected annotations.
+    pub family: String,
+    pub value: AuthoringValue,
+    pub symbol: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Annotation {
+    pub profile: String,
+    pub target: String,
+    pub symbolic: bool,
+    pub item: String,
+    pub span: Range<usize>,
+}
+
+#[derive(Default, Debug)]
+pub struct AuthoringResource {
+    pub declarations: Vec<Declaration>,
+    pub annotations: Vec<Annotation>,
+}
+
+use crate::{
+    events::{Event, NodeClass},
+    model::kinds::{
+        ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as K, ReqIfValueKind as V,
+    },
+    source::LoadedSource,
+    store::{Diagnostic, Location, ResourceBuilder, ResourceStore},
+};
+use std::collections::BTreeMap;
+
+const EPOCH: &str = "1970-01-01T00:00:00Z";
+type Fields<'a> = BTreeMap<&'a str, &'a AuthoringValue>;
+
+/// Locate an original UTF-8 source span without filesystem access. Paths depend
+/// on the caller's original source name; only URI unreserved bytes and `/` remain literal.
+pub fn source_locator(source: &LoadedSource, span: Range<usize>) -> Result<String, Diagnostic> {
+    use std::fmt::Write;
+    if source.buffer().get(span.clone()).is_none() {
+        return Err(Diagnostic::at(
+            source.path(),
+            Some(span),
+            "invalid source span",
+        ));
+    }
+    let prefix = &source.buffer()[..span.start];
+    let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
+    let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+    let mut locator = String::from("reqif-source:");
+    for byte in source.path().as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(byte) {
+            locator.push(char::from(*byte));
+        } else {
+            write!(locator, "%{byte:02X}").unwrap();
+        }
+    }
+    write!(locator, "#L{line}:C{column}").unwrap();
+    Ok(locator)
+}
+
+fn error(source: &LoadedSource, value: &AuthoringValue, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::at(source.path(), Some(value.span.clone()), message)
+}
+
+fn table<'a>(source: &LoadedSource, value: &'a AuthoringValue) -> Result<Fields<'a>, Diagnostic> {
+    let AuthoringValueKind::Table(entries) = &value.kind else {
+        return Err(error(source, value, "expected authoring table"));
+    };
+    let mut fields = BTreeMap::new();
+    for (key, value) in entries {
+        if fields.insert(key.as_str(), value).is_some() {
+            return Err(error(
+                source,
+                value,
+                format!("duplicate authoring key {key:?}"),
+            ));
+        }
+    }
+    Ok(fields)
+}
+
+fn text<'a>(source: &LoadedSource, value: &'a AuthoringValue) -> Result<&'a str, Diagnostic> {
+    match &value.kind {
+        AuthoringValueKind::Scalar(Value::String(s)) => Ok(s),
+        _ => Err(error(source, value, "expected string")),
+    }
+}
+
+fn required<'a>(
+    source: &LoadedSource,
+    value: &AuthoringValue,
+    fields: &Fields<'a>,
+    key: &str,
+) -> Result<&'a AuthoringValue, Diagnostic> {
+    fields
+        .get(key)
+        .copied()
+        .ok_or_else(|| error(source, value, format!("missing authoring field {key:?}")))
+}
+
+fn array<'a>(
+    source: &LoadedSource,
+    value: &'a AuthoringValue,
+) -> Result<&'a [AuthoringValue], Diagnostic> {
+    match &value.kind {
+        AuthoringValueKind::Array(items) => Ok(items),
+        _ => Err(error(source, value, "expected array")),
+    }
+}
+
+fn scalar(value: Value<'static>, span: Range<usize>) -> AuthoringValue {
+    AuthoringValue {
+        kind: AuthoringValueKind::Scalar(value),
+        span,
+    }
+}
+fn string(value: impl Into<String>, span: Range<usize>) -> AuthoringValue {
+    scalar(Value::String(value.into().into()), span)
+}
+
+// Only spelling is adapter policy; scalar types and legal properties are model metadata.
+fn spelling(name: impl std::fmt::Debug) -> String {
+    let name = format!("{name:?}");
+    let mut result = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if i > 0 && c.is_ascii_uppercase() {
+            result.push('_');
+        }
+        result.push(c.to_ascii_lowercase());
+    }
+    result
+}
+
+fn select(base: K, role: R, target: K) -> Option<K> {
+    K::ALL.iter().copied().find(|k| {
+        !k.is_abstract()
+            && k.is_a(base)
+            && k.association(role).is_some_and(|s| target.is_a(s.target))
+    })
+}
+
+/// Returns the model kind selected by a generic declaration's authoring family.
+/// Attribute definitions remain abstract until their datatype is resolved at join.
+pub fn declaration_kind(source: &LoadedSource, declaration: &Declaration) -> Result<K, Diagnostic> {
+    family(source, declaration)
+}
+
+fn family(source: &LoadedSource, declaration: &Declaration) -> Result<K, Diagnostic> {
+    Ok(match declaration.family.as_str() {
+        "datatype" => {
+            let fields = table(source, &declaration.value)?;
+            let value = required(source, &declaration.value, &fields, "kind")?;
+            match text(source, value)? {
+                "string" => K::DatatypeDefinitionString,
+                "xhtml" => K::DatatypeDefinitionXhtml,
+                "boolean" => K::DatatypeDefinitionBoolean,
+                "integer" => K::DatatypeDefinitionInteger,
+                "real" => K::DatatypeDefinitionReal,
+                "date" => K::DatatypeDefinitionDate,
+                other => {
+                    return Err(error(
+                        source,
+                        value,
+                        format!("unsupported authoring datatype {other:?}"),
+                    ));
+                }
+            }
+        }
+        "attribute-definition" => K::AttributeDefinition,
+        "spec-object-type" => K::SpecObjectType,
+        "specification-type" => K::SpecificationType,
+        "spec-relation-type" => K::SpecRelationType,
+        "relation-group-type" => K::RelationGroupType,
+        "spec-object" => K::SpecObject,
+        "specification" => K::Specification,
+        "spec-relation" => K::SpecRelation,
+        other => {
+            return Err(error(
+                source,
+                &declaration.value,
+                format!("unsupported authoring family {other:?}"),
+            ));
+        }
+    })
+}
+
+struct Resolver {
+    sources: Vec<LoadedSource>,
+    declarations: Vec<(usize, Declaration)>,
+    ids: BTreeMap<String, (K, Location)>,
+    indices: BTreeMap<String, usize>,
+    defaults: BTreeMap<String, (usize, AuthoringValue)>,
+    keys: BTreeMap<String, BTreeMap<String, String>>,
+    // Generated syntax can combine annotation-site values with profile literals.
+    origins: BTreeMap<(String, String), (usize, AuthoringValue)>,
+}
+
+impl Resolver {
+    fn emit(
+        &self,
+        builder: &mut ResourceBuilder,
+        resource: usize,
+        value: &AuthoringValue,
+        event: Event<'_>,
+    ) -> Result<(), Diagnostic> {
+        builder.emit_from(&self.sources[resource], event, value.span.clone())
+    }
+
+    fn attribute(
+        &self,
+        builder: &mut ResourceBuilder,
+        resource: usize,
+        value: &AuthoringValue,
+        kind: K,
+        attr: A,
+    ) -> Result<(), Diagnostic> {
+        let source = &self.sources[resource];
+        let spec = kind.attribute(attr).ok_or_else(|| {
+            error(
+                source,
+                value,
+                format!("unsupported attribute {attr:?} on {kind:?}"),
+            )
+        })?;
+        let AuthoringValueKind::Scalar(mut scalar) = value.kind.clone() else {
+            return Err(error(source, value, "expected scalar attribute"));
+        };
+        if spec.datatype == V::DateTime
+            && let Value::String(s) = scalar
+        {
+            scalar = Value::DateTime(s);
+        }
+        if spec.datatype == V::Float
+            && let Value::Integer(n) = scalar
+        {
+            scalar = Value::Float(n as f64);
+        }
+        self.emit(
+            builder,
+            resource,
+            value,
+            Event::Attribute {
+                kind: attr,
+                value: scalar,
+            },
+        )
+    }
+
+    fn default_attribute(
+        &self,
+        builder: &mut ResourceBuilder,
+        resource: usize,
+        at: &AuthoringValue,
+        kind: K,
+        attr: A,
+        fallback: Value<'static>,
+    ) -> Result<(), Diagnostic> {
+        if let Some((r, value)) = self.defaults.get(&spelling(attr)) {
+            self.attribute(builder, *r, value, kind, attr)
+        } else {
+            self.attribute(
+                builder,
+                resource,
+                &scalar(fallback, at.span.clone()),
+                kind,
+                attr,
+            )
+        }
+    }
+
+    fn definition_kind(&self, id: &str) -> Result<K, Diagnostic> {
+        let (r, declaration) = &self.declarations[self.indices[id]];
+        let source = &self.sources[*r];
+        let fields = table(source, &declaration.value)?;
+        let dt = required(source, &declaration.value, &fields, "datatype")?;
+        let name = text(source, dt)?;
+        self.ids
+            .get(name)
+            .and_then(|(k, _)| select(K::AttributeDefinition, R::Type, *k))
+            .ok_or_else(|| error(source, dt, format!("missing or wrong datatype {name:?}")))
+    }
+
+    fn value(
+        &self,
+        builder: &mut ResourceBuilder,
+        r: usize,
+        value: &AuthoringValue,
+        definition: &str,
+    ) -> Result<(), Diagnostic> {
+        let def_kind = self.definition_kind(definition)?;
+        let kind = select(K::AttributeValue, R::Definition, def_kind)
+            .ok_or_else(|| error(&self.sources[r], value, "unsupported value family"))?;
+        self.emit(
+            builder,
+            r,
+            value,
+            Event::BeginNode {
+                class: NodeClass::Concrete(kind),
+                role: Some(R::Values),
+            },
+        )?;
+        self.emit(
+            builder,
+            r,
+            value,
+            Event::Reference {
+                role: R::Definition,
+                identifier: definition,
+            },
+        )?;
+        if kind == K::AttributeValueXhtml {
+            let content = text(&self.sources[r], value)?;
+            self.emit(
+                builder,
+                r,
+                value,
+                Event::BeginNode {
+                    class: NodeClass::Concrete(K::XhtmlContent),
+                    role: Some(R::TheValue),
+                },
+            )?;
+            self.emit(
+                builder,
+                r,
+                value,
+                Event::Payload {
+                    kind: crate::model::schema::ReqIfPayloadKind::Xhtml,
+                    content,
+                },
+            )?;
+            self.emit(builder, r, value, Event::EndNode)?;
+        } else {
+            self.attribute(builder, r, value, kind, A::TheValue)?;
+        }
+        self.emit(builder, r, value, Event::EndNode)
+    }
+
+    fn lower(
+        &self,
+        builder: &mut ResourceBuilder,
+        r: usize,
+        declaration: &Declaration,
+        role: R,
+    ) -> Result<(), Diagnostic> {
+        let source = &self.sources[r];
+        let at = &declaration.value;
+        let fields = table(source, at)?;
+        let id_value = required(source, at, &fields, "id")?;
+        let id = text(source, id_value)?;
+        let mut kind = family(source, declaration)?;
+        if kind == K::AttributeDefinition {
+            kind = self.definition_kind(id)?;
+        }
+        self.emit(
+            builder,
+            r,
+            at,
+            Event::BeginNode {
+                class: NodeClass::Concrete(kind),
+                role: Some(role),
+            },
+        )?;
+        for (key, value) in &fields {
+            let (field_r, value) = self
+                .origins
+                .get(&(id.to_owned(), (*key).to_owned()))
+                .map(|(r, v)| (*r, v))
+                .unwrap_or((r, *value));
+            if *key == "id" {
+                self.attribute(builder, r, value, kind, A::Identifier)?;
+                continue;
+            }
+            if *key == "alternative_id" && kind.association(R::AlternativeId).is_some() {
+                let source = &self.sources[field_r];
+                let identifier = if matches!(value.kind, AuthoringValueKind::Table(_)) {
+                    let fields = table(source, value)?;
+                    if fields.keys().any(|key| *key != "identifier") {
+                        return Err(error(source, value, "unknown alternative_id field"));
+                    }
+                    required(source, value, &fields, "identifier")?
+                } else {
+                    value
+                };
+                text(source, identifier)?;
+                self.emit(
+                    builder,
+                    field_r,
+                    value,
+                    Event::BeginNode {
+                        class: NodeClass::Concrete(K::AlternativeId),
+                        role: Some(R::AlternativeId),
+                    },
+                )?;
+                self.attribute(
+                    builder,
+                    field_r,
+                    identifier,
+                    K::AlternativeId,
+                    A::Identifier,
+                )?;
+                self.emit(builder, field_r, value, Event::EndNode)?;
+                continue;
+            }
+            if (*key == "kind" && kind.is_a(K::DatatypeDefinition))
+                || (*key == "key" && kind.is_a(K::AttributeDefinition))
+            {
+                continue;
+            }
+            if *key == "attributes" && kind.is_a(K::SpecType) {
+                for entry in array(source, value)? {
+                    let def_id = text(source, entry)?;
+                    let (def_r, def) = &self.declarations[self.indices[def_id]];
+                    self.lower(builder, *def_r, def, R::SpecAttributes)?;
+                }
+                continue;
+            }
+            if *key == "values" && kind.is_a(K::SpecElementWithAttributes) {
+                let type_value = required(source, at, &fields, "type")?;
+                let type_id = text(source, type_value)?;
+                let keys = self.keys.get(type_id).ok_or_else(|| {
+                    error(
+                        source,
+                        type_value,
+                        format!("type {type_id:?} has no compact attribute keys"),
+                    )
+                })?;
+                for (key, value) in table(&self.sources[field_r], value)? {
+                    let (value_r, value) = self
+                        .origins
+                        .get(&(id.to_owned(), format!("values.{key}")))
+                        .map(|(r, v)| (*r, v))
+                        .unwrap_or((field_r, value));
+                    let definition = keys.get(key).ok_or_else(|| {
+                        error(
+                            &self.sources[value_r],
+                            value,
+                            format!("unknown attribute key {key:?} on type {type_id:?}"),
+                        )
+                    })?;
+                    self.value(builder, value_r, value, definition)?;
+                }
+                continue;
+            }
+            if *key == "children" && kind == K::Specification {
+                for (index, entry) in array(source, value)?.iter().enumerate() {
+                    let object = text(source, entry)?;
+                    self.emit(
+                        builder,
+                        r,
+                        entry,
+                        Event::BeginNode {
+                            class: NodeClass::Concrete(K::SpecHierarchy),
+                            role: Some(R::Children),
+                        },
+                    )?;
+                    let identifier = stable_id("H", &[id, &index.to_string(), object]);
+                    self.attribute(
+                        builder,
+                        r,
+                        &string(identifier, entry.span.clone()),
+                        K::SpecHierarchy,
+                        A::Identifier,
+                    )?;
+                    self.default_attribute(
+                        builder,
+                        r,
+                        entry,
+                        K::SpecHierarchy,
+                        A::LastChange,
+                        Value::DateTime(EPOCH.into()),
+                    )?;
+                    self.emit(
+                        builder,
+                        r,
+                        entry,
+                        Event::Reference {
+                            role: R::Object,
+                            identifier: object,
+                        },
+                    )?;
+                    self.emit(builder, r, entry, Event::EndNode)?;
+                }
+                continue;
+            }
+            if let Some(attr) = kind.attributes().find(|a| spelling(a.kind) == *key) {
+                self.attribute(builder, field_r, value, kind, attr.kind)?;
+            } else if let Some(association) = kind.associations().find(|a| {
+                !a.association_type.is_composite()
+                    && (spelling(a.role) == *key
+                        || (*key == "datatype"
+                            && kind.is_a(K::AttributeDefinition)
+                            && a.role == R::Type))
+            }) {
+                self.emit(
+                    builder,
+                    field_r,
+                    value,
+                    Event::Reference {
+                        role: association.role,
+                        identifier: text(&self.sources[field_r], value)?,
+                    },
+                )?;
+            } else {
+                return Err(error(
+                    source,
+                    value,
+                    format!("unknown authoring field {key:?} on {kind:?}"),
+                ));
+            }
+        }
+        if kind.is_a(K::Identifiable) && !fields.contains_key("last_change") {
+            self.default_attribute(
+                builder,
+                r,
+                at,
+                kind,
+                A::LastChange,
+                Value::DateTime(EPOCH.into()),
+            )?;
+        }
+        for spec in kind.attributes() {
+            if fields.contains_key(spelling(spec.kind).as_str()) {
+                continue;
+            }
+            let fallback = match (spec.kind, spec.datatype) {
+                (A::MaxLength, _) => Some(Value::Integer(i64::MAX)),
+                (A::Min, V::Integer) => Some(Value::Integer(i64::MIN)),
+                (A::Max, V::Integer) => Some(Value::Integer(i64::MAX)),
+                (A::Min, V::Float) => Some(Value::Float(-f64::MAX)),
+                (A::Max, V::Float) => Some(Value::Float(f64::MAX)),
+                (A::Accuracy, _) => Some(Value::Integer(16)),
+                _ => None,
+            };
+            if let Some(value) = fallback {
+                self.default_attribute(builder, r, at, kind, spec.kind, value)?;
+            }
+        }
+        self.emit(builder, r, at, Event::EndNode)
+    }
+}
+
+// Hash domain, prefix, and components with u64 big-endian UTF-8 byte lengths.
+// Source path/item evidence remains part of identity, but line positions do not.
+fn stable_id(prefix: &str, parts: &[&str]) -> String {
+    let mut name = Vec::new();
+    for part in ["cargo-reqif2 generated identity", prefix]
+        .into_iter()
+        .chain(parts.iter().copied())
+    {
+        name.extend_from_slice(&(part.len() as u64).to_be_bytes());
+        name.extend_from_slice(part.as_bytes());
+    }
+    format!(
+        "{prefix}_{}",
+        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, &name)
+    )
+}
+
+/// Resolve compact syntax only after the complete resource batch is available.
+/// Returned resources preserve caller order and source count; this never joins.
+pub fn resolve(mut resources: Vec<ResourceStore>) -> Result<Vec<ResourceStore>, Vec<Diagnostic>> {
+    resolve_inner(&mut resources).map_err(|e| vec![e])?;
+    Ok(resources)
+}
+
+fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
+    if resources
+        .iter()
+        .all(|r| r.authoring.declarations.is_empty() && r.authoring.annotations.is_empty())
+    {
+        return Ok(());
+    }
+    let mut resolver = Resolver {
+        sources: resources.iter().map(|r| r.source.clone()).collect(),
+        declarations: Vec::new(),
+        ids: BTreeMap::new(),
+        indices: BTreeMap::new(),
+        defaults: BTreeMap::new(),
+        keys: BTreeMap::new(),
+        origins: BTreeMap::new(),
+    };
+    let mut profiles = BTreeMap::<String, (usize, AuthoringValue)>::new();
+    let mut annotations = Vec::new();
+    let mut candidates = Vec::new();
+    let mut symbols = BTreeMap::new();
+    let mut first_compact = None;
+    for (r, resource) in resources.iter_mut().enumerate() {
+        for (id, kind, location) in resource.declarations() {
+            if let Some((_, first)) = resolver.ids.insert(id.into(), (kind, location.clone())) {
+                let mut e = Diagnostic::at(
+                    location.path.clone(),
+                    location.span.clone(),
+                    format!("duplicate identifier {id:?}"),
+                );
+                e.related.push(first);
+                return Err(e);
+            }
+        }
+        let authoring = std::mem::take(&mut resource.authoring);
+        for declaration in authoring.declarations {
+            if declaration.family == "annotation-use" {
+                candidates.push((r, declaration));
+                continue;
+            }
+            first_compact.get_or_insert(r);
+            let source = &resolver.sources[r];
+            let fields = table(source, &declaration.value)?;
+            if matches!(declaration.family.as_str(), "defaults" | "annotations") {
+                if declaration.symbol.is_some() {
+                    return Err(error(
+                        source,
+                        &declaration.value,
+                        "configuration declarations cannot define symbols",
+                    ));
+                }
+                for (key, value) in fields {
+                    let map = if declaration.family == "defaults" {
+                        if !matches!(
+                            key,
+                            "last_change" | "creation_time" | "identifier" | "title" | "max_length"
+                        ) {
+                            return Err(error(source, value, format!("unknown default {key:?}")));
+                        }
+                        let valid = match (&value.kind, key) {
+                            (AuthoringValueKind::Scalar(Value::Integer(n)), "max_length") => {
+                                *n >= 0
+                            }
+                            (AuthoringValueKind::Scalar(Value::String(_)), k) => k != "max_length",
+                            (
+                                AuthoringValueKind::Scalar(Value::DateTime(_)),
+                                "last_change" | "creation_time",
+                            ) => true,
+                            _ => false,
+                        };
+                        if !valid {
+                            return Err(error(source, value, format!("invalid default {key:?}")));
+                        }
+                        if key == "identifier" && !crate::store::is_ncname(text(source, value)?) {
+                            return Err(error(
+                                source,
+                                value,
+                                "default identifier must be a valid XML NCName",
+                            ));
+                        }
+                        if matches!(key, "last_change" | "creation_time") {
+                            let AuthoringValueKind::Scalar(date) = &value.kind else {
+                                unreachable!()
+                            };
+                            if time::OffsetDateTime::parse(
+                                date.as_str().unwrap(),
+                                &time::format_description::well_known::Rfc3339,
+                            )
+                            .is_err()
+                            {
+                                return Err(error(
+                                    source,
+                                    value,
+                                    format!(
+                                        "default {key} must be a valid explicit RFC3339 timestamp"
+                                    ),
+                                ));
+                            }
+                        }
+                        &mut resolver.defaults
+                    } else {
+                        &mut profiles
+                    };
+                    if let Some((first_r, first)) = map.get(key) {
+                        if !same_value(first, value) {
+                            let mut e = error(
+                                source,
+                                value,
+                                format!("conflicting {} {key:?}", declaration.family),
+                            );
+                            e.related.push(Location {
+                                path: resolver.sources[*first_r].path().into(),
+                                span: Some(first.span.clone()),
+                            });
+                            return Err(e);
+                        }
+                    } else {
+                        map.insert(key.into(), (r, value.clone()));
+                    }
+                }
+            } else {
+                resolver.declarations.push((r, declaration));
+            }
+        }
+        annotations.extend(authoring.annotations.into_iter().map(|a| (r, a)));
+    }
+    // Compact specifications may omit their otherwise mandatory Type. Supply an
+    // empty model SpecificationType, never infer a project type from order.
+    let mut implicit_specification_type = None;
+    for (r, declaration) in &mut resolver.declarations {
+        if declaration.family != "specification" {
+            continue;
+        }
+        let fields = table(&resolver.sources[*r], &declaration.value)?;
+        if fields.contains_key("type") {
+            continue;
+        }
+        let at = declaration.value.span.clone();
+        implicit_specification_type.get_or_insert((*r, at.clone()));
+        let AuthoringValueKind::Table(fields) = &mut declaration.value.kind else {
+            unreachable!()
+        };
+        fields.push(("type".into(), string("REQIF-SPECIFICATION-TYPE", at)));
+    }
+    if let Some((r, span)) = implicit_specification_type {
+        resolver.declarations.push((
+            r,
+            Declaration {
+                family: "specification-type".into(),
+                symbol: None,
+                value: AuthoringValue {
+                    kind: AuthoringValueKind::Table(vec![(
+                        "id".into(),
+                        string("REQIF-SPECIFICATION-TYPE", span.clone()),
+                    )]),
+                    span,
+                },
+            },
+        ));
+    }
+    for (index, (r, declaration)) in resolver.declarations.iter().enumerate() {
+        let source = &resolver.sources[*r];
+        let fields = table(source, &declaration.value)?;
+        let value = required(source, &declaration.value, &fields, "id")?;
+        let id = text(source, value)?;
+        let kind = family(source, declaration)?;
+        if let Some((_, first)) = resolver.ids.get(id) {
+            let mut e = error(source, value, format!("duplicate identifier {id:?}"));
+            e.related.push(first.clone());
+            return Err(e);
+        }
+        resolver.ids.insert(
+            id.into(),
+            (
+                kind,
+                Location {
+                    path: source.path().into(),
+                    span: Some(value.span.clone()),
+                },
+            ),
+        );
+        resolver.indices.insert(id.into(), index);
+        if let Some(symbol) = &declaration.symbol
+            && symbols.insert(symbol.clone(), id.to_owned()).is_some()
+        {
+            return Err(error(
+                source,
+                value,
+                format!("duplicate authoring symbol {symbol:?}"),
+            ));
+        }
+    }
+    let mut owners = BTreeMap::new();
+    for (r, declaration) in &resolver.declarations {
+        let source = &resolver.sources[*r];
+        if !family(source, declaration)?.is_a(K::SpecType) {
+            continue;
+        }
+        let fields = table(source, &declaration.value)?;
+        let id = text(source, fields["id"])?;
+        let mut keys = BTreeMap::new();
+        if let Some(attributes) = fields.get("attributes") {
+            for entry in array(source, attributes)? {
+                let def_id = text(source, entry)?;
+                let index = resolver.indices.get(def_id).ok_or_else(|| {
+                    error(
+                        source,
+                        entry,
+                        format!("missing compact attribute definition {def_id:?}"),
+                    )
+                })?;
+                let (dr, definition) = &resolver.declarations[*index];
+                if definition.family != "attribute-definition" {
+                    return Err(error(
+                        source,
+                        entry,
+                        format!("{def_id:?} is not an attribute definition"),
+                    ));
+                }
+                if owners.insert(def_id.to_owned(), id.to_owned()).is_some() {
+                    return Err(error(
+                        source,
+                        entry,
+                        format!("attribute definition {def_id:?} must have exactly one owner"),
+                    ));
+                }
+                let df = table(&resolver.sources[*dr], &definition.value)?;
+                let key_value = required(&resolver.sources[*dr], &definition.value, &df, "key")?;
+                let key = text(&resolver.sources[*dr], key_value)?;
+                if keys.insert(key.to_owned(), def_id.to_owned()).is_some() {
+                    return Err(error(
+                        &resolver.sources[*dr],
+                        key_value,
+                        format!("duplicate attribute key {key:?} on type {id:?}"),
+                    ));
+                }
+            }
+        }
+        resolver.keys.insert(id.to_owned(), keys);
+    }
+    for (r, declaration) in &resolver.declarations {
+        if declaration.family == "attribute-definition" {
+            let source = &resolver.sources[*r];
+            let fields = table(source, &declaration.value)?;
+            let id = text(source, fields["id"])?;
+            if !owners.contains_key(id) {
+                return Err(error(
+                    source,
+                    &declaration.value,
+                    format!("attribute definition {id:?} has no owner"),
+                ));
+            }
+        }
+    }
+    // Validate even unused profiles; configuration is never silently ignored.
+    let mut macros = BTreeMap::new();
+    for (profile, (r, config)) in &profiles {
+        let source = &resolver.sources[*r];
+        let fields = table(source, config)?;
+        for (key, value) in &fields {
+            if !matches!(
+                *key,
+                "type"
+                    | "target"
+                    | "evidence"
+                    | "values"
+                    | "macros"
+                    | "relation_type"
+                    | "relation_values"
+            ) {
+                return Err(error(
+                    source,
+                    value,
+                    format!("unknown annotation configuration field {key:?}"),
+                ));
+            }
+        }
+        if let Some(paths) = fields.get("macros") {
+            for value in array(source, paths)? {
+                let path = text(source, value)?;
+                if !path.split("::").all(|part| {
+                    let mut chars = part.chars();
+                    chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
+                        && chars.all(|c| c == '_' || c.is_alphanumeric())
+                        && part != "_"
+                }) {
+                    return Err(error(source, value, "invalid annotation macro path"));
+                }
+                if macros.insert(path.to_owned(), profile.clone()).is_some() {
+                    return Err(error(
+                        source,
+                        value,
+                        format!("duplicate annotation macro registration {path:?}"),
+                    ));
+                }
+            }
+        }
+        if fields.contains_key("relation_values") && !fields.contains_key("relation_type") {
+            return Err(error(
+                source,
+                fields["relation_values"],
+                "relation_values requires relation_type",
+            ));
+        }
+        if let Some(value) = fields.get("relation_type") {
+            let id = text(source, value)?;
+            if !resolver
+                .ids
+                .get(id)
+                .is_some_and(|(kind, _)| *kind == K::SpecRelationType)
+            {
+                return Err(error(
+                    source,
+                    value,
+                    "annotation relation_type must name a SpecRelationType",
+                ));
+            }
+        }
+        for key in if fields.contains_key("relation_type") {
+            &["type"][..]
+        } else {
+            &["type", "target", "evidence"][..]
+        } {
+            text(source, required(source, config, &fields, key)?)?;
+        }
+        let type_id = text(source, fields["type"])?;
+        if !resolver
+            .ids
+            .get(type_id)
+            .is_some_and(|(kind, _)| *kind == K::SpecObjectType)
+        {
+            return Err(error(
+                source,
+                fields["type"],
+                format!("annotation type {type_id:?} must name a SpecObjectType"),
+            ));
+        }
+        let keys = resolver.keys.get(type_id).ok_or_else(|| {
+            error(
+                source,
+                fields["type"],
+                "annotation type requires compact attribute keys",
+            )
+        })?;
+        let mut assigned = BTreeMap::new();
+        for field in ["target", "evidence"] {
+            let Some(value) = fields.get(field).copied() else {
+                continue;
+            };
+            let key = text(source, value)?;
+            let definition = keys.get(key).ok_or_else(|| {
+                error(
+                    source,
+                    value,
+                    format!("unknown annotation attribute key {key:?}"),
+                )
+            })?;
+            if resolver.definition_kind(definition)? != K::AttributeDefinitionString {
+                return Err(error(
+                    source,
+                    value,
+                    format!("annotation {field} must use a string attribute"),
+                ));
+            }
+            if assigned.insert(key, value).is_some() {
+                return Err(error(
+                    source,
+                    value,
+                    format!("duplicate annotation attribute key {key:?}"),
+                ));
+            }
+        }
+        if let Some(values) = fields.get("values") {
+            for (key, value) in table(source, values)? {
+                if !keys.contains_key(key) {
+                    return Err(error(
+                        source,
+                        value,
+                        format!("unknown annotation attribute key {key:?}"),
+                    ));
+                }
+                if assigned.insert(key, value).is_some() {
+                    return Err(error(
+                        source,
+                        value,
+                        format!("duplicate annotation attribute key {key:?}"),
+                    ));
+                }
+                if !matches!(value.kind, AuthoringValueKind::Scalar(_)) {
+                    return Err(error(
+                        source,
+                        value,
+                        "annotation values require native scalar literals",
+                    ));
+                }
+            }
+        }
+    }
+    for (r, candidate) in candidates {
+        let source = &resolver.sources[r];
+        let fields = table(source, &candidate.value)?;
+        let profile = if let Some(profile) = fields.get("profile") {
+            text(source, profile)?.to_owned()
+        } else {
+            let path = text(source, required(source, &candidate.value, &fields, "path")?)?;
+            let Some(profile) = macros.get(path).map(String::as_str).or_else(|| {
+                // Bare legacy names yield to exact project macro registrations.
+                (matches!(path, "implements" | "tests") && profiles.contains_key(path))
+                    .then_some(path)
+            }) else {
+                continue;
+            };
+            profile.to_owned()
+        };
+        if !profiles.contains_key(&profile) {
+            return Err(error(
+                source,
+                fields.get("profile").copied().unwrap_or(&candidate.value),
+                format!("missing annotation profile {profile:?}"),
+            ));
+        }
+        for (key, value) in &fields {
+            if !matches!(
+                *key,
+                "path" | "item" | "target" | "symbolic" | "error" | "profile"
+            ) {
+                return Err(error(
+                    source,
+                    value,
+                    format!("unknown annotation-use field {key:?}"),
+                ));
+            }
+        }
+        text(source, required(source, &candidate.value, &fields, "path")?)?;
+        if candidate.symbol.is_some() {
+            return Err(error(
+                source,
+                &candidate.value,
+                "annotation uses cannot define symbols",
+            ));
+        }
+        if let Some(value) = fields.get("error") {
+            return Err(error(source, &candidate.value, text(source, value)?));
+        }
+        let symbolic = required(source, &candidate.value, &fields, "symbolic")?;
+        let AuthoringValueKind::Scalar(Value::Boolean(symbolic)) = symbolic.kind else {
+            return Err(error(source, symbolic, "expected boolean"));
+        };
+        annotations.push((
+            r,
+            Annotation {
+                profile,
+                target: text(
+                    source,
+                    required(source, &candidate.value, &fields, "target")?,
+                )?
+                .into(),
+                item: text(source, required(source, &candidate.value, &fields, "item")?)?.into(),
+                symbolic,
+                span: candidate.value.span,
+            },
+        ));
+        first_compact.get_or_insert(r);
+    }
+    if first_compact.is_none() && annotations.is_empty() {
+        return Ok(());
+    }
+    // Generated coverage objects must not become targets of later annotations.
+    // Target eligibility is fixed by the declarations, not annotation order.
+    let declared_objects: std::collections::BTreeSet<_> = resolver
+        .ids
+        .iter()
+        .filter(|(_, (kind, _))| *kind == K::SpecObject)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for (r, annotation) in annotations {
+        let source = &resolver.sources[r];
+        let at = string("", annotation.span.clone());
+        let (pr, config) = profiles.get(&annotation.profile).ok_or_else(|| {
+            error(
+                source,
+                &at,
+                format!("missing annotation profile {:?}", annotation.profile),
+            )
+        })?;
+        let ps = &resolver.sources[*pr];
+        let fields = table(ps, config)?;
+        let target = if annotation.symbolic {
+            symbols
+                .get(&annotation.target)
+                .ok_or_else(|| {
+                    error(
+                        source,
+                        &at,
+                        format!("missing requirement symbol {:?}", annotation.target),
+                    )
+                })?
+                .as_str()
+        } else {
+            &annotation.target
+        };
+        if !declared_objects.contains(target) {
+            return Err(error(
+                source,
+                &at,
+                format!("annotation target {target:?} must name a declared SpecObject"),
+            ));
+        }
+        let evidence = format!("{}::{}", source.path().display(), annotation.item);
+        let id = stable_id("C", &[&annotation.profile, &evidence, target]);
+        if resolver.ids.contains_key(&id) {
+            return Err(error(
+                source,
+                &at,
+                format!("duplicate generated identifier {id:?}"),
+            ));
+        }
+        let mut values = Vec::new();
+        if let Some(configured) = fields.get("values") {
+            for (key, value) in table(ps, configured)? {
+                resolver
+                    .origins
+                    .insert((id.clone(), format!("values.{key}")), (*pr, value.clone()));
+                let mut value = value.clone();
+                value.span = annotation.span.clone();
+                values.push((key.to_owned(), value));
+            }
+        }
+        for (field, content) in [("target", target), ("evidence", evidence.as_str())] {
+            if let Some(key) = fields.get(field) {
+                values.push((
+                    text(ps, key)?.into(),
+                    string(content, annotation.span.clone()),
+                ));
+            }
+        }
+        let locator = source_locator(source, annotation.span.clone())?;
+        resolver
+            .origins
+            .insert((id.clone(), "type".into()), (*pr, fields["type"].clone()));
+        let value = AuthoringValue {
+            span: annotation.span.clone(),
+            kind: AuthoringValueKind::Table(vec![
+                ("id".into(), string(&id, annotation.span.clone())),
+                (
+                    "alternative_id".into(),
+                    string(&locator, annotation.span.clone()),
+                ),
+                (
+                    "type".into(),
+                    string(text(ps, fields["type"])?, annotation.span.clone()),
+                ),
+                (
+                    "values".into(),
+                    AuthoringValue {
+                        kind: AuthoringValueKind::Table(values),
+                        span: annotation.span.clone(),
+                    },
+                ),
+            ]),
+        };
+        resolver.ids.insert(
+            id.clone(),
+            (
+                K::SpecObject,
+                Location {
+                    path: source.path().into(),
+                    span: Some(annotation.span.clone()),
+                },
+            ),
+        );
+        resolver.declarations.push((
+            r,
+            Declaration {
+                family: "spec-object".into(),
+                value,
+                symbol: None,
+            },
+        ));
+        if let Some(relation_type) = fields.get("relation_type") {
+            let relation_id = stable_id("R", &[&annotation.profile, &evidence, target]);
+            if resolver.ids.contains_key(&relation_id) {
+                return Err(error(
+                    source,
+                    &at,
+                    format!("duplicate generated identifier {relation_id:?}"),
+                ));
+            }
+            let mut entries = vec![
+                ("id".into(), string(&relation_id, annotation.span.clone())),
+                (
+                    "type".into(),
+                    string(text(ps, relation_type)?, annotation.span.clone()),
+                ),
+                ("source".into(), string(&id, annotation.span.clone())),
+                ("target".into(), string(target, annotation.span.clone())),
+                (
+                    "alternative_id".into(),
+                    string(locator, annotation.span.clone()),
+                ),
+            ];
+            resolver.origins.insert(
+                (relation_id.clone(), "type".into()),
+                (*pr, (*relation_type).clone()),
+            );
+            if let Some(values) = fields.get("relation_values") {
+                resolver.origins.insert(
+                    (relation_id.clone(), "values".into()),
+                    (*pr, (*values).clone()),
+                );
+                for (key, value) in table(ps, values)? {
+                    resolver.origins.insert(
+                        (relation_id.clone(), format!("values.{key}")),
+                        (*pr, value.clone()),
+                    );
+                }
+                entries.push(("values".into(), (*values).clone()));
+            }
+            resolver.ids.insert(
+                relation_id,
+                (
+                    K::SpecRelation,
+                    Location {
+                        path: source.path().into(),
+                        span: Some(annotation.span.clone()),
+                    },
+                ),
+            );
+            resolver.declarations.push((
+                r,
+                Declaration {
+                    family: "spec-relation".into(),
+                    symbol: None,
+                    value: AuthoringValue {
+                        kind: AuthoringValueKind::Table(entries),
+                        span: annotation.span,
+                    },
+                },
+            ));
+        }
+    }
+    let auto_header = first_compact.filter(|_| !resources.iter().any(ResourceStore::has_header));
+    for (r, resource) in resources.iter_mut().enumerate() {
+        let mut builder = ResourceBuilder::new(resource.source.clone());
+        let at = string("", 0..0);
+        resolver.emit(
+            &mut builder,
+            r,
+            &at,
+            Event::BeginNode {
+                class: NodeClass::Concrete(K::Root),
+                role: None,
+            },
+        )?;
+        if auto_header == Some(r) {
+            resolver.emit(
+                &mut builder,
+                r,
+                &at,
+                Event::BeginNode {
+                    class: NodeClass::Concrete(K::Header),
+                    role: Some(R::Header),
+                },
+            )?;
+            for (attr, value) in [
+                (A::Identifier, Value::String("DOC-REQIF".into())),
+                (A::Title, Value::String("Requirements".into())),
+                (A::CreationTime, Value::DateTime(EPOCH.into())),
+                (
+                    A::ReqIfVersion,
+                    Value::String(crate::model::REQIF_SPEC_VERSION.into()),
+                ),
+                (A::ReqIfToolId, Value::String("cargo-reqif2".into())),
+                (A::SourceToolId, Value::String("cargo-reqif2".into())),
+            ] {
+                resolver.default_attribute(&mut builder, r, &at, K::Header, attr, value)?;
+            }
+            resolver.emit(&mut builder, r, &at, Event::EndNode)?;
+        }
+        resolver.emit(
+            &mut builder,
+            r,
+            &at,
+            Event::BeginNode {
+                class: NodeClass::Concrete(K::Content),
+                role: Some(R::Content),
+            },
+        )?;
+        for (dr, declaration) in &resolver.declarations {
+            if *dr != r || declaration.family == "attribute-definition" {
+                continue;
+            }
+            let kind = family(&resolver.sources[r], declaration)?;
+            let role = K::Content
+                .associations()
+                .find(|a| a.association_type.is_composite() && kind.is_a(a.target))
+                .unwrap()
+                .role;
+            resolver.lower(&mut builder, r, declaration, role)?;
+        }
+        resolver.emit(&mut builder, r, &at, Event::EndNode)?;
+        resolver.emit(&mut builder, r, &at, Event::EndNode)?;
+        resource.append_lowered(
+            builder
+                .finish()
+                .map_err(|e| e.into_iter().next().unwrap())?,
+        );
+    }
+    // Lower configured literals through the same model-driven value path as used
+    // annotations, then check their declared constraints without adding objects.
+    // Synthetic validation IDs must not inherit origins from generated objects.
+    resolver.origins.clear();
+    for (r, config) in profiles.values() {
+        let fields = table(&resolver.sources[*r], config)?;
+        for (value_key, type_key, family, role) in [
+            ("values", "type", "spec-object", R::SpecObjects),
+            (
+                "relation_values",
+                "relation_type",
+                "spec-relation",
+                R::SpecRelations,
+            ),
+        ] {
+            let Some(values) = fields.get(value_key) else {
+                continue;
+            };
+            let mut builder = ResourceBuilder::new(resolver.sources[*r].clone());
+            for (kind, role) in [(K::Root, None), (K::Content, Some(R::Content))] {
+                resolver.emit(
+                    &mut builder,
+                    *r,
+                    config,
+                    Event::BeginNode {
+                        class: NodeClass::Concrete(kind),
+                        role,
+                    },
+                )?;
+            }
+            let mut entries = vec![
+                ("id".into(), string("PROFILE", config.span.clone())),
+                ("type".into(), fields[type_key].clone()),
+                ("values".into(), (*values).clone()),
+            ];
+            if family == "spec-relation" {
+                entries.push((
+                    "source".into(),
+                    string("PROFILE-SOURCE", config.span.clone()),
+                ));
+                entries.push((
+                    "target".into(),
+                    string("PROFILE-TARGET", config.span.clone()),
+                ));
+            }
+            resolver.lower(
+                &mut builder,
+                *r,
+                &Declaration {
+                    family: family.into(),
+                    symbol: None,
+                    value: AuthoringValue {
+                        span: config.span.clone(),
+                        kind: AuthoringValueKind::Table(entries),
+                    },
+                },
+                role,
+            )?;
+            for _ in 0..2 {
+                resolver.emit(&mut builder, *r, config, Event::EndNode)?;
+            }
+            builder
+                .finish()
+                .map_err(|e| e.into_iter().next().unwrap())?
+                .validate_profile_values(resources)?;
+        }
+    }
+    Ok(())
+}
+
+fn same_value(a: &AuthoringValue, b: &AuthoringValue) -> bool {
+    match (&a.kind, &b.kind) {
+        (AuthoringValueKind::Scalar(a), AuthoringValueKind::Scalar(b)) => a == b,
+        (AuthoringValueKind::Array(a), AuthoringValueKind::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
+        }
+        (AuthoringValueKind::Table(a), AuthoringValueKind::Table(b)) => {
+            a.len() == b.len()
+                && a.iter().all(|(k, v)| {
+                    b.iter()
+                        .find(|(key, _)| key == k)
+                        .is_some_and(|(_, other)| same_value(v, other))
+                })
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+
+    fn s(value: &str) -> AuthoringValue {
+        string(value, 2..4)
+    }
+    fn t(fields: Vec<(&str, AuthoringValue)>) -> AuthoringValue {
+        AuthoringValue {
+            span: 1..8,
+            kind: AuthoringValueKind::Table(
+                fields.into_iter().map(|(k, v)| (k.into(), v)).collect(),
+            ),
+        }
+    }
+    fn a(items: Vec<AuthoringValue>) -> AuthoringValue {
+        AuthoringValue {
+            span: 1..8,
+            kind: AuthoringValueKind::Array(items),
+        }
+    }
+    fn d(family: &str, fields: Vec<(&str, AuthoringValue)>) -> Declaration {
+        Declaration {
+            family: family.into(),
+            value: t(fields),
+            symbol: None,
+        }
+    }
+    fn resource(path: &str, declarations: Vec<Declaration>) -> ResourceStore {
+        let mut r = ResourceStore::new(LoadedSource::new(path.into(), "0123456789".into()));
+        r.append_authoring(AuthoringResource {
+            declarations,
+            annotations: Vec::new(),
+        });
+        r
+    }
+    fn fragments(kind: &str, value: AuthoringValue) -> Vec<ResourceStore> {
+        vec![
+            resource(
+                "object.rs",
+                vec![d(
+                    "spec-object",
+                    vec![
+                        ("id", s("REQ")),
+                        ("type", s("SOT")),
+                        ("values", t(vec![("text", value)])),
+                    ],
+                )],
+            ),
+            resource(
+                "type.toml",
+                vec![d(
+                    "spec-object-type",
+                    vec![("id", s("SOT")), ("attributes", a(vec![s("AD")]))],
+                )],
+            ),
+            resource(
+                "definition.toml",
+                vec![d(
+                    "attribute-definition",
+                    vec![("id", s("AD")), ("key", s("text")), ("datatype", s("DT"))],
+                )],
+            ),
+            resource(
+                "datatype.toml",
+                vec![d("datatype", vec![("id", s("DT")), ("kind", s(kind))])],
+            ),
+        ]
+    }
+    fn fails(resources: Vec<ResourceStore>, expected: &str) -> Vec<Diagnostic> {
+        let errors = Store::join(resources)
+            .err()
+            .expect("must reject invalid authoring");
+        assert!(
+            errors.iter().any(|e| e.message.contains(expected)),
+            "{errors:?}"
+        );
+        errors
+    }
+
+    #[test]
+    fn cross_resource_lowering_preserves_every_origin_and_arena_handles() {
+        let store = Store::join(fragments("string", s("hello"))).unwrap();
+        assert_eq!(
+            store
+                .sources()
+                .iter()
+                .map(|s| s.path().to_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["object.rs", "type.toml", "definition.toml", "datatype.toml"]
+        );
+        let def_id = store.find("AD").unwrap();
+        let def = store.node(def_id).unwrap();
+        assert_eq!(def.kind(), K::AttributeDefinitionString);
+        assert_eq!(def.parent(), store.find("SOT"));
+        assert_eq!(def.location().path.to_str(), Some("definition.toml"));
+        assert_eq!(def.location().span, Some(1..8));
+        assert_eq!(
+            def.references()[0].location.path.to_str(),
+            Some("definition.toml")
+        );
+        assert_eq!(def.references()[0].location.span, Some(2..4));
+        assert_eq!(
+            def.attributes()
+                .iter()
+                .find(|a| a.kind == A::Identifier)
+                .unwrap()
+                .location
+                .span,
+            Some(2..4)
+        );
+        assert_eq!(
+            store.node(store.find("SOT").unwrap()).unwrap().children()[0].node,
+            def_id
+        );
+        let header = store.node(store.find("DOC-REQIF").unwrap()).unwrap();
+        assert_eq!(header.location().span, Some(0..0));
+        assert_eq!(header.location().path.to_str(), Some("object.rs"));
+        assert_eq!(header.string(A::CreationTime), Some(EPOCH));
+        assert_eq!(
+            store
+                .node(store.find("DT").unwrap())
+                .unwrap()
+                .attribute(A::MaxLength),
+            Some(&Value::Integer(i64::MAX))
+        );
+    }
+
+    #[test]
+    fn xhtml_is_datatype_driven_and_retains_literal_provenance() {
+        let store = Store::join(fragments("xhtml", s("<p>A &amp; <em>B</em></p>"))).unwrap();
+        assert_eq!(store.of_kind(K::AttributeDefinitionXhtml).count(), 1);
+        let (_, value) = store.of_kind(K::AttributeValueXhtml).next().unwrap();
+        assert_eq!(value.reference(R::Definition), store.find("AD"));
+        assert_eq!(value.children()[0].role, R::TheValue);
+        let payload = &store.node(value.children()[0].node).unwrap().payloads()[0];
+        assert_eq!(
+            payload.content,
+            "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>A &amp; <em>B</em></p></div>"
+        );
+        assert_eq!(payload.location.path.to_str(), Some("object.rs"));
+        assert_eq!(payload.location.span, Some(2..4));
+        let store = Store::join(fragments("string", s("<p>not markup</p>"))).unwrap();
+        assert_eq!(store.of_kind(K::XhtmlContent).count(), 0);
+        for bad in [
+            "<p>",
+            "<script/>",
+            "<p xmlns='urn:foreign'/>",
+            "<!DOCTYPE p><p/>",
+            "<p>&unknown;</p>",
+            "<p>&#0;</p>",
+            "<p>\u{1}</p>",
+            "<p><?bad?></p>",
+        ] {
+            let errors = fails(fragments("xhtml", s(bad)), "XHTML");
+            assert_eq!(errors[0].location.as_ref().unwrap().span, Some(2..4));
+            assert_eq!(
+                errors[0].location.as_ref().unwrap().path.to_str(),
+                Some("object.rs")
+            );
+        }
+        fails(
+            fragments("xhtml", scalar(Value::Integer(1), 2..4)),
+            "expected string",
+        );
+    }
+
+    #[test]
+    fn primitives_are_inferred_from_model_not_literal_shape() {
+        for (name, value, kind) in [
+            (
+                "boolean",
+                scalar(Value::Boolean(true), 2..4),
+                K::AttributeValueBoolean,
+            ),
+            (
+                "integer",
+                scalar(Value::Integer(42), 2..4),
+                K::AttributeValueInteger,
+            ),
+            (
+                "real",
+                scalar(Value::Float(4.2), 2..4),
+                K::AttributeValueReal,
+            ),
+            ("date", s(EPOCH), K::AttributeValueDate),
+            ("string", s(EPOCH), K::AttributeValueString),
+        ] {
+            let store = Store::join(fragments(name, value)).unwrap();
+            assert_eq!(store.of_kind(kind).count(), 1);
+        }
+        fails(fragments("boolean", s("true")), "requires Boolean");
+        fails(
+            fragments("integer", scalar(Value::Float(1.5), 2..4)),
+            "requires Integer",
+        );
+        fails(fragments("date", s("not a date")), "RFC3339");
+        fails(
+            fragments("real", scalar(Value::Float(f64::NAN), 2..4)),
+            "finite",
+        );
+        for kind in ["enumeration", "unknown"] {
+            fails(fragments(kind, s("text")), "unsupported authoring datatype");
+        }
+    }
+
+    #[test]
+    fn numeric_bounds_and_accuracy_are_validated() {
+        for (kind, min, max, value, expected) in [
+            (
+                "integer",
+                Value::Integer(2),
+                Value::Integer(1),
+                Value::Integer(1),
+                "min must not exceed",
+            ),
+            (
+                "integer",
+                Value::Integer(0),
+                Value::Integer(2),
+                Value::Integer(3),
+                "outside datatype bounds",
+            ),
+            (
+                "real",
+                Value::Float(0.0),
+                Value::Float(2.0),
+                Value::Float(-1.0),
+                "outside datatype bounds",
+            ),
+            (
+                "real",
+                Value::Float(f64::NEG_INFINITY),
+                Value::Float(2.0),
+                Value::Float(1.0),
+                "finite",
+            ),
+        ] {
+            let mut resources = fragments(kind, scalar(value, 2..4));
+            let AuthoringValueKind::Table(fields) =
+                &mut resources[3].authoring.declarations[0].value.kind
+            else {
+                unreachable!()
+            };
+            fields.extend([
+                ("min".into(), scalar(min, 2..4)),
+                ("max".into(), scalar(max, 2..4)),
+            ]);
+            fails(resources, expected);
+        }
+        let mut resources = fragments("real", scalar(Value::Float(1.0), 2..4));
+        let AuthoringValueKind::Table(fields) =
+            &mut resources[3].authoring.declarations[0].value.kind
+        else {
+            unreachable!()
+        };
+        fields.push(("accuracy".into(), scalar(Value::Integer(-1), 2..4)));
+        fails(resources, "accuracy must be nonnegative");
+    }
+
+    #[test]
+    fn ownership_keys_namespace_and_unknown_fields_are_strict() {
+        let mut resources = fragments("string", s("value"));
+        resources.remove(1);
+        fails(resources, "has no owner");
+        let mut resources = fragments("string", s("value"));
+        resources[1].authoring.declarations.push(d(
+            "spec-object-type",
+            vec![("id", s("OTHER")), ("attributes", a(vec![s("AD")]))],
+        ));
+        fails(resources, "exactly one owner");
+        let mut resources = fragments("string", s("value"));
+        resources[2].authoring.declarations.push(d(
+            "attribute-definition",
+            vec![("id", s("AD2")), ("key", s("text")), ("datatype", s("DT"))],
+        ));
+        resources[1].authoring.declarations[0] = d(
+            "spec-object-type",
+            vec![("id", s("SOT")), ("attributes", a(vec![s("AD"), s("AD2")]))],
+        );
+        fails(resources, "duplicate attribute key");
+        let mut resources = fragments("string", s("value"));
+        resources[0]
+            .authoring
+            .declarations
+            .push(d("spec-object", vec![("id", s("DT")), ("type", s("SOT"))]));
+        fails(resources, "duplicate identifier");
+        let mut resources = fragments("string", s("value"));
+        resources[0].authoring.declarations[0] = d(
+            "spec-object",
+            vec![
+                ("id", s("REQ")),
+                ("type", s("SOT")),
+                ("values", t(vec![("missing", s("value"))])),
+            ],
+        );
+        fails(resources, "unknown attribute key");
+        for fields in [
+            vec![("id", s("X")), ("id", s("Y"))],
+            vec![("id", s("X")), ("typo", s("Y"))],
+        ] {
+            fails(
+                vec![resource("bad", vec![d("spec-object-type", fields)])],
+                "authoring",
+            );
+        }
+    }
+
+    #[test]
+    fn defaults_merge_by_value_and_explicit_header_wins() {
+        let mut resources = fragments("string", s("value"));
+        for path in ["defaults1", "defaults2"] {
+            resources.push(resource(
+                path,
+                vec![d(
+                    "defaults",
+                    vec![
+                        ("title", s("Shared")),
+                        ("last_change", s("2026-01-01T00:00:00Z")),
+                    ],
+                )],
+            ));
+        }
+        let store = Store::join(resources).unwrap();
+        assert_eq!(
+            store
+                .node(store.find("DOC-REQIF").unwrap())
+                .unwrap()
+                .string(A::Title),
+            Some("Shared")
+        );
+        assert_eq!(
+            store
+                .node(store.find("AD").unwrap())
+                .unwrap()
+                .string(A::LastChange),
+            Some("2026-01-01T00:00:00Z")
+        );
+        let mut resources = fragments("string", s("value"));
+        resources.push(resource("a", vec![d("defaults", vec![("title", s("A"))])]));
+        resources.push(resource("b", vec![d("defaults", vec![("title", s("B"))])]));
+        assert_eq!(
+            fails(resources, "conflicting defaults")[0].related[0]
+                .path
+                .to_str(),
+            Some("a")
+        );
+        let mut resources = fragments("string", s("value"));
+        let source = LoadedSource::new("legacy.xml".into(), "".into());
+        let mut builder = ResourceBuilder::new(source.clone());
+        for event in [
+            Event::BeginNode {
+                class: NodeClass::Concrete(K::Root),
+                role: None,
+            },
+            Event::BeginNode {
+                class: NodeClass::Concrete(K::Header),
+                role: Some(R::Header),
+            },
+        ] {
+            builder.emit_from(&source, event, 0..0).unwrap();
+        }
+        for (kind, value) in [
+            (A::Identifier, Value::String("EXPLICIT".into())),
+            (A::CreationTime, Value::DateTime(EPOCH.into())),
+            (A::Title, Value::String("Explicit".into())),
+            (A::ReqIfVersion, Value::String("1.2".into())),
+            (A::ReqIfToolId, Value::String("test".into())),
+            (A::SourceToolId, Value::String("test".into())),
+        ] {
+            builder
+                .emit_from(&source, Event::Attribute { kind, value }, 0..0)
+                .unwrap();
+        }
+        for _ in 0..2 {
+            builder.emit_from(&source, Event::EndNode, 0..0).unwrap();
+        }
+        resources.push(builder.finish().unwrap());
+        let store = Store::join(resources).unwrap();
+        assert!(store.find("DOC-REQIF").is_none());
+        assert!(store.find("EXPLICIT").is_some());
+        assert_eq!(store.sources().len(), 5);
+    }
+
+    fn annotated() -> Vec<ResourceStore> {
+        let mut resources = fragments("string", s("requirement"));
+        resources[0].authoring.declarations[0].symbol = Some("MY_REQ".into());
+        resources[0].authoring.annotations.push(Annotation {
+            profile: "implements".into(),
+            target: "MY_REQ".into(),
+            symbolic: true,
+            item: "module::function".into(),
+            span: 5..7,
+        });
+        resources.push(resource(
+            "coverage.toml",
+            vec![
+                d(
+                    "attribute-definition",
+                    vec![
+                        ("id", s("TARGET")),
+                        ("key", s("target")),
+                        ("datatype", s("DT")),
+                    ],
+                ),
+                d(
+                    "attribute-definition",
+                    vec![
+                        ("id", s("EVIDENCE")),
+                        ("key", s("evidence")),
+                        ("datatype", s("DT")),
+                    ],
+                ),
+                d(
+                    "attribute-definition",
+                    vec![("id", s("KIND")), ("key", s("kind")), ("datatype", s("DT"))],
+                ),
+                d(
+                    "spec-object-type",
+                    vec![
+                        ("id", s("COVERAGE")),
+                        ("attributes", a(vec![s("TARGET"), s("EVIDENCE"), s("KIND")])),
+                    ],
+                ),
+                d(
+                    "annotations",
+                    vec![(
+                        "implements",
+                        t(vec![
+                            ("type", s("COVERAGE")),
+                            ("target", s("target")),
+                            ("evidence", s("evidence")),
+                            ("values", t(vec![("kind", s("implementation"))])),
+                        ]),
+                    )],
+                ),
+            ],
+        ));
+        resources
+    }
+
+    #[test]
+    fn annotation_profiles_symbols_and_stable_identifiers() {
+        let store = Store::join(annotated()).unwrap();
+        let coverage = store
+            .of_kind(K::SpecObject)
+            .map(|(_, n)| n)
+            .find(|n| n.string(A::Identifier) != Some("REQ"))
+            .unwrap();
+        let id = coverage.string(A::Identifier).unwrap();
+        let values = coverage
+            .children()
+            .iter()
+            .filter(|c| c.role == R::Values)
+            .map(|c| store.node(c.node).unwrap().string(A::TheValue).unwrap())
+            .collect::<Vec<_>>();
+        assert!(values.contains(&"REQ"));
+        assert!(values.contains(&"object.rs::module::function"));
+        assert!(values.contains(&"implementation"));
+        let configured = coverage
+            .children()
+            .iter()
+            .map(|c| store.node(c.node).unwrap())
+            .find(|n| n.string(A::TheValue) == Some("implementation"))
+            .unwrap();
+        assert_eq!(configured.location().path.to_str(), Some("coverage.toml"));
+        assert_eq!(configured.attributes()[0].location.span, Some(2..4));
+        assert_eq!(
+            coverage.references()[0].location.path.to_str(),
+            Some("coverage.toml")
+        );
+        let mut resources = annotated();
+        resources[0].authoring.annotations[0].span = 0..1;
+        let again = Store::join(resources).unwrap();
+        assert!(again.find(id).is_some());
+        let mut resources = annotated();
+        let annotation = resources[0].authoring.annotations[0].clone();
+        resources[0].authoring.annotations.push(annotation);
+        fails(resources, "duplicate generated identifier");
+        let mut resources = annotated();
+        resources[0].authoring.annotations[0].target = "MISSING".into();
+        fails(resources, "missing requirement symbol");
+        let mut resources = annotated();
+        resources[0].authoring.annotations[0].symbolic = false;
+        resources[0].authoring.annotations[0].target = "DT".into();
+        fails(resources, "must name a declared SpecObject");
+        let mut resources = annotated();
+        resources[1].authoring.declarations[0].symbol = Some("MY_REQ".into());
+        fails(resources, "duplicate authoring symbol");
+    }
+
+    fn candidate(path: &str) -> Declaration {
+        d(
+            "annotation-use",
+            vec![
+                ("path", s(path)),
+                ("item", s("module::function")),
+                ("target", s("MY_REQ")),
+                ("symbolic", scalar(Value::Boolean(true), 2..4)),
+            ],
+        )
+    }
+
+    fn traced(profile_fields: Vec<(&str, AuthoringValue)>) -> Vec<ResourceStore> {
+        let mut resources = annotated();
+        resources[0].authoring.annotations.clear();
+        resources[0]
+            .authoring
+            .declarations
+            .push(candidate("coverage_demo_macros::implements"));
+        resources[4].authoring.declarations[4] =
+            d("annotations", vec![("implementation", t(profile_fields))]);
+        resources[4].authoring.declarations.extend([
+            d(
+                "spec-relation-type",
+                vec![
+                    ("id", s("SRT-IMPLEMENTS")),
+                    ("attributes", a(vec![s("REL-KIND")])),
+                ],
+            ),
+            d(
+                "attribute-definition",
+                vec![
+                    ("id", s("REL-KIND")),
+                    ("key", s("kind")),
+                    ("datatype", s("DT")),
+                ],
+            ),
+        ]);
+        resources
+    }
+
+    fn relation_profile() -> Vec<(&'static str, AuthoringValue)> {
+        vec![
+            (
+                "macros",
+                a(vec![s("implements"), s("coverage_demo_macros::implements")]),
+            ),
+            ("type", s("COVERAGE")),
+            ("relation_type", s("SRT-IMPLEMENTS")),
+            ("values", t(vec![("kind", s("implementation"))])),
+            ("relation_values", t(vec![("kind", s("trace"))])),
+        ]
+    }
+
+    #[test]
+    fn candidates_are_exact_opt_in_bindings_and_do_not_generate_headers() {
+        for path in [
+            "implements",
+            "tests",
+            "other::implements",
+            "::coverage_demo_macros::implements",
+        ] {
+            let mut ignored = candidate(path);
+            ignored.value = t(vec![("path", s(path)), ("error", s("malformed candidate"))]);
+            let resolved = resolve(vec![resource("ignored.rs", vec![ignored])]).unwrap();
+            assert!(!resolved[0].has_header());
+        }
+        let mut resources = traced(relation_profile());
+        resources[0].authoring.declarations[1] = candidate("other::implements");
+        assert_eq!(
+            Store::join(resources)
+                .unwrap()
+                .of_kind(K::SpecObject)
+                .count(),
+            1
+        );
+
+        for path in ["implements", "coverage_demo_macros::implements"] {
+            let mut resources = traced(relation_profile());
+            resources[0].authoring.declarations[1] = d(
+                "annotation-use",
+                vec![("path", s(path)), ("error", s("malformed candidate"))],
+            );
+            let errors = fails(resources, "malformed candidate");
+            assert_eq!(
+                errors[0].location.as_ref().unwrap().path.to_str(),
+                Some("object.rs")
+            );
+            assert_eq!(errors[0].location.as_ref().unwrap().span, Some(1..8));
+        }
+        let mut resources = traced(relation_profile());
+        let AuthoringValueKind::Table(fields) =
+            &mut resources[0].authoring.declarations[1].value.kind
+        else {
+            unreachable!()
+        };
+        fields.push(("profile".into(), s("missing")));
+        let errors = fails(resources, "missing annotation profile");
+        assert_eq!(errors[0].location.as_ref().unwrap().span, Some(2..4));
+
+        let mut resources = traced(relation_profile());
+        resources[0].authoring.declarations[1] = candidate("reqif_macros::trace");
+        let AuthoringValueKind::Table(fields) =
+            &mut resources[0].authoring.declarations[1].value.kind
+        else {
+            unreachable!()
+        };
+        fields.push(("profile".into(), s("implementation")));
+        assert_eq!(
+            Store::join(resources)
+                .unwrap()
+                .of_kind(K::SpecRelation)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn registered_paths_and_unused_relation_profiles_are_validated() {
+        for paths in [
+            vec![""],
+            vec!["::implements"],
+            vec!["x::"],
+            vec!["x::::y"],
+            vec!["x-y"],
+            vec!["x y"],
+            vec!["1x"],
+            vec!["_"],
+            vec!["x::<T>"],
+            vec!["implements", "implements"],
+        ] {
+            let mut fields = relation_profile();
+            fields[0].1 = a(paths.iter().map(|path| s(path)).collect());
+            let mut resources = traced(fields);
+            resources[0].authoring.declarations.pop();
+            fails(
+                resources,
+                if paths.len() == 2 {
+                    "duplicate annotation macro"
+                } else {
+                    "invalid annotation macro path"
+                },
+            );
+        }
+        let mut resources = traced(relation_profile());
+        resources.push(resource(
+            "duplicate.toml",
+            vec![d("annotations", vec![("other", t(relation_profile()))])],
+        ));
+        fails(resources, "duplicate annotation macro");
+        for (key, value, expected) in [
+            ("relation_type", s("SOT"), "must name a SpecRelationType"),
+            (
+                "relation_type",
+                s("MISSING"),
+                "must name a SpecRelationType",
+            ),
+            ("type", s("SRT-IMPLEMENTS"), "must name a SpecObjectType"),
+            (
+                "relation_values",
+                t(vec![("target", s("x"))]),
+                "unknown attribute key",
+            ),
+            (
+                "relation_values",
+                t(vec![("kind", scalar(Value::Integer(1), 6..7))]),
+                "requires String",
+            ),
+            (
+                "relation_values",
+                t(vec![("kind", t(vec![]))]),
+                "expected scalar",
+            ),
+        ] {
+            for used in [false, true] {
+                let mut fields = relation_profile();
+                fields.iter_mut().find(|(k, _)| *k == key).unwrap().1 = value.clone();
+                let mut resources = traced(fields);
+                if !used {
+                    resources[0].authoring.declarations.pop();
+                }
+                let errors = fails(resources, expected);
+                assert_eq!(
+                    errors[0].location.as_ref().unwrap().path.to_str(),
+                    Some("coverage.toml")
+                );
+            }
+        }
+        let mut fields = relation_profile();
+        fields.retain(|(key, _)| *key != "relation_type");
+        fails(traced(fields), "relation_values requires relation_type");
+        for missing in ["target", "evidence"] {
+            let mut fields = vec![
+                ("type", s("COVERAGE")),
+                ("target", s("target")),
+                ("evidence", s("evidence")),
+            ];
+            fields.retain(|(key, _)| *key != missing);
+            fails(
+                traced(fields),
+                &format!("missing authoring field {missing:?}"),
+            );
+        }
+    }
+
+    #[test]
+    fn generated_relations_and_locators_preserve_identity_and_provenance() {
+        let mut primary_ids = Vec::new();
+        for newline in [false, true] {
+            let mut resources = traced(relation_profile());
+            resources[0].source = LoadedSource::new(
+                "src/a b#%\u{e9}.rs".into(),
+                if newline {
+                    "\n0123456789"
+                } else {
+                    "0123456789"
+                }
+                .into(),
+            );
+            if newline {
+                resources[0].authoring.declarations[1].value.span = 2..9;
+            }
+            let store = Store::join(resources).unwrap();
+            let (rel_id, relation) = store.of_kind(K::SpecRelation).next().unwrap();
+            let evidence_id = relation.reference(R::Source).unwrap();
+            let evidence = store.node(evidence_id).unwrap();
+            assert_eq!(relation.reference(R::Target), store.find("REQ"));
+            assert_eq!(relation.reference(R::Type), store.find("SRT-IMPLEMENTS"));
+            assert_eq!(evidence.reference(R::Type), store.find("COVERAGE"));
+            let ids = [evidence, relation].map(|n| n.string(A::Identifier).unwrap().to_owned());
+            assert!(ids[0].starts_with("C_"));
+            assert!(ids[1].starts_with("R_"));
+            primary_ids.push(ids);
+            for (id, node) in [(evidence_id, evidence), (rel_id, relation)] {
+                let alt = node
+                    .children()
+                    .iter()
+                    .find(|c| c.role == R::AlternativeId)
+                    .unwrap();
+                let alt = store.node(alt.node).unwrap();
+                let locator = format!(
+                    "reqif-source:src/a%20b%23%25%C3%A9.rs#L{}:C2",
+                    if newline { 2 } else { 1 }
+                );
+                assert_eq!(alt.string(A::Identifier), Some(locator.as_str()));
+                assert_eq!(alt.parent(), Some(id));
+                assert_eq!(alt.location(), node.location());
+                assert!(store.find(&locator).is_none());
+            }
+            let value = relation
+                .children()
+                .iter()
+                .find(|c| c.role == R::Values)
+                .unwrap();
+            let value = store.node(value.node).unwrap();
+            assert_eq!(value.string(A::TheValue), Some("trace"));
+            assert_eq!(value.location().path.to_str(), Some("coverage.toml"));
+            assert_eq!(value.reference(R::Definition), store.find("REL-KIND"));
+        }
+        assert_eq!(primary_ids[0], primary_ids[1]);
+        for reverse in [false, true] {
+            let mut resources = traced(relation_profile());
+            let mut generated_target = candidate("implements");
+            generated_target.value = t(vec![
+                ("path", s("implements")),
+                ("item", s("other")),
+                (
+                    "target",
+                    s(&stable_id(
+                        "C",
+                        &["implementation", "object.rs::module::function", "REQ"],
+                    )),
+                ),
+                ("symbolic", scalar(Value::Boolean(false), 2..4)),
+            ]);
+            resources[0].authoring.declarations.push(generated_target);
+            if reverse {
+                resources[0].authoring.declarations.reverse();
+            }
+            fails(resources, "must name a declared SpecObject");
+        }
+    }
+
+    #[test]
+    fn source_locators_check_original_utf8_spans_and_encode_paths() {
+        let source = LoadedSource::new("./a b/%#?:\u{e9}.rs".into(), "a\r\n\u{e9}x\n".into());
+        assert_eq!(
+            source_locator(&source, 5..6).unwrap(),
+            "reqif-source:./a%20b/%25%23%3F%3A%C3%A9.rs#L2:C2"
+        );
+        assert!(source_locator(&source, 7..7).unwrap().ends_with("#L3:C1"));
+        for span in [4..5, 0..4, 0..100, Range { start: 5, end: 3 }] {
+            let error = source_locator(&source, span.clone()).unwrap_err();
+            assert_eq!(error.location.unwrap().span, Some(span));
+        }
+    }
+
+    #[test]
+    fn compact_alternative_ids_are_model_containment_not_global_identifiers() {
+        for alternative in [
+            s("external:anything"),
+            t(vec![("identifier", s("external:anything"))]),
+        ] {
+            let mut resources = fragments("string", s("ok"));
+            let AuthoringValueKind::Table(fields) =
+                &mut resources[0].authoring.declarations[0].value.kind
+            else {
+                unreachable!()
+            };
+            fields.push(("alternative_id".into(), alternative));
+            let store = Store::join(resources).unwrap();
+            assert_eq!(store.of_kind(K::AlternativeId).count(), 1);
+            let alt = store.of_kind(K::AlternativeId).next().unwrap().1;
+            assert_eq!(alt.string(A::Identifier), Some("external:anything"));
+            assert_eq!(alt.parent(), store.find("REQ"));
+            assert!(store.find("external:anything").is_none());
+        }
+        for alternative in [
+            t(vec![]),
+            t(vec![("identifier", s("x")), ("extra", s("x"))]),
+            scalar(Value::Integer(1), 2..4),
+        ] {
+            let mut resources = fragments("string", s("ok"));
+            let AuthoringValueKind::Table(fields) =
+                &mut resources[0].authoring.declarations[0].value.kind
+            else {
+                unreachable!()
+            };
+            fields.push(("alternative_id".into(), alternative));
+            assert!(Store::join(resources).is_err());
+        }
+    }
+
+    #[test]
+    fn alternative_ids_apply_to_all_compact_identifiable_families() {
+        let mut resources = fragments("string", s("ok"));
+        resources.push(resource(
+            "structure",
+            vec![
+                d("specification-type", vec![("id", s("ST"))]),
+                d("specification", vec![("id", s("SPEC")), ("type", s("ST"))]),
+                d("spec-relation-type", vec![("id", s("RT"))]),
+                d(
+                    "spec-relation",
+                    vec![
+                        ("id", s("REL")),
+                        ("type", s("RT")),
+                        ("source", s("REQ")),
+                        ("target", s("REQ")),
+                    ],
+                ),
+                d("relation-group-type", vec![("id", s("GT"))]),
+            ],
+        ));
+        for resource in &mut resources {
+            for declaration in &mut resource.authoring.declarations {
+                let AuthoringValueKind::Table(fields) = &mut declaration.value.kind else {
+                    unreachable!()
+                };
+                // A shared external identifier must neither collide nor replace
+                // the globally indexed identifiers of its owners.
+                fields.push(("alternative_id".into(), t(vec![("identifier", s("REQ"))])));
+            }
+        }
+        let store = Store::join(resources).unwrap();
+        assert_eq!(store.of_kind(K::AlternativeId).count(), 9);
+        assert_eq!(
+            store.node(store.find("REQ").unwrap()).unwrap().kind(),
+            K::SpecObject
+        );
+        for (_, node) in store.of_kind(K::AlternativeId) {
+            let owner = store.node(node.parent().unwrap()).unwrap();
+            assert!(owner.kind().is_a(K::Identifiable));
+            assert_eq!(node.string(A::Identifier), Some("REQ"));
+        }
+    }
+
+    #[test]
+    fn relation_profiles_validate_optional_legacy_keys_even_when_unused() {
+        for used in [false, true] {
+            for (extra, expected) in [
+                (
+                    vec![("target", s("missing"))],
+                    Some("unknown annotation attribute key"),
+                ),
+                (
+                    vec![("target", s("target")), ("evidence", s("target"))],
+                    Some("duplicate annotation attribute key"),
+                ),
+                (
+                    vec![("target", s("kind"))],
+                    Some("duplicate annotation attribute key"),
+                ),
+                (vec![("target", s("target"))], None),
+                (vec![("evidence", s("evidence"))], None),
+            ] {
+                let mut fields = relation_profile();
+                fields.extend(extra);
+                let mut resources = traced(fields);
+                if !used {
+                    resources[0].authoring.declarations.pop();
+                }
+                if let Some(expected) = expected {
+                    fails(resources, expected);
+                } else {
+                    let store = Store::join(resources).unwrap();
+                    assert_eq!(store.of_kind(K::SpecRelation).count(), usize::from(used));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unused_profile_literals_obey_declared_types_and_constraints() {
+        for (kind, value, constraint, expected) in [
+            (
+                "string",
+                scalar(Value::Integer(1), 6..7),
+                None,
+                "requires String",
+            ),
+            ("boolean", s("true"), None, "requires Boolean"),
+            (
+                "integer",
+                scalar(Value::Float(1.5), 6..7),
+                None,
+                "requires Integer",
+            ),
+            ("date", s("2026-02-30T00:00:00Z"), None, "RFC3339"),
+            (
+                "real",
+                scalar(Value::Float(f64::INFINITY), 6..7),
+                None,
+                "finite",
+            ),
+            (
+                "integer",
+                scalar(Value::Integer(3), 6..7),
+                Some(("max", Value::Integer(2))),
+                "outside datatype bounds",
+            ),
+            (
+                "real",
+                scalar(Value::Integer(-1), 6..7),
+                Some(("min", Value::Float(0.0))),
+                "outside datatype bounds",
+            ),
+            (
+                "string",
+                s("too long"),
+                Some(("max_length", Value::Integer(2))),
+                "exceeds max_length",
+            ),
+            ("xhtml", s("<p>"), None, "XHTML"),
+        ] {
+            for legacy_datatype in [false, true] {
+                let mut resources = annotated();
+                resources[0].authoring.annotations.clear();
+                resources[4].authoring.declarations[2] = d(
+                    "attribute-definition",
+                    vec![
+                        ("id", s("KIND")),
+                        ("key", s("kind")),
+                        ("datatype", s("PROFILE-DT")),
+                    ],
+                );
+                resources[4].authoring.declarations[4] = d(
+                    "annotations",
+                    vec![(
+                        "implements",
+                        t(vec![
+                            ("type", s("COVERAGE")),
+                            ("target", s("target")),
+                            ("evidence", s("evidence")),
+                            ("values", t(vec![("kind", value.clone())])),
+                        ]),
+                    )],
+                );
+                let mut fields = vec![("id", s("PROFILE-DT")), ("kind", s(kind))];
+                if let Some((key, value)) = &constraint {
+                    fields.push((key, scalar(value.clone(), 2..4)));
+                }
+                let datatype = resource("profile-datatype", vec![d("datatype", fields)]);
+                resources.push(if legacy_datatype {
+                    resolve(vec![datatype]).unwrap().pop().unwrap()
+                } else {
+                    datatype
+                });
+                let errors = fails(resources, expected);
+                assert_eq!(
+                    errors[0].location.as_ref().unwrap().path.to_str(),
+                    Some("coverage.toml")
+                );
+                assert_eq!(
+                    errors[0].location.as_ref().unwrap().span,
+                    Some(value.span.clone())
+                );
+            }
+        }
+        let mut resources = annotated();
+        resources[0].authoring.annotations.clear();
+        let store = Store::join(resources).unwrap();
+        assert_eq!(store.of_kind(K::SpecObject).count(), 1);
+        assert!(store.find("PROFILE").is_none());
+    }
+
+    #[test]
+    fn annotation_targets_cannot_depend_on_annotation_order() {
+        let generated = stable_id("C", &["implements", "object.rs::module::function", "REQ"]);
+        for reverse in [false, true] {
+            let mut resources = annotated();
+            resources[0].authoring.annotations.push(Annotation {
+                profile: "implements".into(),
+                target: generated.clone(),
+                symbolic: false,
+                item: "other".into(),
+                span: 8..9,
+            });
+            if reverse {
+                resources[0].authoring.annotations.reverse();
+            }
+            let errors = fails(resources, "must name a declared SpecObject");
+            assert_eq!(errors[0].location.as_ref().unwrap().span, Some(8..9));
+        }
+    }
+
+    #[test]
+    fn unused_configuration_and_disallowed_fields_are_not_ignored() {
+        for (key, value, expected) in [
+            ("min", scalar(Value::Integer(0), 2..4), "unknown default"),
+            (
+                "max_length",
+                scalar(Value::Integer(-1), 2..4),
+                "invalid default",
+            ),
+            ("creation_time", s("not a date"), "RFC3339"),
+            ("last_change", s("2026-02-30T00:00:00Z"), "RFC3339"),
+            ("identifier", s("not an NCName"), "NCName"),
+            (
+                "title",
+                scalar(Value::Boolean(true), 2..4),
+                "invalid default",
+            ),
+        ] {
+            // Already-lowered data supplies a header, so header defaults are unused.
+            let mut resources = resolve(fragments("string", s("ok"))).unwrap();
+            resources.push(resource(
+                "defaults",
+                vec![d("defaults", vec![(key, value)])],
+            ));
+            fails(resources, expected);
+        }
+        for fields in [
+            vec![
+                ("type", s("COVERAGE")),
+                ("target", s("target")),
+                ("evidence", s("evidence")),
+                ("typo", s("x")),
+            ],
+            vec![
+                ("type", s("COVERAGE")),
+                ("target", s("target")),
+                ("evidence", s("evidence")),
+                ("values", t(vec![("missing", s("x"))])),
+            ],
+            vec![
+                ("type", s("COVERAGE")),
+                ("target", s("target")),
+                ("evidence", s("target")),
+            ],
+            vec![
+                ("type", s("COVERAGE")),
+                ("target", s("target")),
+                ("evidence", s("evidence")),
+                ("values", t(vec![("kind", s("x")), ("kind", s("x"))])),
+            ],
+        ] {
+            let mut resources = annotated();
+            resources[0].authoring.annotations.clear();
+            resources[4].authoring.declarations[4] =
+                d("annotations", vec![("implements", t(fields))]);
+            assert!(Store::join(resources).is_err());
+        }
+        for (family, field, value) in [
+            ("spec-object-type", "values", t(vec![])),
+            ("relation-group-type", "values", t(vec![])),
+            ("spec-object", "attributes", a(vec![])),
+            ("datatype", "values", t(vec![])),
+        ] {
+            let mut fields = vec![("id", s("BAD")), (field, value)];
+            if family == "datatype" {
+                fields.push(("kind", s("string")));
+            }
+            let mut resources = fragments("string", s("ok"));
+            resources.push(resource("bad", vec![d(family, fields)]));
+            fails(resources, "unknown authoring field");
+        }
+    }
+
+    #[test]
+    fn generated_ids_use_bounded_domain_separated_uuid_v5() {
+        let parts = [
+            "implementation",
+            "src/caf\u{e9}.rs::module::function",
+            "REQ",
+        ];
+        let golden = "C_1a36f4c9-ac07-5557-aaf6-c6f14cfff44b";
+        assert_eq!(stable_id("C", &parts), golden);
+        assert_eq!(stable_id("C", &parts), stable_id("C", &parts));
+        assert_ne!(stable_id("C", &["ab", "c"]), stable_id("C", &["a", "bc"]));
+        assert_ne!(stable_id("C", &[]), stable_id("C", &[""]));
+        assert_ne!(stable_id("C", &["a"]), stable_id("C", &["a", ""]));
+        assert_ne!(stable_id("C", &parts)[2..], stable_id("R", &parts)[2..]);
+        assert_ne!(stable_id("C", &parts)[2..], stable_id("H", &parts)[2..]);
+        let long_path = "long/path/\u{e9}/".repeat(10_000);
+        for prefix in ["C", "R", "H"] {
+            for components in [&parts[..], &["implementation", &long_path, "REQ"][..]] {
+                let id = stable_id(prefix, components);
+                assert_eq!(id.len(), 38);
+                assert!(id.starts_with(&format!("{prefix}_")));
+                let uuid = uuid::Uuid::parse_str(&id[2..]).unwrap();
+                assert_eq!(uuid.get_version_num(), 5);
+                assert_eq!(uuid.get_variant(), uuid::Variant::RFC4122);
+            }
+        }
+    }
+
+    #[test]
+    fn hierarchy_ids_are_stable_collision_checked_and_keep_child_provenance() {
+        let inputs = || {
+            let mut resources = fragments("string", s("ok"));
+            resources.push(resource(
+                "spec",
+                vec![d(
+                    "specification",
+                    vec![
+                        ("id", s("SPEC")),
+                        (
+                            "children",
+                            a(vec![string("REQ", 5..7), string("REQ", 8..9)]),
+                        ),
+                    ],
+                )],
+            ));
+            resources
+        };
+        let first = Store::join(inputs()).unwrap();
+        let ids = first
+            .of_kind(K::SpecHierarchy)
+            .map(|(_, n)| n.string(A::Identifier).unwrap().to_owned())
+            .collect::<Vec<_>>();
+        assert_ne!(ids[0], ids[1]);
+        let mut resources = inputs();
+        resources.reverse();
+        let second = Store::join(resources).unwrap();
+        for (index, id) in ids.iter().enumerate() {
+            let node = second.node(second.find(id).unwrap()).unwrap();
+            assert_eq!(node.location().path.to_str(), Some("spec"));
+            assert_eq!(
+                node.location().span,
+                Some(if index == 0 { 5..7 } else { 8..9 })
+            );
+            assert_eq!(node.references()[0].location, *node.location());
+        }
+        let mut resources = inputs();
+        resources.push(resource(
+            "collision",
+            vec![d("spec-object-type", vec![("id", s(&ids[0]))])],
+        ));
+        fails(resources, "duplicate identifier");
+        assert_ne!(stable_id("H", &["a", "bc"]), stable_id("H", &["ab", "c"]));
+    }
+
+    #[test]
+    fn specification_children_and_relations_resolve_across_resources() {
+        let mut resources = fragments("string", s("value"));
+        resources.push(resource(
+            "structure",
+            vec![
+                d("specification-type", vec![("id", s("ST"))]),
+                d(
+                    "specification",
+                    vec![
+                        ("id", s("SPEC")),
+                        ("type", s("ST")),
+                        ("children", a(vec![s("REQ")])),
+                    ],
+                ),
+                d("spec-relation-type", vec![("id", s("RT"))]),
+                d(
+                    "spec-relation",
+                    vec![
+                        ("id", s("REL")),
+                        ("type", s("RT")),
+                        ("source", s("REQ")),
+                        ("target", s("REQ")),
+                    ],
+                ),
+            ],
+        ));
+        let store = Store::join(resources).unwrap();
+        let hierarchy = store.of_kind(K::SpecHierarchy).next().unwrap().1;
+        assert_eq!(hierarchy.parent(), store.find("SPEC"));
+        assert_eq!(hierarchy.reference(R::Object), store.find("REQ"));
+        assert_eq!(
+            store
+                .node(store.find("REL").unwrap())
+                .unwrap()
+                .reference(R::Target),
+            store.find("REQ")
+        );
+        let mut resources = fragments("string", s("value"));
+        resources.push(resource(
+            "bad",
+            vec![d(
+                "specification",
+                vec![("id", s("SPEC")), ("type", s("SOT"))],
+            )],
+        ));
+        fails(resources, "wrong kind");
+        let mut resources = fragments("string", s("value"));
+        resources.push(resource(
+            "minimal",
+            vec![d(
+                "specification",
+                vec![("id", s("SPEC")), ("children", a(vec![s("REQ")]))],
+            )],
+        ));
+        let store = Store::join(resources).unwrap();
+        assert_eq!(
+            store
+                .node(store.find("SPEC").unwrap())
+                .unwrap()
+                .reference(R::Type),
+            store.find("REQIF-SPECIFICATION-TYPE")
+        );
+    }
+
+    #[test]
+    fn legacy_datatypes_and_annotation_targets_share_the_authoring_namespace() {
+        let mut legacy = resolve(fragments("integer", scalar(Value::Integer(2), 2..4))).unwrap();
+        let datatype = legacy.pop().unwrap();
+        let mut resources = fragments("integer", scalar(Value::Integer(3), 2..4));
+        resources.pop();
+        resources.push(datatype);
+        assert_eq!(
+            Store::join(resources)
+                .unwrap()
+                .of_kind(K::AttributeValueInteger)
+                .count(),
+            1
+        );
+
+        let mut resources = annotated();
+        resources[0].authoring.annotations.clear();
+        let config = resources[4].authoring.declarations.last().unwrap().clone();
+        let mut lowered = resolve(resources).unwrap();
+        // The target is now solely an arena declaration, not compact syntax.
+        let mut extra = resource("annotation.rs", vec![config]);
+        extra.authoring.annotations.push(Annotation {
+            profile: "implements".into(),
+            target: "REQ".into(),
+            symbolic: false,
+            item: "other".into(),
+            span: 0..1,
+        });
+        // Project key bindings remain compact policy, so retain their declarations
+        // in a fresh resource rather than inventing keys from legacy long names.
+        let mut fresh = annotated();
+        let target = lowered.remove(0);
+        fresh[0] = target;
+        fresh[4].authoring.declarations.pop();
+        fresh.push(extra);
+        assert_eq!(
+            Store::join(fresh).unwrap().of_kind(K::SpecObject).count(),
+            2
+        );
+    }
+}

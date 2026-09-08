@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
 
+#[derive(Debug)]
 pub struct Source {
     path: PathBuf,
 }
 
+#[derive(Clone, Debug)]
 pub struct LoadedSource {
     path: PathBuf,
     buffer: String,

@@ -1,97 +1,473 @@
-//! TOML authoring support is not implemented yet. The tests below keep the
-//! documented authoring format structurally valid while the lowerer is designed.
+//! Span-preserving TOML syntax translated into backend-independent model events.
+//!
+//! Bindings describe authoring spellings, not a second model. The core schema
+//! supplies scalar types and association shape; the sink validates instances.
 
-#[cfg(test)]
-mod tests {
-    fn authoring_example() -> &'static str {
-        include_str!("../../../AGENTS.md")
-            .split_once("```toml\n")
-            .unwrap()
-            .1
-            .split_once("```")
-            .unwrap()
-            .0
+mod bindings;
+
+use std::ops::Range;
+
+use reqif_core::{
+    authoring::{
+        AuthoringValue, AuthoringValueKind, Declaration, declaration_kind, source_locator,
+    },
+    events::{Event, EventSink, NodeClass, OffsetSink, Value},
+    loader::ResourceLoader,
+    model::{
+        kinds::{
+            ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as N,
+            ReqIfValueKind as V,
+        },
+        schema::ReqIfAssociationSpec,
+    },
+    source::LoadedSource,
+    store::{Diagnostic, ResourceBuilder, ResourceStore},
+};
+use toml_edit::{Document, Item, TableLike};
+
+/// Loads TOML fragments without resolving cross-resource references.
+pub struct TomlLoader;
+
+impl ResourceLoader for TomlLoader {
+    fn load(&self, source: LoadedSource) -> Result<ResourceStore, Vec<Diagnostic>> {
+        load(source)
+    }
+}
+
+/// Builds an unjoined resource from one TOML source.
+/// Compact declarations retain native values and spans for resolution at join.
+/// Authored nodes supporting AlternativeId receive source locators unless explicit.
+pub fn load(source: LoadedSource) -> Result<ResourceStore, Vec<Diagnostic>> {
+    let mut builder = ResourceBuilder::new(source.clone());
+    let mut declarations = Vec::new();
+    emit_inner(&source, 0, &mut builder, Some(&mut declarations))?;
+    let mut resource = builder.finish()?;
+    resource.authoring.declarations.extend(declarations);
+    Ok(resource)
+}
+
+/// Translates TOML into events without owning or finishing the sink.
+/// Compact authoring is unresolved syntax and requires [`load`] and `Store::join`.
+/// Raw event emission does not synthesize source locators; use [`load`] for provenance.
+pub fn emit(source: &LoadedSource, sink: &mut impl EventSink) -> Result<(), Vec<Diagnostic>> {
+    emit_at(source, 0, sink)
+}
+
+/// Emits extracted TOML at its byte offset in the original source.
+///
+/// `source` contains the extracted text and original path. Frontend diagnostics
+/// and event spans are translated once; diagnostics returned by the sink already
+/// have original-source locations and are forwarded unchanged.
+/// No source locators are synthesized from the extracted buffer.
+pub fn emit_at(
+    source: &LoadedSource,
+    offset: usize,
+    sink: &mut impl EventSink,
+) -> Result<(), Vec<Diagnostic>> {
+    emit_inner(source, offset, sink, None)
+}
+
+fn emit_inner(
+    source: &LoadedSource,
+    offset: usize,
+    sink: &mut impl EventSink,
+    declarations: Option<&mut Vec<Declaration>>,
+) -> Result<(), Vec<Diagnostic>> {
+    let frontend = Frontend {
+        source,
+        offset,
+        compact: declarations.is_some(),
+    };
+    let document = Document::parse(source.buffer())
+        .map_err(|error| vec![frontend.error(error.span().unwrap_or(0..0), error.message())])?;
+    let mut sink = OffsetSink { sink, offset };
+    let result = (|| {
+        for (key, item) in document.iter() {
+            if key != "reqif" {
+                return Err(frontend.error(
+                    document
+                        .as_table()
+                        .key(key)
+                        .and_then(|key| key.span())
+                        .or_else(|| item.span())
+                        .unwrap_or(0..0),
+                    format!("unknown field `{key}`"),
+                ));
+            }
+        }
+        let item = document
+            .get("reqif")
+            .ok_or_else(|| frontend.error(0..0, "missing field `reqif`"))?;
+        let span = item.span().unwrap_or(0..source.buffer().len());
+        let table = item
+            .as_table_like()
+            .ok_or_else(|| frontend.error(span.clone(), "`reqif` must be a TOML table"))?;
+        let mut declarations = declarations;
+        for (key, item) in table.iter().filter(|(key, _)| compact_family(key)) {
+            let field_span = item.span().unwrap_or_else(|| span.clone());
+            let Some(declarations) = declarations.as_deref_mut() else {
+                return Err(frontend.error(
+                    table
+                        .key(key)
+                        .and_then(|key| key.span())
+                        .unwrap_or(field_span),
+                    "unresolved compact authoring requires load and Store::join",
+                ));
+            };
+            let value = authoring_item(item, field_span.clone());
+            let values = if matches!(key, "defaults" | "annotations") {
+                if !matches!(value.kind, AuthoringValueKind::Table(_)) {
+                    return Err(frontend.error(field_span, "expected a singleton TOML table"));
+                }
+                vec![value]
+            } else {
+                match value.kind {
+                    AuthoringValueKind::Array(values)
+                        if values
+                            .iter()
+                            .all(|v| matches!(v.kind, AuthoringValueKind::Table(_))) =>
+                    {
+                        values
+                    }
+                    _ => return Err(frontend.error(field_span, "expected an array of TOML tables")),
+                }
+            };
+            for value in values {
+                let mut declaration = Declaration {
+                    family: key.into(),
+                    value,
+                    symbol: None,
+                };
+                // Invalid or unsupported families remain the join resolver's concern.
+                if declaration_kind(source, &declaration)
+                    .is_ok_and(|kind| kind.association(R::AlternativeId).is_some())
+                {
+                    let span = declaration.value.span.clone();
+                    if let AuthoringValueKind::Table(fields) = &mut declaration.value.kind
+                        && !fields.iter().any(|(key, _)| key == "alternative_id")
+                    {
+                        fields.push((
+                            "alternative_id".into(),
+                            AuthoringValue {
+                                kind: AuthoringValueKind::Scalar(Value::String(
+                                    source_locator(source, span.clone())?.into(),
+                                )),
+                                span,
+                            },
+                        ));
+                    }
+                }
+                declarations.push(declaration);
+            }
+        }
+        frontend.node(table, span, NodeClass::Concrete(N::Root), None, &mut sink)
+    })();
+    result.map_err(|error| vec![error])
+}
+
+fn compact_family(key: &str) -> bool {
+    matches!(
+        key,
+        "datatype"
+            | "attribute-definition"
+            | "spec-object-type"
+            | "specification-type"
+            | "spec-relation-type"
+            | "relation-group-type"
+            | "spec-object"
+            | "specification"
+            | "spec-relation"
+            | "defaults"
+            | "annotations"
+    )
+}
+
+fn authoring_item(item: &Item, fallback: Range<usize>) -> AuthoringValue {
+    let span = item.span().unwrap_or(fallback);
+    let kind = match item {
+        Item::Table(table) => AuthoringValueKind::Table(
+            table
+                .iter()
+                .map(|(key, item)| (key.into(), authoring_item(item, span.clone())))
+                .collect(),
+        ),
+        Item::ArrayOfTables(tables) => AuthoringValueKind::Array(
+            tables
+                .iter()
+                .map(|table| {
+                    let span = table.span().unwrap_or_else(|| span.clone());
+                    AuthoringValue {
+                        kind: AuthoringValueKind::Table(
+                            table
+                                .iter()
+                                .map(|(key, item)| (key.into(), authoring_item(item, span.clone())))
+                                .collect(),
+                        ),
+                        span,
+                    }
+                })
+                .collect(),
+        ),
+        Item::Value(value) => return authoring_value(value, span),
+        Item::None => unreachable!("parsed TOML contains no empty items"),
+    };
+    AuthoringValue { kind, span }
+}
+
+fn authoring_value(value: &toml_edit::Value, fallback: Range<usize>) -> AuthoringValue {
+    let span = value.span().unwrap_or(fallback);
+    let kind = match value {
+        toml_edit::Value::String(v) => {
+            AuthoringValueKind::Scalar(Value::String(v.value().clone().into()))
+        }
+        toml_edit::Value::Integer(v) => AuthoringValueKind::Scalar(Value::Integer(*v.value())),
+        toml_edit::Value::Float(v) => AuthoringValueKind::Scalar(Value::Float(*v.value())),
+        toml_edit::Value::Boolean(v) => AuthoringValueKind::Scalar(Value::Boolean(*v.value())),
+        toml_edit::Value::Datetime(v) => {
+            AuthoringValueKind::Scalar(Value::DateTime(v.value().to_string().into()))
+        }
+        toml_edit::Value::Array(values) => AuthoringValueKind::Array(
+            values
+                .iter()
+                .map(|v| authoring_value(v, span.clone()))
+                .collect(),
+        ),
+        toml_edit::Value::InlineTable(table) => AuthoringValueKind::Table(
+            table
+                .iter()
+                .map(|(key, v)| (key.into(), authoring_value(v, span.clone())))
+                .collect(),
+        ),
+    };
+    AuthoringValue { kind, span }
+}
+
+struct Frontend<'a> {
+    source: &'a LoadedSource,
+    offset: usize,
+    compact: bool,
+}
+
+impl Frontend<'_> {
+    fn error(&self, span: Range<usize>, message: impl Into<String>) -> Diagnostic {
+        Diagnostic::at(
+            self.source.path(),
+            Some(span.start + self.offset..span.end + self.offset),
+            message,
+        )
     }
 
-    #[test]
-    fn documented_example_preserves_containment() {
-        let document: toml::Table = authoring_example().parse().unwrap();
-        let content = &document["reqif"]["content"];
-        let datatypes = &content["datatypes"];
-        assert!(datatypes.get("specified_values").is_none());
-        let literals = datatypes["enumeration"][0]["specified_values"]
-            .as_array()
-            .unwrap();
-        assert_eq!(literals.len(), 2);
-        assert_eq!(literals[0]["identifier"].as_str(), Some("ENUM-DRAFT"));
-        assert_eq!(literals[1]["identifier"].as_str(), Some("ENUM-APPROVED"));
-
-        let types = &content["spec_types"];
-        assert!(types.get("attributes").is_none());
-        let attributes = types["spec_object_types"][0]["attributes"]
-            .as_array()
-            .unwrap();
-        assert_eq!(attributes.len(), 4);
-        assert_eq!(
-            attributes[0]["identifier"].as_str(),
-            Some("ATTR-DESCRIPTION")
-        );
-        assert!(types["specification_types"][0].get("attributes").is_none());
-        assert_eq!(
-            content["specifications"][0]["hierarchy"][0]["children"][0]["object"].as_str(),
-            Some("REQ-002")
-        );
+    fn node(
+        &self,
+        table: &dyn TableLike,
+        span: Range<usize>,
+        class: NodeClass,
+        role: Option<R>,
+        sink: &mut impl EventSink,
+    ) -> Result<(), Diagnostic> {
+        sink.emit(Event::BeginNode { class, role }, span.clone())?;
+        for (key, item) in table.iter() {
+            if self.compact && class == NodeClass::Concrete(N::Root) && compact_family(key) {
+                continue;
+            }
+            let field_span = item.span().unwrap_or_else(|| span.clone());
+            if let Some(attribute) = bindings::attribute(key).and_then(|kind| class.attribute(kind))
+            {
+                let value = match attribute.datatype {
+                    V::String => item.as_str().map(|value| Value::String(value.into())),
+                    V::DateTime => item.as_str().map(|value| Value::DateTime(value.into())),
+                    V::Boolean => item.as_bool().map(Value::Boolean),
+                    V::Integer => item.as_integer().map(Value::Integer),
+                    V::Float => item.as_float().map(Value::Float),
+                }
+                .ok_or_else(|| {
+                    self.error(
+                        field_span.clone(),
+                        format!(
+                            "`{key}` expects {:?}{}",
+                            attribute.datatype,
+                            if attribute.datatype == V::DateTime {
+                                " as an RFC3339 string"
+                            } else {
+                                ""
+                            }
+                        ),
+                    )
+                })?;
+                sink.emit(
+                    Event::Attribute {
+                        kind: attribute.kind,
+                        value,
+                    },
+                    field_span,
+                )?;
+            } else if let Some(association) =
+                bindings::role(key).and_then(|role| class.association(role))
+            {
+                self.association(item, field_span, class, association, sink)?;
+            } else {
+                let key_span = table
+                    .key(key)
+                    .and_then(|key| key.span())
+                    .unwrap_or(field_span);
+                return Err(self.error(
+                    key_span,
+                    format!("unknown field `{key}` on {:?}", class.base()),
+                ));
+            }
+        }
+        if self.compact
+            && class.association(R::AlternativeId).is_some()
+            && !table.contains_key("alternative_id")
+        {
+            let locator = source_locator(self.source, span.clone())?;
+            sink.emit(
+                Event::BeginNode {
+                    class: NodeClass::Concrete(N::AlternativeId),
+                    role: Some(R::AlternativeId),
+                },
+                span.clone(),
+            )?;
+            sink.emit(
+                Event::Attribute {
+                    kind: A::Identifier,
+                    value: Value::String(locator.into()),
+                },
+                span.clone(),
+            )?;
+            sink.emit(Event::EndNode, span.clone())?;
+        }
+        // Each fragment is a balanced root session, including header-only input.
+        if class == NodeClass::Concrete(N::Root) && !table.contains_key("content") {
+            sink.emit(
+                Event::BeginNode {
+                    class: NodeClass::Concrete(N::Content),
+                    role: Some(R::Content),
+                },
+                span.clone(),
+            )?;
+            sink.emit(Event::EndNode, span.clone())?;
+        }
+        sink.emit(Event::EndNode, span)
     }
 
-    #[test]
-    fn additional_owners_do_not_capture_previous_children() {
-        let source = format!(
-            r#"{}
-[[reqif.content.datatypes.enumeration]]
-identifier = "DT-SECOND"
-[[reqif.content.datatypes.enumeration.specified_values]]
-identifier = "ENUM-SECOND"
-key = 1
+    fn association(
+        &self,
+        item: &Item,
+        span: Range<usize>,
+        owner: NodeClass,
+        association: ReqIfAssociationSpec,
+        sink: &mut impl EventSink,
+    ) -> Result<(), Diagnostic> {
+        if !association.association_type.is_composite() {
+            if association.cardinality.max_occurs() == Some(1) {
+                let identifier = item
+                    .as_str()
+                    .ok_or_else(|| self.error(span.clone(), "expected a reference string"))?;
+                return sink.emit(
+                    Event::Reference {
+                        role: association.role,
+                        identifier,
+                    },
+                    span,
+                );
+            }
+            let array = item.as_array().ok_or_else(|| {
+                self.error(span.clone(), "expected an array of reference strings")
+            })?;
+            for value in array.iter() {
+                let span = value.span().unwrap_or_else(|| span.clone());
+                let identifier = value
+                    .as_str()
+                    .ok_or_else(|| self.error(span.clone(), "expected a reference string"))?;
+                sink.emit(
+                    Event::Reference {
+                        role: association.role,
+                        identifier,
+                    },
+                    span,
+                )?;
+            }
+            return Ok(());
+        }
 
-[[reqif.content.spec_types.spec_object_types]]
-identifier = "TYPE-SECOND"
-[[reqif.content.spec_types.spec_object_types.attributes]]
-identifier = "ATTR-SECOND"
-datatype = "DT-SECOND"
-"#,
-            authoring_example()
-        );
-        let document: toml::Table = source.parse().unwrap();
-        let content = &document["reqif"]["content"];
-        let enumerations = content["datatypes"]["enumeration"].as_array().unwrap();
-        assert_eq!(enumerations.len(), 2);
-        assert_eq!(
-            enumerations[0]["specified_values"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-        assert_eq!(
-            enumerations[1]["specified_values"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(
-            enumerations[1]["specified_values"][0]["identifier"].as_str(),
-            Some("ENUM-SECOND")
-        );
-        let types = content["spec_types"]["spec_object_types"]
-            .as_array()
-            .unwrap();
-        assert_eq!(types.len(), 2);
-        assert_eq!(types[0]["attributes"].as_array().unwrap().len(), 4);
-        assert_eq!(types[1]["attributes"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            types[1]["attributes"][0]["identifier"].as_str(),
-            Some("ATTR-SECOND")
-        );
+        // Inferred definitions cannot select a default's concrete class until
+        // join. A discriminator on the contained value supplies that class.
+        let target =
+            if owner == NodeClass::AttributeDefinition && association.role == R::DefaultValue {
+                N::AttributeValue
+            } else {
+                association.target
+            };
+        if target.is_abstract() && target != N::AttributeDefinition {
+            let group = item
+                .as_table_like()
+                .ok_or_else(|| self.error(span.clone(), "expected a family grouping table"))?;
+            for (family, item) in group.iter() {
+                let field_span = item.span().unwrap_or_else(|| span.clone());
+                let class = bindings::family(target, family).ok_or_else(|| {
+                    self.error(
+                        group
+                            .key(family)
+                            .and_then(|key| key.span())
+                            .unwrap_or_else(|| field_span.clone()),
+                        format!("unknown field `{family}` in {target:?} group"),
+                    )
+                })?;
+                self.children(
+                    item,
+                    field_span,
+                    NodeClass::Concrete(class),
+                    association,
+                    sink,
+                )?;
+            }
+            Ok(())
+        } else {
+            let class = if target == N::AttributeDefinition {
+                NodeClass::AttributeDefinition
+            } else {
+                NodeClass::Concrete(target)
+            };
+            self.children(item, span, class, association, sink)
+        }
+    }
+
+    fn children(
+        &self,
+        item: &Item,
+        span: Range<usize>,
+        class: NodeClass,
+        association: ReqIfAssociationSpec,
+        sink: &mut impl EventSink,
+    ) -> Result<(), Diagnostic> {
+        if association.cardinality.max_occurs() == Some(1) {
+            let table = item
+                .as_table_like()
+                .ok_or_else(|| self.error(span.clone(), "expected a singleton TOML table"))?;
+            self.node(table, span, class, Some(association.role), sink)
+        } else if let Some(tables) = item.as_array_of_tables() {
+            for table in tables.iter() {
+                self.node(
+                    table,
+                    table.span().unwrap_or_else(|| span.clone()),
+                    class,
+                    Some(association.role),
+                    sink,
+                )?;
+            }
+            Ok(())
+        } else if let Some(array) = item.as_array() {
+            for value in array.iter() {
+                let span = value.span().unwrap_or_else(|| span.clone());
+                let table = value
+                    .as_inline_table()
+                    .ok_or_else(|| self.error(span.clone(), "expected a TOML table in array"))?;
+                self.node(table, span, class, Some(association.role), sink)?;
+            }
+            Ok(())
+        } else {
+            Err(self.error(span, "expected an array of TOML tables"))
+        }
     }
 }

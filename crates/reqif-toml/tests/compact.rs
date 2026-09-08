@@ -1,0 +1,402 @@
+use reqif_core::{
+    authoring::AuthoringValueKind,
+    events::Value,
+    model::kinds::{ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as N},
+    source::LoadedSource,
+    store::{ResourceBuilder, Store},
+};
+use reqif_toml::{emit, emit_at, load};
+
+fn source(path: &str, text: &str) -> LoadedSource {
+    LoadedSource::new(path.into(), text.into())
+}
+
+const TYPES: &str = r#"
+[[reqif.datatype]]
+id = 'DT'
+kind = 'string'
+[[reqif.attribute-definition]]
+id = 'AD'
+key = 'title'
+datatype = 'DT'
+[[reqif.spec-object-type]]
+id = 'TYPE'
+attributes = ['AD']
+"#;
+const OBJECT: &str = r#"
+[[reqif.spec-object]]
+id = 'REQ'
+type = 'TYPE'
+[reqif.spec-object.values]
+title = 'Hello'
+"#;
+
+#[test]
+fn flat_document_resolves_ownership_relations_and_hierarchy() {
+    let text = format!(
+        r#"[reqif]
+lang = 'en'
+{TYPES}{OBJECT}
+[[reqif.spec-object]]
+id = 'REQ2'
+type = 'TYPE'
+[[reqif.spec-relation-type]]
+id = 'REL-TYPE'
+[[reqif.spec-relation]]
+id = 'REL'
+type = 'REL-TYPE'
+source = 'REQ'
+target = 'REQ2'
+[[reqif.specification]]
+id = 'SPEC'
+children = ['REQ', 'REQ2']
+[[reqif.specification-type]]
+id = 'SPEC-TYPE'
+[[reqif.specification]]
+id = 'SPEC2'
+type = 'SPEC-TYPE'
+children = ['REQ2']
+[[reqif.relation-group-type]]
+id = 'GROUP-TYPE'
+"#
+    );
+    let resource = load(source("flat.toml", &text)).unwrap();
+    assert!(
+        resource
+            .authoring
+            .declarations
+            .iter()
+            .all(|d| d.symbol.is_none())
+    );
+    let store = Store::join(vec![resource]).unwrap();
+    assert_eq!(
+        store.node(store.find("AD").unwrap()).unwrap().parent(),
+        store.find("TYPE")
+    );
+    assert_eq!(
+        store
+            .node(store.find("REL").unwrap())
+            .unwrap()
+            .reference(R::Target),
+        store.find("REQ2")
+    );
+    assert_eq!(store.of_kind(N::SpecHierarchy).count(), 3);
+    assert_eq!(
+        store
+            .node(store.find("DT").unwrap())
+            .unwrap()
+            .attribute(A::MaxLength),
+        Some(&Value::Integer(i64::MAX))
+    );
+    assert_eq!(store.of_kind(N::Header).count(), 1);
+    for (id, header) in [
+        ("DT", "datatype"),
+        ("AD", "attribute-definition"),
+        ("TYPE", "spec-object-type"),
+        ("REQ", "spec-object"),
+        ("REL-TYPE", "spec-relation-type"),
+        ("REL", "spec-relation"),
+        ("SPEC", "specification"),
+        ("SPEC-TYPE", "specification-type"),
+        ("GROUP-TYPE", "relation-group-type"),
+    ] {
+        let node = store.node(store.find(id).unwrap()).unwrap();
+        let alt = node
+            .children()
+            .iter()
+            .find(|c| c.role == R::AlternativeId)
+            .unwrap();
+        let start = text.find(&format!("[[reqif.{header}]]")).unwrap();
+        let expected =
+            reqif_core::authoring::source_locator(&source("flat.toml", &text), start..start)
+                .unwrap();
+        assert_eq!(
+            store.node(alt.node).unwrap().string(A::Identifier),
+            Some(expected.as_str())
+        );
+    }
+    assert_eq!(store.of_kind(N::AlternativeId).count(), 11);
+}
+
+#[test]
+fn inline_locators_preserve_unicode_columns_and_explicit_ids() {
+    let text = "[reqif]\ndatatype = [{id = 'DT', kind = 'string', long_name = '\u{e9}'}, {id = 'DT2', kind = 'string'}]\nspec-object-type = [{id = 'TYPE', alternative_id = 'manual'}]\n";
+    let store = Store::join(vec![load(source("dir/a b#\u{e9}.toml", text)).unwrap()]).unwrap();
+    for (id, expected) in [
+        ("DT", "reqif-source:dir/a%20b%23%C3%A9.toml#L2:C13"),
+        ("DT2", "reqif-source:dir/a%20b%23%C3%A9.toml#L2:C60"),
+        ("TYPE", "manual"),
+    ] {
+        let node = store.node(store.find(id).unwrap()).unwrap();
+        let alternatives: Vec<_> = node
+            .children()
+            .iter()
+            .filter(|c| c.role == R::AlternativeId)
+            .collect();
+        assert_eq!(alternatives.len(), 1);
+        assert_eq!(
+            store
+                .node(alternatives[0].node)
+                .unwrap()
+                .string(A::Identifier),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn definition_locator_keeps_its_resource_after_cross_resource_ownership() {
+    let store = Store::join(vec![
+        load(source("owner.toml", "[reqif]\nspec-object-type = [{id = 'TYPE', attributes = ['AD']}]\ndatatype = [{id = 'DT', kind = 'string'}]" )).unwrap(),
+        load(source("definition.toml", "[[reqif.attribute-definition]]\nid = 'AD'\nkey = 'text'\ndatatype = 'DT'" )).unwrap(),
+    ]).unwrap();
+    let node = store.node(store.find("AD").unwrap()).unwrap();
+    assert_eq!(node.parent(), store.find("TYPE"));
+    let alt = node
+        .children()
+        .iter()
+        .find(|c| c.role == R::AlternativeId)
+        .unwrap();
+    assert_eq!(
+        store.node(alt.node).unwrap().string(A::Identifier),
+        Some("reqif-source:definition.toml#L1:C1")
+    );
+}
+
+#[test]
+fn cross_file_definition_and_literal_provenance_survive_join() {
+    let store = Store::join(vec![
+        load(source("objects.toml", OBJECT)).unwrap(),
+        load(source("types.toml", TYPES)).unwrap(),
+    ])
+    .unwrap();
+    let definition = store.node(store.find("AD").unwrap()).unwrap();
+    assert_eq!(definition.location().path.to_str(), Some("types.toml"));
+    assert!(
+        TYPES[definition.location().span.clone().unwrap()]
+            .starts_with("[[reqif.attribute-definition]]")
+    );
+    let (_, value) = store.of_kind(N::AttributeValueString).next().unwrap();
+    let attr = value
+        .attributes()
+        .iter()
+        .find(|a| a.kind == A::TheValue)
+        .unwrap();
+    assert_eq!(attr.location.path.to_str(), Some("objects.toml"));
+    assert_eq!(&OBJECT[attr.location.span.clone().unwrap()], "'Hello'");
+    assert_eq!(value.reference(R::Definition), store.find("AD"));
+}
+
+#[test]
+fn aliases_infer_native_value_types() {
+    for (kind, literal, expected) in [
+        ("string", "'Hello'", N::AttributeValueString),
+        ("integer", "42", N::AttributeValueInteger),
+        ("boolean", "true", N::AttributeValueBoolean),
+        ("real", "1.25", N::AttributeValueReal),
+        ("date", "'2026-07-31T12:00:00Z'", N::AttributeValueDate),
+        ("date", "2026-07-31T12:00:00Z", N::AttributeValueDate),
+    ] {
+        let text = format!(
+            "{}{}",
+            TYPES.replace("'string'", &format!("'{kind}'")),
+            OBJECT.replace("'Hello'", literal)
+        );
+        let store = Store::join(vec![load(source("native.toml", &text)).unwrap()]).unwrap();
+        assert_eq!(store.of_kind(expected).count(), 1, "{kind}");
+    }
+}
+
+#[test]
+fn defaults_and_annotation_configuration_are_generic_tables() {
+    let text = format!(
+        r#"
+[reqif.defaults]
+identifier = 'CUSTOM-DOC'
+title = 'Compact document'
+creation_time = 2026-07-31T12:00:00Z
+last_change = '2026-07-31T12:00:00Z'
+max_length = 80
+[reqif.annotations.implements]
+type = 'SOT-COVERAGE'
+target = 'target'
+evidence = 'evidence'
+[reqif.annotations.implements.values]
+kind = 'implementation'
+{TYPES}{OBJECT}
+[[reqif.attribute-definition]]
+id = 'C-TARGET'
+key = 'target'
+datatype = 'DT'
+[[reqif.attribute-definition]]
+id = 'C-EVIDENCE'
+key = 'evidence'
+datatype = 'DT'
+[[reqif.attribute-definition]]
+id = 'C-KIND'
+key = 'kind'
+datatype = 'DT'
+[[reqif.spec-object-type]]
+id = 'SOT-COVERAGE'
+attributes = ['C-TARGET', 'C-EVIDENCE', 'C-KIND']
+"#
+    );
+    let resource = load(source("config.toml", &text)).unwrap();
+    assert!(matches!(
+        resource.authoring.declarations[0].value.kind,
+        AuthoringValueKind::Table(_)
+    ));
+    let store = Store::join(vec![resource]).unwrap();
+    let (_, header) = store.of_kind(N::Header).next().unwrap();
+    assert_eq!(header.string(A::Identifier), Some("CUSTOM-DOC"));
+    assert_eq!(header.string(A::Title), Some("Compact document"));
+    assert_eq!(
+        store
+            .node(store.find("DT").unwrap())
+            .unwrap()
+            .attribute(A::MaxLength),
+        Some(&Value::Integer(80))
+    );
+}
+
+#[test]
+fn semantic_errors_are_deferred_with_original_spans() {
+    for (text, message, needle) in [
+        (
+            format!("{TYPES}{}", OBJECT.replace("title =", "typo =")),
+            "unknown attribute key",
+            "'Hello'",
+        ),
+        (
+            format!("{TYPES}{}", OBJECT.replace("type = 'TYPE'", "")),
+            "type",
+            "[[reqif.spec-object]]",
+        ),
+        (
+            format!("{TYPES}{}", OBJECT.replace("'Hello'", "42")),
+            "String",
+            "42",
+        ),
+        (
+            format!("{TYPES}{OBJECT}\nunknown = true"),
+            "unknown attribute key",
+            "true",
+        ),
+        (
+            TYPES.replace("key = 'title'", "key = 'title'\ntypo = true"),
+            "unknown authoring field",
+            "true",
+        ),
+        (
+            TYPES.replace("'string'", "'enumeration'"),
+            "unsupported authoring datatype",
+            "'enumeration'",
+        ),
+    ] {
+        let resource = load(source("invalid.toml", &text)).unwrap();
+        let errors = Store::join(vec![resource])
+            .err()
+            .expect("invalid compact accepted");
+        assert!(
+            errors.iter().any(|e| e.message.contains(message)),
+            "{errors:?}"
+        );
+        let location = errors[0].location.as_ref().unwrap();
+        assert_eq!(location.path.to_str(), Some("invalid.toml"));
+        assert!(
+            text[location.span.clone().unwrap()].contains(needle),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn compact_emit_is_explicitly_unresolved_and_offsets_errors_once() {
+    let input = source("embedded.rs", TYPES);
+    let mut sink = ResourceBuilder::new(input.clone());
+    let error = emit(&input, &mut sink).unwrap_err().remove(0);
+    assert!(error.message.contains("requires load and Store::join"));
+    let mut sink = ResourceBuilder::new(input.clone());
+    let shifted = emit_at(&input, 100, &mut sink).unwrap_err().remove(0);
+    let span = error.location.unwrap().span.unwrap();
+    assert_eq!(
+        shifted.location.unwrap().span.unwrap(),
+        span.start + 100..span.end + 100
+    );
+}
+
+#[test]
+fn family_shapes_and_non_root_keys_are_not_silently_ignored() {
+    for text in [
+        "[reqif.datatype]\nid = 'DT'\nkind = 'string'",
+        "[[reqif.defaults]]\ntitle = 'wrong'",
+        "[[reqif.annotations]]\n",
+        "[reqif]\ndatatype = [42]",
+        "[reqif.header]\ndatatype = []",
+        "[reqif]\nunknown = []",
+    ] {
+        assert!(load(source("shape.toml", text)).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn inline_tables_and_arrays_preserve_native_spans() {
+    let text = "[reqif]\ndatatype = [{ id = 'DT', kind = 'string' }]\nspec-object-type = [{ id = 'TYPE', attributes = ['AD'] }]\nattribute-definition = [{id = 'AD', key = 'title', datatype = 'DT'}]\nspec-object = [{id = 'REQ', type = 'TYPE', values = {title = 'Hello'}}]";
+    let store = Store::join(vec![load(source("inline.toml", text)).unwrap()]).unwrap();
+    assert_eq!(store.of_kind(N::AttributeValueString).count(), 1);
+}
+
+#[test]
+fn compact_and_legacy_tables_share_one_unchanged_source() {
+    let prefix = '\u{e9}';
+    let text = format!(
+        r#"# UTF-8 span prefix: {prefix}
+[reqif]
+lang = 'en'
+[reqif.header]
+identifier = 'LEGACY-DOC'
+creation_time = '2026-07-31T12:00:00Z'
+reqif_tool_id = 'reqif-toml'
+reqif_version = '1.2'
+source_tool_id = 'tests'
+title = 'Mixed document'
+[[reqif.content.spec_objects]]
+identifier = 'LEGACY-REQ'
+last_change = '2026-07-31T12:00:00Z'
+type = 'TYPE'
+[[reqif.content.spec_objects.values.string]]
+definition = 'AD'
+value = 'Legacy'
+{TYPES}{OBJECT}"#
+    );
+    let store = Store::join(vec![load(source("mixed.toml", &text)).unwrap()]).unwrap();
+    assert_eq!(store.of_kind(N::Header).count(), 1);
+    assert_eq!(store.of_kind(N::SpecObject).count(), 2);
+    let (_, header) = store.of_kind(N::Header).next().unwrap();
+    assert_eq!(header.string(A::Identifier), Some("LEGACY-DOC"));
+    let (_, root) = store.of_kind(N::Root).next().unwrap();
+    assert_eq!(root.string(A::Lang), Some("en"));
+    for (_, value) in store.of_kind(N::AttributeValueString) {
+        let attr = value
+            .attributes()
+            .iter()
+            .find(|a| a.kind == A::TheValue)
+            .unwrap();
+        assert_eq!(
+            &text[attr.location.span.clone().unwrap()],
+            format!("'{}'", attr.value.as_str().unwrap())
+        );
+    }
+}
+
+#[test]
+fn definition_ownership_errors_are_left_to_core() {
+    for text in [
+        TYPES.replace("attributes = ['AD']", "attributes = []"),
+        format!("{TYPES}\n[[reqif.spec-object-type]]\nid = 'OTHER'\nattributes = ['AD']"),
+        TYPES.replace("attributes = ['AD']", "attributes = ['MISSING']"),
+    ] {
+        let resource = load(source("owners.toml", &text)).unwrap();
+        assert!(Store::join(vec![resource]).is_err());
+    }
+}

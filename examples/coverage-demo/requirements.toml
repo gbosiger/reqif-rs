@@ -1,0 +1,30 @@
+[reqif]
+datatype = [{id = "DT-DEMO-TEXT", kind = "string", max_length = 4096}]
+attribute-definition = [
+    {id = "ATTR-DEMO-STATEMENT", key = "text", datatype = "DT-DEMO-TEXT"},
+    {id = "ATTR-DEMO-KIND", key = "kind", datatype = "DT-DEMO-TEXT"},
+]
+spec-object-type = [
+    {id = "TYPE-DEMO-REQUIREMENT", attributes = ["ATTR-DEMO-STATEMENT"]},
+    {id = "TYPE-DEMO-COVERAGE", attributes = ["ATTR-DEMO-KIND"]},
+]
+spec-relation-type = [
+    {id = "TYPE-DEMO-IMPLEMENTS"},
+    {id = "TYPE-DEMO-TESTS"},
+]
+
+[reqif.defaults]
+last_change = "2026-09-08T00:00:00Z"
+creation_time = "2026-09-08T00:00:00Z"
+
+[reqif.annotations.demo-implements]
+macros = ["implements", "reqif_coverage_demo_macros::implements"]
+type = "TYPE-DEMO-COVERAGE"
+relation_type = "TYPE-DEMO-IMPLEMENTS"
+values = {kind = "implementation"}
+
+[reqif.annotations.demo-tests]
+macros = ["tests", "reqif_coverage_demo_macros::tests"]
+type = "TYPE-DEMO-COVERAGE"
+relation_type = "TYPE-DEMO-TESTS"
+values = {kind = "test"}
