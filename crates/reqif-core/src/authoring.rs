@@ -70,7 +70,7 @@ pub fn source_locator(source: &LoadedSource, span: Range<usize>) -> Result<Strin
     let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
     let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
     let mut locator = String::from("reqif-source:");
-    for byte in source.path().as_os_str().as_encoded_bytes() {
+    for byte in source.locator_path().as_os_str().as_encoded_bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~/".contains(byte) {
             locator.push(char::from(*byte));
         } else {
@@ -2168,6 +2168,18 @@ mod tests {
             let error = source_locator(&source, span.clone()).unwrap_err();
             assert_eq!(error.location.unwrap().span, Some(span));
         }
+    }
+
+    #[test]
+    fn source_locator_uses_the_separate_locator_path() {
+        let source =
+            LoadedSource::new("/tmp/project/member/src/lib.rs".into(), "#[reqif]\n".into())
+                .with_locator_path("member/src/lib.rs".into());
+
+        assert_eq!(
+            source_locator(&source, 0..0).unwrap(),
+            "reqif-source:member/src/lib.rs#L1:C1"
+        );
     }
 
     #[test]

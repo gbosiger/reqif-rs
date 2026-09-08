@@ -168,8 +168,14 @@ fn source_files(base: &Path, paths: &mut Vec<PathBuf>) -> Result<(), Box<dyn Err
     Ok(())
 }
 
-fn inputs(cli: &Cli) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+struct Inputs {
+    paths: Vec<PathBuf>,
+    locator_root: PathBuf,
+}
+
+fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
     let mut paths = cli.input.clone();
+    let locator_root;
     if paths.is_empty() {
         let mut command = MetadataCommand::new();
         command.no_deps();
@@ -177,9 +183,10 @@ fn inputs(cli: &Cli) -> Result<Vec<PathBuf>, Box<dyn Error>> {
             command.manifest_path(manifest);
         }
         let metadata = command.exec()?;
+        locator_root = metadata.workspace_root.into_std_path_buf();
         let workspace_sources = metadata_files(
             &metadata.workspace_metadata,
-            metadata.workspace_root.as_std_path(),
+            &locator_root,
             "workspace",
             &mut paths,
         )?;
@@ -213,6 +220,8 @@ fn inputs(cli: &Cli) -> Result<Vec<PathBuf>, Box<dyn Error>> {
         }
         discovered.sort();
         paths.extend(discovered);
+    } else {
+        locator_root = std::env::current_dir()?;
     }
     if paths.is_empty() {
         return Err(
@@ -229,7 +238,10 @@ fn inputs(cli: &Cli) -> Result<Vec<PathBuf>, Box<dyn Error>> {
             unique.push(path);
         }
     }
-    Ok(unique)
+    Ok(Inputs {
+        paths: unique,
+        locator_root,
+    })
 }
 
 fn diagnostics(errors: Vec<Diagnostic>) -> String {
@@ -250,7 +262,8 @@ fn diagnostics(errors: Vec<Diagnostic>) -> String {
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
-    let paths = inputs(&cli)?;
+    let inputs = inputs(&cli)?;
+    let paths = inputs.paths;
     let destination = matches!(cli.command, Command::Export) && cli.output != Path::new("-");
     if destination {
         match cli.output.canonicalize() {
@@ -286,6 +299,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             };
             Ok(LoadRequest {
                 path: path.clone(),
+                locator_path: path
+                    .strip_prefix(&inputs.locator_root)
+                    .ok()
+                    .map(Path::to_path_buf),
                 loader,
             })
         })

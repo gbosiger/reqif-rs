@@ -3,34 +3,65 @@ use std::path::{Path, PathBuf};
 #[derive(Debug)]
 pub struct Source {
     path: PathBuf,
+    locator_path: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug)]
 pub struct LoadedSource {
     path: PathBuf,
+    locator_path: PathBuf,
     buffer: String,
 }
 
 impl Source {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            locator_path: None,
+        }
+    }
+
+    /// Sets the path used in generated source locators while retaining `path`
+    /// for I/O and diagnostics.
+    pub fn with_locator_path(mut self, locator_path: PathBuf) -> Self {
+        self.locator_path = Some(locator_path);
+        self
     }
 
     pub fn load(self) -> Result<LoadedSource, std::io::Error> {
         let buffer = std::fs::read_to_string(&self.path)?;
 
-        Ok(LoadedSource::new(self.path, buffer))
+        let mut source = LoadedSource::new(self.path, buffer);
+        if let Some(locator_path) = self.locator_path {
+            source = source.with_locator_path(locator_path);
+        }
+        Ok(source)
     }
 }
 
 impl LoadedSource {
     /// Creates a source from text, using a path or logical name for diagnostics.
     pub fn new(path: PathBuf, buffer: String) -> Self {
-        Self { path, buffer }
+        Self {
+            locator_path: path.clone(),
+            path,
+            buffer,
+        }
+    }
+
+    /// Sets the path used in generated source locators while retaining `path`
+    /// for diagnostics.
+    pub fn with_locator_path(mut self, locator_path: PathBuf) -> Self {
+        self.locator_path = locator_path;
+        self
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn locator_path(&self) -> &Path {
+        &self.locator_path
     }
 
     pub fn buffer(&self) -> &str {
@@ -46,6 +77,7 @@ mod tests {
         let source = LoadedSource::new("memory.reqif".into(), "<REQ-IF/>\n".into());
 
         assert_eq!(source.path(), Path::new("memory.reqif"));
+        assert_eq!(source.locator_path(), Path::new("memory.reqif"));
         assert_eq!(source.buffer(), "<REQ-IF/>\n");
     }
 
@@ -55,6 +87,7 @@ mod tests {
         let source = Source::new(path.clone()).load().unwrap();
 
         assert_eq!(source.path(), path);
+        assert_eq!(source.locator_path(), source.path());
         assert_eq!(source.buffer(), include_str!("source.rs"));
     }
 
@@ -63,5 +96,14 @@ mod tests {
         // A regular file cannot have a child path.
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml/missing.reqif");
         assert!(Source::new(path).load().is_err());
+    }
+
+    #[test]
+    fn locator_path_can_differ_from_diagnostic_path() {
+        let source = LoadedSource::new("/tmp/project/input.toml".into(), "text".into())
+            .with_locator_path("input.toml".into());
+
+        assert_eq!(source.path(), Path::new("/tmp/project/input.toml"));
+        assert_eq!(source.locator_path(), Path::new("input.toml"));
     }
 }

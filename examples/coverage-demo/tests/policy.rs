@@ -14,10 +14,12 @@ fn load(extra: &str) -> Result<Store, Vec<Diagnostic>> {
     let requests = [
         LoadRequest {
             path: root.join("requirements.toml"),
+            locator_path: None,
             loader: &TomlLoader,
         },
         LoadRequest {
             path: root.join("src/lib.rs"),
+            locator_path: None,
             loader: &RustLoader,
         },
     ];

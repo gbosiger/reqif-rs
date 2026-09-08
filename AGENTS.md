@@ -302,8 +302,11 @@ original attribute start, with one-based lines and Unicode-character columns.
 Only URI-unreserved path bytes and `/` remain literal. An explicit `alternative_id`
 on a direct declaration wins the one model slot. External identifiers are not
 globally indexed by `find`, need not be globally unique, and survive XML exchange.
-Paths are caller-dependent, not normalized repository-relative names; promise no
-cross-checkout portability. Standalone TOML `load`/`TomlLoader` also adds automatic
+Library callers control locator paths through their loaded source names. For
+`cargo req` metadata discovery, paths under the workspace root are
+workspace-relative; explicit `--input` paths under the current directory are
+current-directory-relative. Paths outside those roots remain unchanged, so do
+not promise cross-checkout portability. Standalone TOML `load`/`TomlLoader` also adds automatic
 locators to all model-applicable compact and legacy authored declarations at their
 actual original spans; explicit alternative IDs win. Root, content, header, and
 attribute-value nodes receive none. Public TOML `emit`/`emit_at` do not inject

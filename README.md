@@ -232,8 +232,11 @@ extracted buffer lacks the original source lines. Raw Rust TOML compatibility
 markers and wrappers use this emission-only path and receive no automatic locators;
 legacy `reqif!` declarations also receive none.
 
-Paths come from the caller's source name; there is no repository-relative
-normalization or cross-checkout portability guarantee. Generated object
+Library callers control locator paths through their loaded source names. For
+`cargo req` metadata discovery, paths below the workspace root are made
+workspace-relative; explicit `--input` paths below the current directory are
+made current-directory-relative. Paths outside those roots remain unchanged,
+so cross-checkout portability is not guaranteed. Generated object
 `C_<uuid>`, relation `R_<uuid>`, and hierarchy `H_<uuid>` IDs are 38 characters.
 They use UUIDv5 with the fixed URL namespace, hashing length-delimited UTF-8
 components (u64 big-endian byte lengths), the `cargo-reqif2 generated identity`

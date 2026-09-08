@@ -26,7 +26,11 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-        requests.push(LoadRequest { path, loader });
+        requests.push(LoadRequest {
+            path,
+            locator_path: None,
+            loader,
+        });
     }
     let workers = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
     match load_resources(&requests, workers).and_then(Store::join) {

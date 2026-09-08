@@ -69,10 +69,12 @@ fn own_requirements_load_from_toml_and_rust_with_cross_resource_references() {
     let requests = [
         LoadRequest {
             path: root.join("crates/reqif-rust/src/lib.rs"),
+            locator_path: None,
             loader: &RustLoader,
         },
         LoadRequest {
             path: root.join("requirements/project.toml"),
+            locator_path: None,
             loader: &TomlLoader,
         },
     ];
@@ -130,6 +132,7 @@ fn own_requirements_load_from_toml_and_rust_with_cross_resource_references() {
 fn custom_policy_can_reject_an_otherwise_valid_store() {
     let requests = [LoadRequest {
         path: root().join("requirements/project.toml"),
+        locator_path: None,
         loader: &TomlLoader,
     }];
     let mut fragments = load_resources(&requests, NonZeroUsize::MIN).unwrap();

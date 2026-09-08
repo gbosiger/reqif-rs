@@ -23,6 +23,8 @@ pub trait ResourceLoader: Sync {
 
 pub struct LoadRequest<'a> {
     pub path: PathBuf,
+    /// Optional source-locator path; diagnostics and I/O always use `path`.
+    pub locator_path: Option<PathBuf>,
     pub loader: &'a dyn ResourceLoader,
 }
 
@@ -48,7 +50,12 @@ pub fn load_resources(
                     let Some(request) = requests.get(index) else {
                         break;
                     };
-                    let result = match Source::new(request.path.clone()).load() {
+                    let source = Source::new(request.path.clone());
+                    let source = match &request.locator_path {
+                        Some(locator_path) => source.with_locator_path(locator_path.clone()),
+                        None => source,
+                    };
+                    let result = match source.load() {
                         Ok(source) => request.loader.load(source),
                         Err(error) => {
                             Err(vec![Diagnostic::at(&request.path, None, error.to_string())])
@@ -130,10 +137,12 @@ mod tests {
             let requests = [
                 LoadRequest {
                     path: root.join("Cargo.toml"),
+                    locator_path: None,
                     loader: &loader,
                 },
                 LoadRequest {
                     path: root.join("src/lib.rs"),
+                    locator_path: None,
                     loader: &loader,
                 },
             ];
@@ -168,6 +177,7 @@ mod tests {
         assert!(load_resources(&[], NonZeroUsize::MIN).unwrap().is_empty());
         let request = LoadRequest {
             path: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+            locator_path: None,
             loader: &EmptyLoader,
         };
         for workers in [1, 4] {
@@ -181,6 +191,26 @@ mod tests {
                 1
             );
         }
+    }
+
+    #[test]
+    fn request_locator_path_reaches_the_loaded_source() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let request = LoadRequest {
+            path: path.clone(),
+            locator_path: Some("manifest.toml".into()),
+            loader: &EmptyLoader,
+        };
+
+        let resource = load_resources(&[request], NonZeroUsize::MIN)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(resource.source.path(), path);
+        assert_eq!(
+            resource.source.locator_path(),
+            std::path::Path::new("manifest.toml")
+        );
     }
 
     #[test]
@@ -207,6 +237,7 @@ mod tests {
         let requests: Vec<_> = (0..6)
             .map(|_| LoadRequest {
                 path: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+                locator_path: None,
                 loader: &loader,
             })
             .collect();
@@ -226,10 +257,12 @@ mod tests {
         let requests = [
             LoadRequest {
                 path: path.clone(),
+                locator_path: None,
                 loader: &EmptyLoader,
             },
             LoadRequest {
                 path: path.join("not-a-file"),
+                locator_path: None,
                 loader: &EmptyLoader,
             },
         ];
@@ -250,6 +283,7 @@ mod tests {
         }
         let request = LoadRequest {
             path: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+            locator_path: None,
             loader: &FailingLoader,
         };
         let Err(errors) = load_resources(&[request], NonZeroUsize::MIN) else {

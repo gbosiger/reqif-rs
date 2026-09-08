@@ -234,6 +234,62 @@ fn source_discovery_is_opt_in_per_package_or_workspace() {
 }
 
 #[test]
+fn metadata_locator_paths_are_relative_to_the_workspace_root() {
+    let dir = project("");
+    fs::create_dir_all(dir.path().join("member/src")).unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"
+[workspace]
+members = ["member"]
+[workspace.metadata.req]
+files = ["header.toml"]
+sources = true
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("header.toml"),
+        r#"
+[reqif]
+datatype = [{id = "DT-TEXT", kind = "string"}]
+attribute-definition = [{id = "AD-TEXT", key = "text", datatype = "DT-TEXT"}]
+spec-object-type = [{id = "SOT-REQ", attributes = ["AD-TEXT"]}]
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("member/Cargo.toml"),
+        "[package]\nname = \"member\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("member/src/lib.rs"),
+        "#[reqif_macros::reqif_spec(id = \"REQ-MEMBER\", type = \"SOT-REQ\", values(text = \"member requirement\"))]\nfn member() {}\n",
+    )
+    .unwrap();
+
+    let xml = success(&cli(dir.path(), &["export"]));
+    assert!(xml.contains("reqif-source:header.toml#"));
+    assert!(xml.contains("reqif-source:member/src/lib.rs#"));
+    assert!(!xml.contains(&format!("reqif-source:{}", dir.path().display())));
+
+    let explicit = success(&cli(
+        dir.path(),
+        &[
+            "export",
+            "--input",
+            "header.toml",
+            "--input",
+            "member/src/lib.rs",
+        ],
+    ));
+    assert!(explicit.contains("reqif-source:header.toml#"));
+    assert!(explicit.contains("reqif-source:member/src/lib.rs#"));
+    assert!(!explicit.contains(&format!("reqif-source:{}", dir.path().display())));
+}
+
+#[test]
 fn source_scan_appends_sorted_files_and_deduplicates_configured_targets() {
     let dir = project("");
     fs::write(

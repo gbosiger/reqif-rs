@@ -141,8 +141,10 @@ declaration identifiers, are not indexed by `Store::find`, and may repeat. XML
 export/import preserves source locators, including the same locator on both
 records generated from one trace.
 
-Paths are caller-supplied source names, not normalized repository-relative paths;
-portability across checkouts is not guaranteed. Generated object `C_<uuid>`,
+Library callers supply locator source names. The `cargo req` CLI makes
+metadata-discovered paths workspace-relative and explicit inputs relative to its
+current directory when they are below those roots; other paths are unchanged.
+Portability across checkouts is not guaranteed. Generated object `C_<uuid>`,
 relation `R_<uuid>`, and hierarchy `H_<uuid>` IDs are 38-character UUIDv5 hashes,
 not huge reversible UTF-8 hex encodings. The fixed UUID URL namespace hashes the
 `cargo-reqif2 generated identity` domain, prefix, and components, each prefixed

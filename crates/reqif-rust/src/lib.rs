@@ -148,7 +148,8 @@ pub fn load(source: LoadedSource) -> Result<ResourceStore, Vec<Diagnostic>> {
         let opening = text.find('"').expect("validated raw string has a quote");
         let offset = span.start + opening + 1;
         let fragment = &text[opening + 1..text.len() - opening];
-        let extracted = LoadedSource::new(source.path().into(), fragment.into());
+        let extracted = LoadedSource::new(source.path().into(), fragment.into())
+            .with_locator_path(source.locator_path().into());
         if let Err(diagnostics) = reqif_toml::emit_at(&extracted, offset, &mut builder) {
             errors.extend(diagnostics);
         }

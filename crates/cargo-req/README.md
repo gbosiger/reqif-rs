@@ -83,7 +83,10 @@ content, header, and attribute-value nodes do not. Public TOML `emit`/`emit_at` 
 raw Rust TOML compatibility markers do not automatically inject provenance.
 Locators use `reqif-source:<percent-encoded-path>#Lline:Ccolumn` at original spans,
 with one-based lines and Unicode-character columns. Only URI-unreserved path bytes
-and `/` remain literal. Caller paths are not guaranteed portable across checkouts.
+and `/` remain literal. Metadata-discovered paths below the workspace root are
+workspace-relative; explicit `--input` paths below the current directory are
+current-directory-relative. Paths outside those roots remain unchanged, so
+locators are not guaranteed portable across checkouts.
 
 Generated `C_<uuid>`, `R_<uuid>`, and `H_<uuid>` identifiers are 38-character UUIDv5
 hashes, replacing experimental reversible hex IDs. See the

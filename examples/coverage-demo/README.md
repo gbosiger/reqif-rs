@@ -84,7 +84,9 @@ TOML loading adds seven more, for twelve locators total (seven TOML and five Rus
 Each is a `reqif-source:<percent-encoded-path>#Lline:Ccolumn` locator at the actual
 original declaration span, with one-based lines and Unicode-character columns.
 Only URI-unreserved path bytes and `/` remain literal; an explicit alternative ID
-wins. Paths are caller-supplied, not normalized for cross-checkout portability.
+wins. With `cargo req`, metadata-discovered paths are workspace-relative and
+explicit paths under the current directory are current-directory-relative; other
+caller paths remain unchanged and are not portable across checkouts.
 XML export/import preserves all twelve locators. The generated header has none;
 root, content, and attribute-value nodes also receive none. Raw Rust TOML
 compatibility markers use emission only, without automatic locators, unlike
