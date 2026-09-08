@@ -64,9 +64,9 @@ fn coverage_policy(store: &Store) -> Vec<String> {
 
 fn assert_demo(store: &Store) {
     assert_eq!(store.of_kind(N::Header).count(), 1);
-    assert_eq!(store.of_kind(N::SpecObject).count(), 3);
-    assert_eq!(store.of_kind(N::SpecRelation).count(), 2);
-    assert_eq!(store.of_kind(N::AlternativeId).count(), 12);
+    assert_eq!(store.of_kind(N::SpecObject).count(), 4);
+    assert_eq!(store.of_kind(N::SpecRelation).count(), 3);
+    assert_eq!(store.of_kind(N::AlternativeId).count(), 15);
     let requirement_id = store.find("REQ-DEMO-ADD").unwrap();
     let requirement = store.node(requirement_id).unwrap();
     assert_eq!(
@@ -86,7 +86,7 @@ fn assert_demo(store: &Store) {
             "reqif-source:{}#L{}:C{}",
             path.display(),
             line + 1,
-            text.find('#').unwrap() + 1
+            text.find(marker).unwrap() + 1
         )
     };
     let alternative_id = |id| {
@@ -114,6 +114,7 @@ fn assert_demo(store: &Store) {
         ("TYPE-DEMO-COVERAGE", N::SpecObjectType),
         ("TYPE-DEMO-IMPLEMENTS", N::SpecRelationType),
         ("TYPE-DEMO-TESTS", N::SpecRelationType),
+        ("TYPE-DEMO-VERIFIED-BY", N::SpecRelationType),
     ] {
         let node_id = store.find(id).unwrap();
         assert_eq!(store.node(node_id).unwrap().kind(), kind);
@@ -140,7 +141,31 @@ fn assert_demo(store: &Store) {
     }
     assert_eq!(
         alternative_id(requirement_id),
-        locator("#[reqif_macros::reqif_spec(")
+        locator("#[::reqif_macros::spec(")
+    );
+    let verification_id = store.find("REQ-DEMO-ADD-VERIFICATION").unwrap();
+    assert_eq!(
+        alternative_id(verification_id),
+        locator("#[reqif_macros::spec(")
+    );
+    let verification_relation = store.find("REL-DEMO-ADD-VERIFIED-BY").unwrap();
+    assert_eq!(
+        alternative_id(verification_relation),
+        locator("#[reqif_macros::relation(")
+    );
+    assert_eq!(
+        store
+            .node(verification_relation)
+            .unwrap()
+            .reference(R::Source),
+        Some(requirement_id)
+    );
+    assert_eq!(
+        store
+            .node(verification_relation)
+            .unwrap()
+            .reference(R::Target),
+        Some(verification_id)
     );
     for (relation_type, kind, marker) in [
         ("TYPE-DEMO-IMPLEMENTS", "implementation", "#[implements("),

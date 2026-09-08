@@ -1,7 +1,21 @@
-use reqif_macros::{reqif_relation, reqif_spec, trace};
+use reqif_macros::{relation, reqif_relation, reqif_spec, spec, trace};
 
 #[reqif_spec(id = "REQ-001", type = "SOT", values(text = "hello", n = 1))]
 struct Service(usize);
+
+/// User documentation remains before the generated ReqIF card.
+#[spec(
+    id = "DOCUMENTED<&>\"'",
+    type = "SOT",
+    long_name = "A <name>",
+    values(text = "A & B")
+)]
+#[allow(dead_code)]
+struct Documented;
+
+#[relation(id = "DOCUMENTED-REL", type = "SRT", source = "A", target = "B")]
+#[allow(dead_code)]
+fn documented_relation() {}
 
 #[reqif_relation(id = "REL", type = "SRT", source = "A", target = "B", values())]
 impl Service {

@@ -69,11 +69,11 @@ validation or serialization failure. Canonical output paths that alias an input,
 including symlinks, are rejected. This is not a crash-durability guarantee or
 protection against concurrent filesystem changes.
 
-From this workspace root, default `check` reports five resources, ten
-`SpecObject`s, and 66 nodes. The CLI's "requirement object(s)" includes coverage
+From this workspace root, default `check` reports five resources, eleven
+`SpecObject`s, and 73 nodes. The CLI's "requirement object(s)" includes coverage
 records, not just requirements. The isolated coverage demo's two explicit inputs
-produce three objects, two relations, and 30 nodes, including twelve source
-locators (seven TOML and five Rust). `check` does not run project-specific policy
+produce four objects, three relations, and 37 nodes, including fifteen source
+locators (eight TOML and seven Rust). `check` does not run project-specific policy
 or tests.
 
 Standalone compact and legacy TOML loading adds `AlternativeId` locators to every

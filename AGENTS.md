@@ -245,6 +245,13 @@ syntax, not the ReqIF model, profiles, references, or satisfaction. A generic
 `#[reqif_macros::reqif_relation(id = "REL", type = "SRT", source = "A", target = "B")]`
 requires explicitly declared endpoint objects and a declared relation type at join.
 
+No macro is required for a direct documented declaration: one exact Rustdoc
+`reqif-spec` or `reqif-relation` fenced block on a supported ordinary item or impl
+method declares that item. Its body uses TOML fields (`id = "REQ-001"`, `type = ...`,
+`values = { text = "..." }`); relation fences also use `source` and `target`.
+Ignore other fences and docs, fields, trait methods, and opaque macro templates.
+Do not combine a documentation fence with `reqif_spec` or `reqif_relation` on one item.
+
 Traces use `#[reqif_macros::trace(profile = "implementation", target = "REQ-001")]`.
 With a declared `SOT-COVERAGE` owning string key `kind` and declared relation type
 `SRT-IMPLEMENTS`, configure:
@@ -426,16 +433,17 @@ registrations are errors. Macro templates and unregistered opaque bodies are not
 scanned, macro expansion is not run, and modules and `include!` are not resolved.
 Collect all parsed `cfg` branches, including disabled branches and `#[cfg(test)]`.
 
-`examples/coverage-demo` uses a generic object attribute on its existing `Adder`,
-with project `#[implements("REQ-DEMO-ADD")]` and `#[tests("REQ-DEMO-ADD")]`.
+`examples/coverage-demo` uses documented `#[reqif_macros::spec(...)]` and
+`#[reqif_macros::relation(...)]` attributes with project `#[implements("REQ-DEMO-ADD")]`
+and `#[tests("REQ-DEMO-ADD")]`.
 These proc macros live in `examples/coverage-demo/macros`, accept one string ID,
 and forward the unchanged item to generic `trace` with `demo-implements` or
 `demo-tests`. The project `tests` macro does not add `#[test]`. TOML registers
 both bare names and exact `reqif_coverage_demo_macros::` paths; no expansion or
 import resolution is used during collection. The macro package does not opt into
-source scanning. The demo has three objects, two typed relations, and five source
-Rust locators: one requirement and two generated object/relation pairs. Seven
-standalone TOML declaration locators bring the total to twelve, at actual source
+source scanning. The demo has four objects, three typed relations, and seven source
+Rust locators: two requirements, one direct relation, and two generated object/relation
+pairs. Eight standalone TOML declaration locators bring the total to fifteen, at actual source
 spans; the generated header has none. Its
 standalone load generates a header without a fixture; the demo explicitly sets
 date defaults to `2026-09-08T00:00:00Z`. Query types and associations, not fixed
@@ -512,8 +520,8 @@ Options work before or after the subcommand, including repeated `--input` across
 it. `--jobs` must be nonzero and defaults to available parallelism. Stdin input
 is not supported; `--input -` is not a stdin selector.
 
-Root default discovery loads five resources and 66 nodes with ten `SpecObject`s: seven
-tooling requirements, one demo requirement, and two coverage records, not ten
+Root default discovery loads five resources and 73 nodes with eleven `SpecObject`s: seven
+tooling requirements, two demo requirements, and two coverage records, not eleven
 requirements. The configured workspace files supply the header, five TOML tooling
 requirements, and two generic object attributes on existing items in
 `crates/reqif-rust/src/lib.rs`. Those two attributes add two source alternative-ID

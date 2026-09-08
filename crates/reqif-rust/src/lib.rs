@@ -1,4 +1,4 @@
-//! Collects generic `reqif_spec`, `reqif_relation`, and `trace` attributes on
+//! Collects generic `spec`, `relation`, and `trace` attributes on
 //! existing Rust items unchanged, plus deprecated native and raw-TOML markers.
 //! Core resolves generic spanned authoring against shared compact types at join.
 //!

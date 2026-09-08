@@ -45,6 +45,8 @@ fn renamed_generic_paths_preserve_declaration_families() {
     for (name, family) in [
         ("reqif_spec", "spec-object"),
         ("reqif_relation", "spec-relation"),
+        ("spec", "spec-object"),
+        ("relation", "spec-relation"),
     ] {
         for prefix in ["", "reqif_macros::", "::reqif_macros::"] {
             let text = format!("#[{prefix}{name}(id = \"R\")] struct S;");
@@ -54,6 +56,63 @@ fn renamed_generic_paths_preserve_declaration_families() {
             assert!(resource.authoring.declarations[0].symbol.is_none());
         }
     }
+}
+
+#[test]
+fn documentation_fences_lower_to_generic_declarations() {
+    let text = "/// Requirement prose.\r\n/// ```reqif-spec\r\n/// id = \"A\"\r\n/// type = \"REQ\"\r\n/// values = { text = \"caf\\u00e9\", enabled = true, tags = [1, 2] }\r\n/// ```\r\nstruct A;\r\n\r\n/// ```reqif-relation\r\n/// id = \"R\"\r\n/// type = \"TRACE\"\r\n/// source = \"A\"\r\n/// target = \"A\"\r\n/// alternative_id = \"manual\"\r\n/// ```\r\nfn relation() {}\r\n";
+    let resource = reqif_rust::load(source("docs.rs", text)).unwrap();
+    assert_eq!(resource.authoring.declarations.len(), 2);
+    assert_eq!(resource.authoring.declarations[0].family, "spec-object");
+    assert_eq!(
+        string(field(&resource.authoring.declarations[0].value, "id")),
+        "A"
+    );
+    assert_eq!(
+        string(field(
+            field(&resource.authoring.declarations[0].value, "values"),
+            "text"
+        )),
+        "café"
+    );
+    assert!(
+        string(field(
+            &resource.authoring.declarations[0].value,
+            "alternative_id"
+        ))
+        .contains("#L2:C5")
+    );
+    assert_eq!(resource.authoring.declarations[1].family, "spec-relation");
+    assert_eq!(
+        string(field(
+            &resource.authoring.declarations[1].value,
+            "alternative_id"
+        )),
+        "manual"
+    );
+}
+
+#[test]
+fn documentation_fence_errors_and_unsupported_sites_are_handled() {
+    let conflict =
+        "#[reqif_macros::spec(id = \"A\")]\n/// ```reqif-spec\n/// id = \"B\"\n/// ```\nstruct A;";
+    let Err(errors) = reqif_rust::load(source("conflict.rs", conflict)) else {
+        panic!("expected conflict")
+    };
+    assert!(errors[0].message.contains("cannot combine"));
+    let unterminated = "/// ```reqif-spec\n/// id = \"A\"\nstruct A;";
+    let Err(errors) = reqif_rust::load(source("bad.rs", unterminated)) else {
+        panic!("expected unterminated fence")
+    };
+    assert!(errors[0].message.contains("unterminated"));
+    let ignored = "struct S { #[doc = \"```reqif-spec\\nid = \\\"F\\\"\\n```\"] field: u8 }\nmacro_rules! hidden { () => { /// ```reqif-spec\n /// id = \"X\"\n /// ```\n struct X; } }";
+    assert!(
+        reqif_rust::load(source("ignored.rs", ignored))
+            .unwrap()
+            .authoring
+            .declarations
+            .is_empty()
+    );
 }
 
 #[test]

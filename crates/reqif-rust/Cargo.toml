@@ -12,3 +12,4 @@ reqif-macros = { path = "../reqif-macros" }
 reqif-toml = { path = "../reqif-toml" }
 syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = { version = "1.0.106", features = ["span-locations"] }
+toml_edit = "0.22"

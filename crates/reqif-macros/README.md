@@ -3,13 +3,13 @@
 Generic syntax-only attributes attach declarations to ordinary Rust items:
 
 ```rust
-#[reqif_macros::reqif_spec(
+#[reqif_macros::spec(
     id = "REQ-001", type = "SOT",
     values(text = "hello", n = 1, enabled = true)
 )]
 fn login() {}
 
-#[reqif_macros::reqif_relation(
+#[reqif_macros::relation(
     id = "REL", type = "SRT", source = "A", target = "B",
     values = { text: "trace", scores: [1, 2] }
 )]
@@ -19,12 +19,19 @@ fn relation_evidence() {}
 fn implementation() { login(); }
 ```
 
-All three return the original item tokens unchanged. They generate no constants,
-`Requirement` values, runtime code, or tests, and require no `reqif-core`
-dependency. Rust checks whether the annotated item is legal in its context.
-The primary attributes are `reqif_spec`, `reqif_relation`, and unchanged `trace`.
-There are no `spec_object` or `spec_relation` attribute aliases; TOML role keys
-are unchanged.
+These attributes are an optional direct form: `reqif-rust` also collects exact
+Rustdoc `reqif-spec` and `reqif-relation` fences on the same supported item sites.
+Documentation fences use TOML fields such as `id = "REQ-001"` and cannot be
+combined with either direct declaration attribute on one item.
+
+`spec` and `relation` return the original item with a generated Rustdoc details
+card appended after existing documentation. The card shows the escaped identifier,
+type, relation endpoints, optional long name, and readable values; it contains no
+doctest code. They generate no constants, `Requirement` values, runtime code, or
+tests, and require no `reqif-core` dependency. `reqif_spec` and `reqif_relation`
+remain compatible syntax-only aliases without generated Rustdoc. `#[reqif:spec]`
+is not Rust attribute syntax and is unsupported. There are no `spec_object` or
+`spec_relation` attribute aliases; TOML role keys are unchanged.
 
 `reqif_spec` and `reqif_relation` require exactly one string-literal `id`.
 Other fields are generic syntax, not a compile-time ReqIF schema. Native values

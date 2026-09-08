@@ -3,20 +3,37 @@
 Attach generic declarations to existing application items:
 
 ```rust
-#[reqif_macros::reqif_spec(
+#[reqif_macros::spec(
     id = "REQ-001", type = "SOT-REQ",
     values(text = "Users shall be able to log in.")
 )]
 #[reqif_macros::trace(profile = "implementation", target = "REQ-001")]
 fn login() {}
 
-#[reqif_macros::reqif_spec(id = "CODE-LOGIN", type = "SOT-CODE")]
-#[reqif_macros::reqif_relation(
+#[reqif_macros::spec(id = "CODE-LOGIN", type = "SOT-CODE")]
+#[reqif_macros::relation(
     id = "REL-LOGIN", type = "SRT-IMPLEMENTS",
     source = "CODE-LOGIN", target = "REQ-001"
 )]
 fn login_evidence() {}
 ```
+
+The declaration macro is optional. A supported item can instead carry one exact
+Rustdoc fence, using TOML's `=` fields and inline maps:
+
+```rust
+/// ```reqif-spec
+/// id = "REQ-001"
+/// type = "SOT-REQ"
+/// values = { text = "Users shall be able to log in." }
+/// ```
+fn login_from_docs() {}
+```
+
+`reqif-relation` fences use `id`, `type`, `source`, and `target` in the same form.
+Only exact `reqif-spec` and `reqif-relation` tags are recognized. One fence is
+allowed per ordinary item or impl method; fields, trait methods, and macro templates
+are ignored. A direct declaration attribute cannot share an item with such a fence.
 
 Load that source with these complete shared definitions:
 
@@ -35,13 +52,14 @@ type = "SOT-CODE"
 relation_type = "SRT-IMPLEMENTS"
 ```
 
-The attributes return the original item tokens unchanged. They require only an
-application dependency on `reqif-macros`, not `reqif-core`, and generate no
+The primary `spec` and `relation` attributes return the original item with a
+generated ReqIF Rustdoc details card after its human documentation. They require
+only an application dependency on `reqif-macros`, not `reqif-core`, and generate no
 requirement constants, structs, runtime code, or tests. Compilation checks literal
 syntax, not the ReqIF model, configuration, endpoints, or satisfaction.
-The primary names are `reqif_spec`, `reqif_relation`, and unchanged `trace`;
-there are no `spec_object` or `spec_relation` attribute aliases. TOML role keys
-are unchanged.
+`reqif_spec` and `reqif_relation` remain compatibility spellings without generated
+Rustdoc. `#[reqif:spec]` is invalid Rust syntax and is not supported; there are no
+`spec_object` or `spec_relation` attribute aliases. TOML role keys are unchanged.
 
 `reqif_spec` and `reqif_relation` require exactly one string-literal `id` at
 syntax parsing. Core validates other declaration fields at join; relations require
@@ -161,8 +179,8 @@ win. Root, content, header, and attribute-value nodes receive none. Public TOML
 `emit`/`emit_at` do not inject provenance because extracted buffers lack original
 source lines. Raw Rust TOML compatibility markers/wrappers use emission only and
 receive no automatic locators; legacy `reqif!` declarations also receive none.
-The demo has three objects, two relations, and twelve locators: seven TOML and
-five Rust, with none on the generated header. Source evidence proves neither execution nor
+The demo has four objects, three relations, and fifteen locators: eight TOML and
+seven Rust, with none on the generated header. Source evidence proves neither execution nor
 satisfaction; project policy remains separate from core validation.
 
 ## Deprecated Compatibility

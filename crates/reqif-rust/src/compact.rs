@@ -11,6 +11,7 @@ use reqif_core::{
 };
 use reqif_syntax::{AttributeFields, Fields, Target, TraceArgs, ValueKind};
 use syn::{spanned::Spanned, visit::Visit};
+use toml_edit::{DocumentMut, Item};
 
 pub(crate) struct Collector<'a> {
     pub authoring: AuthoringResource,
@@ -48,6 +49,111 @@ fn value(value: reqif_syntax::Value) -> AuthoringValue {
             }
         },
     }
+}
+
+fn toml_value(value: &toml_edit::Value, offset: usize) -> AuthoringValue {
+    let span = value
+        .span()
+        .map(|s| offset + s.start..offset + s.end)
+        .unwrap_or(offset..offset);
+    let kind = match value {
+        toml_edit::Value::String(v) => {
+            AuthoringValueKind::Scalar(Value::String(v.value().clone().into()))
+        }
+        toml_edit::Value::Integer(v) => AuthoringValueKind::Scalar(Value::Integer(*v.value())),
+        toml_edit::Value::Float(v) => AuthoringValueKind::Scalar(Value::Float(*v.value())),
+        toml_edit::Value::Boolean(v) => AuthoringValueKind::Scalar(Value::Boolean(*v.value())),
+        toml_edit::Value::Datetime(v) => {
+            AuthoringValueKind::Scalar(Value::DateTime(v.value().to_string().into()))
+        }
+        toml_edit::Value::Array(v) => {
+            AuthoringValueKind::Array(v.iter().map(|v| toml_value(v, offset)).collect())
+        }
+        toml_edit::Value::InlineTable(v) => AuthoringValueKind::Table(
+            v.iter()
+                .map(|(k, v)| (k.to_string(), toml_value(v, offset)))
+                .collect(),
+        ),
+    };
+    AuthoringValue { kind, span }
+}
+
+fn doc_fence(
+    attrs: &[syn::Attribute],
+    source: &LoadedSource,
+) -> Result<Option<(String, String, usize)>, syn::Error> {
+    let mut text = String::new();
+    let mut starts = Vec::new();
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("doc")) {
+        let syn::Meta::NameValue(meta) = &attr.meta else {
+            continue;
+        };
+        let syn::Expr::Lit(expr) = &meta.value else {
+            continue;
+        };
+        let syn::Lit::Str(lit) = &expr.lit else {
+            continue;
+        };
+        starts.push((text.len(), attr.span().byte_range().start));
+        text.push_str(&lit.value());
+        text.push('\n');
+    }
+    let mut found = None;
+    let mut cursor = 0;
+    while let Some(open) = text[cursor..].find("```") {
+        let open = cursor + open;
+        let line_end = text[open..]
+            .find('\n')
+            .map(|n| open + n)
+            .unwrap_or(text.len());
+        let lang = &text[open + 3..line_end];
+        let relevant = matches!(lang, "reqif-spec" | "reqif-relation");
+        let body_start = if line_end < text.len() {
+            line_end + 1
+        } else {
+            line_end
+        };
+        let Some(close_rel) = text[body_start..].find("```") else {
+            if relevant {
+                return Err(syn::Error::new(
+                    attrs[0].span(),
+                    "unterminated ReqIF documentation fence",
+                ));
+            }
+            break;
+        };
+        let close = body_start + close_rel;
+        if relevant {
+            if found.is_some() {
+                return Err(syn::Error::new(
+                    attrs[0].span(),
+                    "item cannot contain more than one ReqIF documentation fence",
+                ));
+            }
+            let attr_start = starts
+                .iter()
+                .rev()
+                .find(|(at, _)| *at <= open)
+                .map(|(_, at)| *at)
+                .unwrap_or(attrs[0].span().byte_range().start);
+            let attr_end = attrs
+                .iter()
+                .find(|attr| attr.span().byte_range().start == attr_start)
+                .map(|attr| attr.span().byte_range().end)
+                .unwrap_or(attr_start);
+            let source_start = source.buffer()[attr_start..attr_end]
+                .find(&format!("```{lang}"))
+                .map(|at| attr_start + at)
+                .unwrap_or(attr_start);
+            found = Some((
+                lang.to_string(),
+                text[body_start..close].to_string(),
+                source_start,
+            ));
+        }
+        cursor = close + 3;
+    }
+    Ok(found)
 }
 
 impl<'a> Collector<'a> {
@@ -88,11 +194,106 @@ impl<'a> Collector<'a> {
     }
 
     fn annotations(&mut self, attributes: &[syn::Attribute]) {
+        let direct = attributes.iter().find(|attr| {
+            recognized(attr.path(), "reqif_spec")
+                || recognized(attr.path(), "reqif_relation")
+                || recognized(attr.path(), "spec")
+                || recognized(attr.path(), "relation")
+        });
+        let fence = match doc_fence(attributes, self.source) {
+            Ok(fence) => fence,
+            Err(error) => {
+                self.errors.push(error);
+                None
+            }
+        };
+        if let (Some(attr), Some(_)) = (direct, &fence) {
+            self.errors.push(syn::Error::new(attr.span(), "item cannot combine a ReqIF documentation fence with a ReqIF declaration attribute"));
+        } else if let Some((lang, body, span)) = fence {
+            match body.parse::<DocumentMut>() {
+                Ok(document) => {
+                    if !document.as_table().is_empty()
+                        && document
+                            .as_table()
+                            .iter()
+                            .any(|(_, item)| !matches!(item, Item::Value(_)))
+                    {
+                        self.errors.push(syn::Error::new(
+                            attributes[0].span(),
+                            "ReqIF documentation fence cannot contain TOML tables",
+                        ));
+                    } else {
+                        let entries: Vec<_> = document
+                            .as_table()
+                            .iter()
+                            .filter_map(|(key, item)| match item {
+                                Item::Value(value) => {
+                                    Some((key.to_string(), toml_value(value, span)))
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        let id = entries
+                            .iter()
+                            .filter(|(key, _)| key == "id")
+                            .collect::<Vec<_>>();
+                        if id.len() != 1
+                            || !matches!(
+                                id.first().map(|(_, v)| &v.kind),
+                                Some(AuthoringValueKind::Scalar(Value::String(_)))
+                            )
+                        {
+                            self.errors.push(syn::Error::new(
+                                attributes[0].span(),
+                                "ReqIF documentation fence requires an id string",
+                            ));
+                        } else {
+                            let mut entries = entries;
+                            if !entries.iter().any(|(key, _)| key == "alternative_id")
+                                && let Ok(locator) = source_locator(self.source, span..span)
+                            {
+                                entries.push((
+                                    "alternative_id".into(),
+                                    AuthoringValue {
+                                        kind: AuthoringValueKind::Scalar(Value::String(
+                                            locator.into(),
+                                        )),
+                                        span: span..span,
+                                    },
+                                ));
+                            }
+                            self.authoring.declarations.push(Declaration {
+                                family: if lang == "reqif-spec" {
+                                    "spec-object"
+                                } else {
+                                    "spec-relation"
+                                }
+                                .into(),
+                                symbol: None,
+                                value: AuthoringValue {
+                                    kind: AuthoringValueKind::Table(entries),
+                                    span: span..span,
+                                },
+                            });
+                        }
+                    }
+                }
+                Err(error) => self.errors.push(syn::Error::new(
+                    attributes[0].span(),
+                    format!("invalid ReqIF documentation TOML: {error}"),
+                )),
+            }
+        }
         for attr in attributes {
+            if attr.path().is_ident("doc") {
+                continue;
+            }
             let span = attr.span().byte_range();
             if let Some((_, family)) = [
                 ("reqif_spec", "spec-object"),
                 ("reqif_relation", "spec-relation"),
+                ("spec", "spec-object"),
+                ("relation", "spec-relation"),
             ]
             .into_iter()
             .find(|(name, _)| recognized(attr.path(), name))

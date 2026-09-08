@@ -502,7 +502,7 @@ fn checks_and_exports_this_workspace_corpus() {
     let manifest = root.join("Cargo.toml");
     let dir = tempfile::tempdir().unwrap();
     let args = ["check", "--manifest-path", manifest.to_str().unwrap()];
-    assert!(success(&cli(dir.path(), &args)).contains("5 resource(s): 10 requirement object(s)"));
+    assert!(success(&cli(dir.path(), &args)).contains("5 resource(s): 11 requirement object(s)"));
     let xml = success(&cli(
         dir.path(),
         &["export", "--manifest-path", manifest.to_str().unwrap()],

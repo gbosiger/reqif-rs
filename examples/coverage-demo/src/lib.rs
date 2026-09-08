@@ -4,12 +4,30 @@ use reqif_coverage_demo_macros::implements;
 #[cfg(test)]
 use reqif_coverage_demo_macros::tests;
 
-#[reqif_macros::reqif_spec(
+/// Adds two `u32` operands without overflow and exposes its ReqIF requirement.
+#[::reqif_macros::spec(
     id = "REQ-DEMO-ADD",
     type = "TYPE-DEMO-REQUIREMENT",
     values(text = "Adder shall return the sum of two u32 operands as a u64 without overflow.")
 )]
 pub struct Adder;
+
+/// Records the verification requirement for the addition behavior.
+#[reqif_macros::spec(
+    id = "REQ-DEMO-ADD-VERIFICATION",
+    type = "TYPE-DEMO-REQUIREMENT",
+    values(text = "Adder addition behavior shall be verified for ordinary and boundary operands.")
+)]
+pub struct AdderVerification;
+
+/// Connects the addition requirement to its verification requirement.
+#[reqif_macros::relation(
+    id = "REL-DEMO-ADD-VERIFIED-BY",
+    type = "TYPE-DEMO-VERIFIED-BY",
+    source = "REQ-DEMO-ADD",
+    target = "REQ-DEMO-ADD-VERIFICATION"
+)]
+pub fn addition_requirement_verification() {}
 
 impl Adder {
     #[implements("REQ-DEMO-ADD")]

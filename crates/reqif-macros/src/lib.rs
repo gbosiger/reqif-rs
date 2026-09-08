@@ -2,7 +2,8 @@
 //! validation is performed during compilation; use the resource loader and join.
 
 use proc_macro::TokenStream;
-use quote::ToTokens;
+use quote::{ToTokens, quote};
+use reqif_syntax::{AttributeFields, Value, ValueKind};
 use syn::{LitStr, Token, parse::Parser};
 
 /// Declares generic SpecObject syntax on an ordinary Rust item, unchanged.
@@ -29,6 +30,13 @@ pub fn reqif_spec(args: TokenStream, item: TokenStream) -> TokenStream {
     declaration(args, item)
 }
 
+/// Declares a SpecObject and appends a ReqIF details card to its Rustdoc.
+/// This is the primary public spelling; [`reqif_spec`] remains compatible.
+#[proc_macro_attribute]
+pub fn spec(args: TokenStream, item: TokenStream) -> TokenStream {
+    documented_declaration(args, item, "spec")
+}
+
 /// Declares generic SpecRelation syntax; returns the original item unchanged.
 /// Only literal syntax and a required string `id` are checked. Type, endpoints,
 /// attributes, and project configuration require later model validation.
@@ -47,13 +55,154 @@ pub fn reqif_relation(args: TokenStream, item: TokenStream) -> TokenStream {
     declaration(args, item)
 }
 
+/// Declares a SpecRelation and appends a ReqIF details card to its Rustdoc.
+/// This is the primary public spelling; [`reqif_relation`] remains compatible.
+#[proc_macro_attribute]
+pub fn relation(args: TokenStream, item: TokenStream) -> TokenStream {
+    documented_declaration(args, item, "relation")
+}
+
 fn declaration(args: TokenStream, item: TokenStream) -> TokenStream {
-    match syn::parse::<reqif_syntax::AttributeFields>(args)
-        .and_then(|fields| fields.id().map(|_| ()))
-    {
+    match syn::parse::<AttributeFields>(args).and_then(|fields| fields.id().map(|_| ())) {
         Ok(()) => item,
         Err(error) => error.into_compile_error().into(),
     }
+}
+
+fn documented_declaration(args: TokenStream, item: TokenStream, family: &str) -> TokenStream {
+    let fields = match syn::parse::<AttributeFields>(args).and_then(|fields| {
+        fields.id()?;
+        Ok(fields)
+    }) {
+        Ok(fields) => fields,
+        Err(error) => return error.into_compile_error().into(),
+    };
+    let doc = declaration_card(&fields, family);
+    let doc_attr: syn::Attribute = syn::parse_quote!(#[doc = #doc]);
+
+    if let Ok(mut item) = syn::parse::<syn::Item>(item.clone()) {
+        append_item_doc(&mut item, doc_attr);
+        return quote!(#item).into();
+    }
+    if let Ok(mut item) = syn::parse::<syn::ImplItemFn>(item) {
+        item.attrs.push(doc_attr);
+        return quote!(#item).into();
+    }
+    syn::Error::new(
+        proc_macro::Span::call_site().into(),
+        "ReqIF documentation attributes require a Rust item or impl method",
+    )
+    .into_compile_error()
+    .into()
+}
+
+fn append_item_doc(item: &mut syn::Item, doc: syn::Attribute) {
+    match item {
+        syn::Item::Const(item) => item.attrs.push(doc),
+        syn::Item::Enum(item) => item.attrs.push(doc),
+        syn::Item::ExternCrate(item) => item.attrs.push(doc),
+        syn::Item::Fn(item) => item.attrs.push(doc),
+        syn::Item::ForeignMod(item) => item.attrs.push(doc),
+        syn::Item::Impl(item) => item.attrs.push(doc),
+        syn::Item::Macro(item) => item.attrs.push(doc),
+        syn::Item::Mod(item) => item.attrs.push(doc),
+        syn::Item::Static(item) => item.attrs.push(doc),
+        syn::Item::Struct(item) => item.attrs.push(doc),
+        syn::Item::Trait(item) => item.attrs.push(doc),
+        syn::Item::TraitAlias(item) => item.attrs.push(doc),
+        syn::Item::Type(item) => item.attrs.push(doc),
+        syn::Item::Union(item) => item.attrs.push(doc),
+        syn::Item::Use(item) => item.attrs.push(doc),
+        syn::Item::Verbatim(_) => {}
+        _ => {}
+    }
+}
+
+fn declaration_card(fields: &AttributeFields, family: &str) -> String {
+    let value = |key| {
+        fields
+            .0
+            .iter()
+            .find(|field| field.key == key)
+            .map(|field| format_value(&field.value))
+    };
+    let id = value("id").expect("validated id");
+    let label = if family == "spec" {
+        "ReqIF specification"
+    } else {
+        "ReqIF relation"
+    };
+    let mut rows = Vec::new();
+    for field in &fields.0 {
+        if !matches!(field.key.as_str(), "id" | "alternative_id") {
+            table_rows(&mut rows, &field.key, &field.value);
+        }
+    }
+    format!(
+        "<h3>Requirements</h3><details><summary><strong>{label}</strong>: <code>{id}</code></summary><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody>{}</tbody></table></details>",
+        rows.join("")
+    )
+}
+
+fn table_row(key: &str, value: String) -> String {
+    format!(
+        "<tr><th scope=\"row\"><code>{}</code></th><td>{value}</td></tr>",
+        escape_html(key)
+    )
+}
+
+fn table_rows(rows: &mut Vec<String>, key: &str, value: &Value) {
+    if let ValueKind::Table(fields) = &value.kind {
+        for field in fields {
+            table_rows(rows, &format!("{key}.{}", field.key), &field.value);
+        }
+    } else {
+        rows.push(table_row(key, value_cell(value)));
+    }
+}
+
+fn value_cell(value: &Value) -> String {
+    match &value.kind {
+        ValueKind::String(_) => format_value(value),
+        _ => format!("<code>{}</code>", format_value(value)),
+    }
+}
+
+fn format_value(value: &Value) -> String {
+    match &value.kind {
+        ValueKind::String(value) => escape_html(&value.value()),
+        ValueKind::Boolean(value) => value.to_string(),
+        ValueKind::Integer(value) => value.to_string(),
+        ValueKind::Float(value) => value.to_string(),
+        ValueKind::Table(fields) => fields
+            .iter()
+            .map(|field| {
+                format!(
+                    "{} = {}",
+                    escape_html(&field.key),
+                    format_value(&field.value)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        ValueKind::Array(values) => format!(
+            "[{}]",
+            values
+                .iter()
+                .map(format_value)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+fn escape_html(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 /// Syntax-only request for project-configured object/relation generation.
@@ -225,5 +374,27 @@ pub fn wrapper(args: TokenStream, item: TokenStream) -> TokenStream {
     match result {
         Ok(()) => item,
         Err(error) => error.into_compile_error().into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_cards_escape_html_and_show_family_details() {
+        let spec: AttributeFields = syn::parse_str(
+            r#"id = "A<&>\"'", type = "SOT", long_name = "A <name>", values(text = "A & B")"#,
+        )
+        .unwrap();
+        assert_eq!(
+            declaration_card(&spec, "spec"),
+            "<h3>Requirements</h3><details><summary><strong>ReqIF specification</strong>: <code>A&lt;&amp;&gt;&quot;&#39;</code></summary><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody><tr><th scope=\"row\"><code>type</code></th><td>SOT</td></tr><tr><th scope=\"row\"><code>long_name</code></th><td>A &lt;name&gt;</td></tr><tr><th scope=\"row\"><code>values.text</code></th><td>A &amp; B</td></tr></tbody></table></details>"
+        );
+        let relation: AttributeFields =
+            syn::parse_str(r#"id = "R", type = "SRT", source = "A", target = "B""#).unwrap();
+        assert!(declaration_card(&relation, "relation").contains(
+            "<tr><th scope=\"row\"><code>source</code></th><td>A</td></tr><tr><th scope=\"row\"><code>target</code></th><td>B</td></tr>"
+        ));
     }
 }

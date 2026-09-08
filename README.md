@@ -16,9 +16,9 @@ cargo run -p cargo-req -- check
 cargo run -p cargo-req -- export --format xml --output target/project.reqif
 ```
 
-These commands discover five resources, ten `SpecObject`s, and 66 nodes using this
-workspace's Cargo metadata: seven tooling requirements, one demo requirement,
-and two coverage records, not ten requirements. Install the Cargo subcommand locally from this checkout:
+These commands discover five resources, eleven `SpecObject`s, and 73 nodes using this
+workspace's Cargo metadata: seven tooling requirements, two demo requirements,
+and two coverage records, not eleven requirements. Install the Cargo subcommand locally from this checkout:
 
 ```sh
 cargo install --path crates/cargo-req
@@ -145,6 +145,22 @@ entry and load this source together with the shared TOML types:
 )]
 fn login() {}
 ```
+
+No macro is required for a documented declaration. An exact Rustdoc fence on the
+same supported item is equivalent and uses TOML-style fields:
+
+```rust
+/// ```reqif-spec
+/// id = "REQ-001"
+/// type = "SOT-REQ"
+/// values = { text = "Users shall be able to log in." }
+/// ```
+fn login() {}
+```
+
+`reqif-relation` fences similarly declare `id`, `type`, `source`, and `target`.
+Only those exact fence tags are collected, with one fence per ordinary item or impl
+method; they cannot be combined with a direct `reqif_spec` or `reqif_relation` attribute.
 
 Depend on `reqif-macros` under that name. Generic attributes return the existing
 application item unchanged: no requirement constants, generated structs, runtime
@@ -555,10 +571,11 @@ For now a custom check is just a Rust function taking `&Store` and returning
 policy rejecting an otherwise valid document. This keeps domain validation
 separate from an organization's requirement-writing rules.
 
-The [coverage demo](examples/coverage-demo/README.md) attaches a generic object
-attribute to its existing `Adder` and uses project-owned `#[implements("REQ-DEMO-ADD")]`
-and `#[tests("REQ-DEMO-ADD")]`. Its document has three objects, two relations, and
-twelve source locators (seven TOML declarations and five Rust records), with none
+The [coverage demo](examples/coverage-demo/README.md) uses documented
+`#[reqif_macros::spec(...)]` and `#[reqif_macros::relation(...)]` attributes beside
+its `Adder`, plus project-owned `#[implements("REQ-DEMO-ADD")]` and
+`#[tests("REQ-DEMO-ADD")]`. Its document has four objects, three relations, and
+fifteen source locators (eight TOML declarations and seven Rust records), with none
 on the generated header. Coverage objects store `kind`; resolved relation `Source` and `Target`
 associations carry the links. Query types and associations, not generated IDs.
 Neither these records nor their locators prove execution or satisfaction.
