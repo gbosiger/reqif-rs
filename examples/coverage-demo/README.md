@@ -9,38 +9,54 @@ Compact TOML owns the project types and trace profiles; the project's small
 embedded TOML, or manually encoded coverage strings are needed.
 
 ```rust
-use reqif_coverage_demo_macros::implements;
-#[cfg(test)]
-use reqif_coverage_demo_macros::tests;
-
 #[reqif_macros::spec(
-    id = "REQ-DEMO-ADD",
+    id = "REQ-DEMO-USER-ADD",
     type = "TYPE-DEMO-REQUIREMENT",
-    values(text = "Adder shall return the sum of two u32 operands as a u64 without overflow.")
+    values(text = "The crate shall provide users with addition of two u32 operands.")
 )]
-pub struct Adder;
+#[reqif_macros::relation(
+    id = "REL-DEMO-SWS-REFINES-USER",
+    type = "TYPE-DEMO-REFINES",
+    source = "SWS-DEMO-ADD",
+    target = "REQ-DEMO-USER-ADD"
+)]
+pub mod addition {
+    #[reqif_macros::spec(
+        id = "SWS-DEMO-ADD",
+        type = "TYPE-DEMO-REQUIREMENT",
+        values(text = "Adder shall return the sum of two u32 operands as a u64 without overflow.")
+    )]
+    pub struct Adder;
 
-impl Adder {
-    #[implements("REQ-DEMO-ADD")]
-    pub fn add(left: u32, right: u32) -> u64 {
-        u64::from(left) + u64::from(right)
+    impl Adder {
+        #[reqif_coverage_demo_macros::implements("SWS-DEMO-ADD")]
+        pub fn add(left: u32, right: u32) -> u64 {
+            u64::from(left) + u64::from(right)
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    #[reqif_coverage_demo_macros::tests("SWS-DEMO-ADD")]
+    fn adds_without_overflow() {
+        assert_eq!(Adder::add(u32::MAX, u32::MAX), 8_589_934_590);
     }
 }
 
-#[cfg(test)]
-#[test]
-#[tests("REQ-DEMO-ADD")]
-fn adds_without_overflow() {
-    assert_eq!(Adder::add(u32::MAX, u32::MAX), 8_589_934_590);
-}
+pub use addition::Adder;
 ```
+
+Default Rustdoc shows the user requirement and refines relationship cards on the
+public `addition` module page, and the software requirement card on `Adder`'s
+page. The root re-export preserves the ergonomic `reqif_coverage_demo::Adder` API
+without acting as a synthetic requirement host.
 
 ## Project Configuration
 
 [`requirements.toml`](requirements.toml) declares a shared string datatype and
 two attribute definitions: the requirement type owns `text`, and the coverage
 type owns `kind`. It also declares ordinary relation types
-`TYPE-DEMO-IMPLEMENTS` and `TYPE-DEMO-TESTS`.
+`TYPE-DEMO-IMPLEMENTS`, `TYPE-DEMO-TESTS`, and `TYPE-DEMO-REFINES`.
 
 ```toml
 [reqif.annotations.demo-implements]
@@ -74,9 +90,9 @@ There are no `spec_object` or `spec_relation` attribute aliases; TOML role keys
 are unchanged.
 
 Joining the standalone demo produces four `SpecObject`s and three `SpecRelation`s:
-the addition and verification requirements, two generated evidence objects, one
-explicit verification relation, and one typed relation from each evidence object
-to the addition requirement. Coverage objects store only their kind;
+the user and software requirements, two generated evidence objects, one explicit
+software-to-user refines relation, and one typed relation from each evidence object
+to the software requirement. Coverage objects store only their kind;
 resolved `Source` and `Target` associations carry the links, not string keys.
 Query types and associations rather than hard-coding generated identifiers.
 Standalone CLI loading reports two resources and 37 nodes, including source
@@ -118,7 +134,8 @@ Loading and `Store::join` resolve types, keys, profiles, and endpoint references
 
 [`tests/policy.rs`](tests/policy.rs) follows resolved relation `Type`, `Source`,
 and `Target` associations. Project policy requires coverage-typed sources and
-requirement-typed targets. Core accepts other SpecObject project types, so the
+requirement-typed targets; the refines relation is deliberately outside that
+coverage policy. Core accepts other SpecObject project types, so the
 negative policy tests manually author such relations. Missing target references
 instead fail core validation. Recorded evidence proves neither test execution
 nor satisfaction. Tests also verify actual attribute locations and XML round-trip.
@@ -135,7 +152,7 @@ cargo run -p cargo-req -- check --input examples/coverage-demo/requirements.toml
 
 The last command isolates the demo. CLI `check` does not run custom policy or the
 addition test. The macro package tests that application items remain usable,
-including method signatures and test-evidence functions without `#[test]`.
+including method signatures and test-evidence annotations without adding `#[test]`.
 
 `[package.metadata.req]` enables scanning for the demo and explicitly lists its
 TOML. Discovery includes marker-free `tests/policy.rs`; the separate macro package

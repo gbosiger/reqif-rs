@@ -17,8 +17,8 @@ cargo run -p cargo-req -- export --format xml --output target/project.reqif
 ```
 
 These commands discover five resources, eleven `SpecObject`s, and 73 nodes using this
-workspace's Cargo metadata: seven tooling requirements, two demo requirements,
-and two coverage records, not eleven requirements. Install the Cargo subcommand locally from this checkout:
+workspace's Cargo metadata: seven tooling requirements, a user and software-level
+demo requirement, and two coverage records, not eleven requirements. Install the Cargo subcommand locally from this checkout:
 
 ```sh
 cargo install --path crates/cargo-req
@@ -572,12 +572,14 @@ policy rejecting an otherwise valid document. This keeps domain validation
 separate from an organization's requirement-writing rules.
 
 The [coverage demo](examples/coverage-demo/README.md) uses documented
-`#[reqif_macros::spec(...)]` and `#[reqif_macros::relation(...)]` attributes beside
-its `Adder`, plus project-owned `#[implements("REQ-DEMO-ADD")]` and
-`#[tests("REQ-DEMO-ADD")]`. Its document has four objects, three relations, and
-fifteen source locators (eight TOML declarations and seven Rust records), with none
-on the generated header. Coverage objects store `kind`; resolved relation `Source` and `Target`
-associations carry the links. Query types and associations, not generated IDs.
+`#[reqif_macros::spec(...)]` and `#[reqif_macros::relation(...)]` attributes on its
+public `addition` module, a software-level `spec` on `Adder`, plus project-owned
+`#[reqif_coverage_demo_macros::implements("SWS-DEMO-ADD")]` and
+`#[reqif_coverage_demo_macros::tests("SWS-DEMO-ADD")]`. Its document has four
+objects, three relations, and fifteen source locators (eight TOML declarations
+and seven Rust records), with none on the generated header. Coverage objects store
+`kind`; resolved relation `Source` and `Target` associations carry the links. Query
+types and associations, not generated IDs.
 Neither these records nor their locators prove execution or satisfaction.
 
 `examples/coverage-demo/tests/policy.rs` loads the actual demo sources and joins

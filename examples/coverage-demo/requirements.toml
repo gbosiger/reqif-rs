@@ -11,7 +11,7 @@ spec-object-type = [
 spec-relation-type = [
     {id = "TYPE-DEMO-IMPLEMENTS"},
     {id = "TYPE-DEMO-TESTS"},
-    {id = "TYPE-DEMO-VERIFIED-BY"},
+    {id = "TYPE-DEMO-REFINES"},
 ]
 
 [reqif.defaults]

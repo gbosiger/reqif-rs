@@ -71,7 +71,8 @@ protection against concurrent filesystem changes.
 
 From this workspace root, default `check` reports five resources, eleven
 `SpecObject`s, and 73 nodes. The CLI's "requirement object(s)" includes coverage
-records, not just requirements. The isolated coverage demo's two explicit inputs
+records, not just requirements; its two demo requirements are user and software
+levels linked by a refines relation. The isolated coverage demo's two explicit inputs
 produce four objects, three relations, and 37 nodes, including fifteen source
 locators (eight TOML and seven Rust). `check` does not run project-specific policy
 or tests.

@@ -434,8 +434,10 @@ scanned, macro expansion is not run, and modules and `include!` are not resolved
 Collect all parsed `cfg` branches, including disabled branches and `#[cfg(test)]`.
 
 `examples/coverage-demo` uses documented `#[reqif_macros::spec(...)]` and
-`#[reqif_macros::relation(...)]` attributes with project `#[implements("REQ-DEMO-ADD")]`
-and `#[tests("REQ-DEMO-ADD")]`.
+`#[reqif_macros::relation(...)]` attributes on its public `addition` module, a
+software-level `spec` on `Adder`, and project
+`#[reqif_coverage_demo_macros::implements("SWS-DEMO-ADD")]` and
+`#[reqif_coverage_demo_macros::tests("SWS-DEMO-ADD")]` attributes.
 These proc macros live in `examples/coverage-demo/macros`, accept one string ID,
 and forward the unchanged item to generic `trace` with `demo-implements` or
 `demo-tests`. The project `tests` macro does not add `#[test]`. TOML registers
@@ -521,7 +523,7 @@ it. `--jobs` must be nonzero and defaults to available parallelism. Stdin input
 is not supported; `--input -` is not a stdin selector.
 
 Root default discovery loads five resources and 73 nodes with eleven `SpecObject`s: seven
-tooling requirements, two demo requirements, and two coverage records, not eleven
+tooling requirements, user and software-level demo requirements, and two coverage records, not eleven
 requirements. The configured workspace files supply the header, five TOML tooling
 requirements, and two generic object attributes on existing items in
 `crates/reqif-rust/src/lib.rs`. Those two attributes add two source alternative-ID

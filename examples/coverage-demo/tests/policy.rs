@@ -66,21 +66,43 @@ fn assert_demo(store: &Store) {
     assert_eq!(store.of_kind(N::Header).count(), 1);
     assert_eq!(store.of_kind(N::SpecObject).count(), 4);
     assert_eq!(store.of_kind(N::SpecRelation).count(), 3);
+    assert_eq!(store.nodes().count(), 37);
     assert_eq!(store.of_kind(N::AlternativeId).count(), 15);
-    let requirement_id = store.find("REQ-DEMO-ADD").unwrap();
-    let requirement = store.node(requirement_id).unwrap();
-    assert_eq!(
-        requirement.reference(R::Type),
-        store.find("TYPE-DEMO-REQUIREMENT")
-    );
+    let user_requirement_id = store.find("REQ-DEMO-USER-ADD").unwrap();
+    let software_requirement_id = store.find("SWS-DEMO-ADD").unwrap();
+    for (id, text) in [
+        (
+            user_requirement_id,
+            "The crate shall provide users with addition of two u32 operands.",
+        ),
+        (
+            software_requirement_id,
+            "Adder shall return the sum of two u32 operands as a u64 without overflow.",
+        ),
+    ] {
+        let requirement = store.node(id).unwrap();
+        assert_eq!(
+            requirement.reference(R::Type),
+            store.find("TYPE-DEMO-REQUIREMENT")
+        );
+        let value = requirement
+            .children()
+            .iter()
+            .filter(|child| child.role == R::Values)
+            .filter_map(|child| store.node(child.node))
+            .find(|node| node.reference(R::Definition) == store.find("ATTR-DEMO-STATEMENT"))
+            .unwrap();
+        assert_eq!(value.string(A::TheValue), Some(text));
+    }
 
     let source = include_str!("../src/lib.rs");
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs");
-    let locator = |marker: &str| {
+    let locator = |marker: &str, occurrence: usize| {
         let (line, text) = source
             .lines()
             .enumerate()
-            .find(|(_, text)| text.contains(marker))
+            .filter(|(_, text)| text.contains(marker))
+            .nth(occurrence)
             .unwrap();
         format!(
             "reqif-source:{}#L{}:C{}",
@@ -114,7 +136,7 @@ fn assert_demo(store: &Store) {
         ("TYPE-DEMO-COVERAGE", N::SpecObjectType),
         ("TYPE-DEMO-IMPLEMENTS", N::SpecRelationType),
         ("TYPE-DEMO-TESTS", N::SpecRelationType),
-        ("TYPE-DEMO-VERIFIED-BY", N::SpecRelationType),
+        ("TYPE-DEMO-REFINES", N::SpecRelationType),
     ] {
         let node_id = store.find(id).unwrap();
         assert_eq!(store.node(node_id).unwrap().kind(), kind);
@@ -140,36 +162,37 @@ fn assert_demo(store: &Store) {
         }
     }
     assert_eq!(
-        alternative_id(requirement_id),
-        locator("#[::reqif_macros::spec(")
-    );
-    let verification_id = store.find("REQ-DEMO-ADD-VERIFICATION").unwrap();
-    assert_eq!(
-        alternative_id(verification_id),
-        locator("#[reqif_macros::spec(")
-    );
-    let verification_relation = store.find("REL-DEMO-ADD-VERIFIED-BY").unwrap();
-    assert_eq!(
-        alternative_id(verification_relation),
-        locator("#[reqif_macros::relation(")
+        alternative_id(user_requirement_id),
+        locator("#[reqif_macros::spec(", 0)
     );
     assert_eq!(
-        store
-            .node(verification_relation)
-            .unwrap()
-            .reference(R::Source),
-        Some(requirement_id)
+        alternative_id(software_requirement_id),
+        locator("#[reqif_macros::spec(", 1)
+    );
+    let refines_relation = store.find("REL-DEMO-SWS-REFINES-USER").unwrap();
+    assert_eq!(
+        alternative_id(refines_relation),
+        locator("#[reqif_macros::relation(", 0)
     );
     assert_eq!(
-        store
-            .node(verification_relation)
-            .unwrap()
-            .reference(R::Target),
-        Some(verification_id)
+        store.node(refines_relation).unwrap().reference(R::Source),
+        Some(software_requirement_id)
+    );
+    assert_eq!(
+        store.node(refines_relation).unwrap().reference(R::Target),
+        Some(user_requirement_id)
     );
     for (relation_type, kind, marker) in [
-        ("TYPE-DEMO-IMPLEMENTS", "implementation", "#[implements("),
-        ("TYPE-DEMO-TESTS", "test", "#[tests("),
+        (
+            "TYPE-DEMO-IMPLEMENTS",
+            "implementation",
+            "#[reqif_coverage_demo_macros::implements(\"",
+        ),
+        (
+            "TYPE-DEMO-TESTS",
+            "test",
+            "#[reqif_coverage_demo_macros::tests(\"",
+        ),
     ] {
         let relations: Vec<_> = store
             .of_kind(N::SpecRelation)
@@ -177,7 +200,7 @@ fn assert_demo(store: &Store) {
             .collect();
         assert_eq!(relations.len(), 1);
         let (relation_id, relation) = relations[0];
-        assert_eq!(relation.reference(R::Target), Some(requirement_id));
+        assert_eq!(relation.reference(R::Target), Some(software_requirement_id));
         let evidence_id = relation.reference(R::Source).unwrap();
         let evidence = store.node(evidence_id).unwrap();
         assert_eq!(
@@ -193,7 +216,7 @@ fn assert_demo(store: &Store) {
             .unwrap();
         assert_eq!(value.string(A::TheValue), Some(kind));
         for id in [evidence_id, relation_id] {
-            assert_eq!(alternative_id(id), locator(marker));
+            assert_eq!(alternative_id(id), locator(marker, 0));
             let identifier = store.node(id).unwrap().string(A::Identifier).unwrap();
             assert_eq!(identifier.len(), 38);
             assert!(identifier.starts_with(if id == evidence_id { "C_" } else { "R_" }));
@@ -237,8 +260,8 @@ fn actual_sources_and_xml_preserve_typed_coverage_and_locators() {
 fn policy_rejects_wrong_project_endpoint_types() {
     for (source, target, role, expected) in [
         (
-            "REQ-DEMO-ADD",
-            "REQ-DEMO-ADD",
+            "REQ-DEMO-USER-ADD",
+            "SWS-DEMO-ADD",
             "Source",
             "TYPE-DEMO-COVERAGE",
         ),
@@ -262,7 +285,7 @@ fn policy_rejects_wrong_project_endpoint_types() {
 
 #[test]
 fn core_rejects_missing_relation_targets() {
-    let errors = load("[reqif]\nspec-relation = [{id = 'MISSING-REL', type = 'TYPE-DEMO-TESTS', source = 'REQ-DEMO-ADD', target = 'MISSING-TARGET'}]").err().expect("missing target must fail core validation");
+    let errors = load("[reqif]\nspec-relation = [{id = 'MISSING-REL', type = 'TYPE-DEMO-TESTS', source = 'SWS-DEMO-ADD', target = 'MISSING-TARGET'}]").err().expect("missing target must fail core validation");
     assert!(
         errors
             .iter()

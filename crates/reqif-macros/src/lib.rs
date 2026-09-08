@@ -132,6 +132,11 @@ fn declaration_card(fields: &AttributeFields, family: &str) -> String {
     } else {
         "ReqIF relation"
     };
+    let section = if family == "spec" {
+        "Requirements"
+    } else {
+        "Relations"
+    };
     let mut rows = Vec::new();
     for field in &fields.0 {
         if !matches!(field.key.as_str(), "id" | "alternative_id") {
@@ -139,7 +144,7 @@ fn declaration_card(fields: &AttributeFields, family: &str) -> String {
         }
     }
     format!(
-        "<h3>Requirements</h3><details><summary><strong>{label}</strong>: <code>{id}</code></summary><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody>{}</tbody></table></details>",
+        "<h3>{section}</h3><details><summary><strong>{label}</strong>: <code>{id}</code></summary><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody>{}</tbody></table></details>",
         rows.join("")
     )
 }
@@ -394,7 +399,7 @@ mod tests {
         let relation: AttributeFields =
             syn::parse_str(r#"id = "R", type = "SRT", source = "A", target = "B""#).unwrap();
         assert!(declaration_card(&relation, "relation").contains(
-            "<tr><th scope=\"row\"><code>source</code></th><td>A</td></tr><tr><th scope=\"row\"><code>target</code></th><td>B</td></tr>"
+            "<h3>Relations</h3><details><summary><strong>ReqIF relation</strong>: <code>R</code></summary><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody><tr><th scope=\"row\"><code>type</code></th><td>SRT</td></tr><tr><th scope=\"row\"><code>source</code></th><td>A</td></tr><tr><th scope=\"row\"><code>target</code></th><td>B</td></tr>"
         ));
     }
 }

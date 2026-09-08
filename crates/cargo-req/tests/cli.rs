@@ -512,7 +512,8 @@ fn checks_and_exports_this_workspace_corpus() {
     ])
     .unwrap();
     assert!(store.find("REQ-RUST-SOURCE").is_some());
-    assert!(store.find("REQ-DEMO-ADD").is_some());
+    assert!(store.find("REQ-DEMO-USER-ADD").is_some());
+    assert!(store.find("SWS-DEMO-ADD").is_some());
     let coverage_type = store.find("TYPE-DEMO-COVERAGE").unwrap();
     let coverage: Vec<_> = store
         .of_kind(reqif_core::model::kinds::ReqIfNodeKind::SpecObject)
