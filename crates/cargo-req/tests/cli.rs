@@ -493,6 +493,125 @@ fn output_cannot_alias_input() {
 }
 
 #[test]
+fn package_roots_include_only_explicit_fragment_resources() {
+    let dir = project("");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"
+[workspace]
+members = ["app", "shared", "other", "dependency"]
+resolver = "2"
+"#,
+    )
+    .unwrap();
+    for (name, metadata) in [
+        (
+            "app",
+            "root = true\nfiles = [\"document.toml\", \"app.toml\"]\nincludes = [\"shared\"]",
+        ),
+        ("shared", "files = [\"shared.toml\"]"),
+        (
+            "other",
+            "root = true\nfiles = [\"document.toml\", \"other.toml\"]",
+        ),
+        ("dependency", "files = [\"dependency.toml\"]"),
+    ] {
+        fs::create_dir(dir.path().join(name)).unwrap();
+        let dependency = if name == "app" {
+            "\n[dependencies]\ndependency = { path = \"../dependency\" }\n"
+        } else {
+            ""
+        };
+        fs::write(dir.path().join(name).join("Cargo.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n[package.metadata.req]\n{metadata}\n{dependency}")).unwrap();
+        fs::write(dir.path().join(name).join("lib.rs"), "").unwrap();
+        fs::write(
+            dir.path().join(name).join("document.toml"),
+            HEADER.replace("\"DOC\"", &format!("\"DOC-{name}\"")),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join(name).join(format!("{name}.toml")),
+            datatype(name),
+        )
+        .unwrap();
+    }
+    failure(&cli(dir.path(), &["check"]), "multiple metadata.req.root");
+    let xml = success(&cli(dir.path(), &["--package", "app", "export"]));
+    assert!(xml.contains("IDENTIFIER=\"DOC-app\""));
+    assert!(xml.contains("IDENTIFIER=\"app\""));
+    assert!(xml.contains("IDENTIFIER=\"shared\""));
+    assert!(!xml.contains("IDENTIFIER=\"dependency\""));
+    assert!(!xml.contains("DOC-shared"));
+    assert!(!xml.contains("DOC-other"));
+    failure(
+        &cli(
+            dir.path(),
+            &["--package", "app", "--input", "header.toml", "check"],
+        ),
+        "cannot be used",
+    );
+
+    failure(
+        &cli(dir.path(), &["--workspace", "export"]),
+        "cannot export multiple document roots to stdout",
+    );
+    let output = dir.path().join("output");
+    fs::create_dir(&output).unwrap();
+    success(&cli(
+        dir.path(),
+        &["--workspace", "export", "--output", "output"],
+    ));
+    assert!(output.join("app.reqif").is_file());
+    assert!(output.join("other.reqif").is_file());
+
+    fs::write(
+        dir.path().join("shared").join("Cargo.toml"),
+        "[package]\nname = \"shared\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n[package.metadata.req]\nfiles = [\"document.toml\", \"shared.toml\"]\n",
+    )
+    .unwrap();
+    failure(
+        &cli(dir.path(), &["--package", "app", "check"]),
+        "additional header found",
+    );
+}
+
+#[test]
+fn package_include_errors_are_reported() {
+    for (includes, expected) in [
+        ("[\"missing\"]", "missing workspace package"),
+        (
+            "[\"shared\", \"shared\"]",
+            "duplicate metadata.req.includes",
+        ),
+        ("[\"shared\"]", "includes cycle"),
+    ] {
+        let dir = project("");
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"app\", \"shared\"]\n",
+        )
+        .unwrap();
+        for (name, member_includes) in [
+            ("app", includes),
+            (
+                "shared",
+                if expected == "includes cycle" {
+                    "[\"app\"]"
+                } else {
+                    "[]"
+                },
+            ),
+        ] {
+            fs::create_dir(dir.path().join(name)).unwrap();
+            fs::write(dir.path().join(name).join("Cargo.toml"), format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n[package.metadata.req]\nroot = true\nfiles = [\"document.toml\"]\nincludes = {member_includes}\n")).unwrap();
+            fs::write(dir.path().join(name).join("lib.rs"), "").unwrap();
+            fs::write(dir.path().join(name).join("document.toml"), HEADER).unwrap();
+        }
+        failure(&cli(dir.path(), &["--package", "app", "check"]), expected);
+    }
+}
+
+#[test]
 fn checks_and_exports_this_workspace_corpus() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -501,19 +620,31 @@ fn checks_and_exports_this_workspace_corpus() {
         .unwrap();
     let manifest = root.join("Cargo.toml");
     let dir = tempfile::tempdir().unwrap();
-    let args = ["check", "--manifest-path", manifest.to_str().unwrap()];
-    assert!(success(&cli(dir.path(), &args)).contains("5 resource(s): 11 requirement object(s)"));
+    let args = [
+        "check",
+        "--manifest-path",
+        manifest.to_str().unwrap(),
+        "--package",
+        "reqif-generic-demo",
+    ];
+    assert!(success(&cli(dir.path(), &args)).contains("3 resource(s): 2 requirement object(s)"));
     let xml = success(&cli(
         dir.path(),
-        &["export", "--manifest-path", manifest.to_str().unwrap()],
+        &[
+            "export",
+            "--manifest-path",
+            manifest.to_str().unwrap(),
+            "--package",
+            "reqif-coverage-demo",
+        ],
     ));
     let store = Store::join(vec![
         reqif_xml::load(LoadedSource::new("corpus.xml".into(), xml)).unwrap(),
     ])
     .unwrap();
-    assert!(store.find("REQ-RUST-SOURCE").is_some());
-    assert!(store.find("REQ-DEMO-USER-ADD").is_some());
-    assert!(store.find("SWS-DEMO-ADD").is_some());
+    assert!(store.find("REQ-RUST-SOURCE").is_none());
+    assert!(store.find("SWS-DEMO-USER-ADD").is_some());
+    assert!(store.find("SWRS-DEMO-ADD").is_some());
     let coverage_type = store.find("TYPE-DEMO-COVERAGE").unwrap();
     let coverage: Vec<_> = store
         .of_kind(reqif_core::model::kinds::ReqIfNodeKind::SpecObject)

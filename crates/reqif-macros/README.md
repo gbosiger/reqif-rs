@@ -3,13 +3,13 @@
 Generic syntax-only attributes attach declarations to ordinary Rust items:
 
 ```rust
-#[reqif_macros::spec(
+#[reqif_macros::spec_object(
     id = "REQ-001", type = "SOT",
     values(text = "hello", n = 1, enabled = true)
 )]
 fn login() {}
 
-#[reqif_macros::relation(
+#[reqif_macros::spec_relation(
     id = "REL", type = "SRT", source = "A", target = "B",
     values = { text: "trace", scores: [1, 2] }
 )]
@@ -24,16 +24,37 @@ Rustdoc `reqif-spec` and `reqif-relation` fences on the same supported item site
 Documentation fences use TOML fields such as `id = "REQ-001"` and cannot be
 combined with either direct declaration attribute on one item.
 
-`spec` and `relation` return the original item with a generated Rustdoc details
-card appended after existing documentation. The card shows the escaped identifier,
-type, relation endpoints, optional long name, and readable values; it contains no
-doctest code. They generate no constants, `Requirement` values, runtime code, or
-tests, and require no `reqif-core` dependency. `reqif_spec` and `reqif_relation`
-remain compatible syntax-only aliases without generated Rustdoc. `#[reqif:spec]`
-is not Rust attribute syntax and is unsupported. There are no `spec_object` or
-`spec_relation` attribute aliases; TOML role keys are unchanged.
+`spec_object` and `spec_relation` return the original item with a concise Rustdoc
+reference appended after existing documentation. Object references show only the
+escaped identifier; relation references show the relation identifier and any
+present source/target identifiers. They contain no doctest code and generate no
+constants, `Requirement` values, runtime code, or tests. `spec` and `relation`
+remain documented compatibility aliases. `reqif_spec` and `reqif_relation` are
+older plain syntax-only aliases without generated Rustdoc. `#[reqif:spec]` is not
+Rust attribute syntax and is unsupported; TOML role keys are unchanged.
 
-`reqif_spec` and `reqif_relation` require exactly one string-literal `id`.
+Fence declarations can remain hidden in rendered Rustdoc while a concise ID stays
+visible:
+
+````rust
+/// Addition requirements.
+///
+/// <!-- ReqIF declaration used by static collection.
+/// ```reqif-spec
+/// id = "REQ-ADD"
+/// type = "SOT"
+/// values = { statement = "Add two operands." }
+/// ```
+/// -->
+///
+/// Requirement: `REQ-ADD`
+pub mod addition {}
+````
+
+Rustdoc suppresses the HTML comment, while `reqif-rust` still reads the exact source
+fence. The visible ID line is ordinary documentation and stays under author control.
+
+All declaration attributes require exactly one string-literal `id`.
 Other fields are generic syntax, not a compile-time ReqIF schema. Native values
 are unsuffixed strings, booleans, `i64` integers, finite `f64` numbers, maps, and
 arrays. Calls, interpolation, and arbitrary expressions are rejected. Nested
@@ -57,7 +78,8 @@ Project proc macros can parse their single legacy string/path argument using
 Profile names have no built-in implementation/test semantics in `trace`.
 The concrete [coverage demo macros](../../examples/coverage-demo/macros/src/lib.rs)
 accept one string literal, forward to `demo-implements` / `demo-tests`, and leave
-application items unchanged. Its project-owned `tests` does not add `#[test]`.
+application items unchanged except that its project-owned `tests` also adds Rust's
+`#[test]` attribute.
 
 ## Shared Parser
 

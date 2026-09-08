@@ -9,9 +9,11 @@ cargo req --input requirements/project.toml export --input src/lib.rs
 cargo-req check --input requirements.reqif
 ```
 
-`--manifest-path`, `--jobs`, `--input`, `--format`, and `--output` work before
+`--manifest-path`, `--jobs`, `--input`, `--package`/`-p`, `--workspace`, `--format`, and `--output` work before
 or after the subcommand. `--input FILE` is repeatable, including across the
-subcommand, and overrides metadata discovery entirely. Explicit paths are
+subcommand, and overrides metadata discovery entirely. `--package` is repeatable;
+`--workspace` is a root-selection mode, and both are incompatible with
+`--input`. Explicit paths are
 relative to the current working directory. `--jobs` must be nonzero; its default
 is the available parallelism. Export defaults to XML on stdout; `--output -`
 explicitly selects stdout. Diagnostics go to stderr.
@@ -25,14 +27,26 @@ files = ["requirements/project.toml"]
 
 # In a workspace member's manifest:
 [package.metadata.req]
+root = true
 sources = true
 # Optional additional resources, including modules outside standard directories:
-files = ["requirements/extra.toml", "custom/modules/extra.rs"]
+files = ["requirements/document.toml", "requirements/extra.toml", "custom/modules/extra.rs"]
+# Exact workspace package names containing reusable document fragments:
+includes = ["shared-requirements"]
 ```
 
-Workspace files are relative to the workspace root and precede member files.
-Only workspace members participate, sorted by manifest path. Each `files` array
-retains its order. Canonical file paths are deduplicated in first-seen order.
+Packages with `root = true` are independent ReqIF documents. A selected root
+loads its ordered files and sources, followed by included packages in `includes`
+order. The ReqIF header is ordinary authored content, conventionally in the first
+file; the assembled document must contain exactly one. Included packages are
+fragments and must not contribute another header. Includes only name workspace
+members; Cargo dependencies are never traversed. Missing, duplicate, and cyclic
+includes are errors. `--package NAME` selects one or more roots regardless of `root`;
+`--workspace` selects every marked root. If multiple roots are marked, default
+discovery requires one of those selectors. If none are marked, the CLI preserves
+the legacy aggregate workspace document: workspace files precede member files,
+and members are sorted by manifest path. Each `files` array retains its order.
+Canonical file paths are deduplicated in first-seen order.
 Rust source discovery is opt-in: `sources = true` in package metadata enables
 that member (including a workspace-root package); in workspace metadata it enables
 all workspace members. Package `sources = false` does not override workspace
@@ -65,17 +79,14 @@ through `reqif_core::loader::load_resources`, then validates the complete batch
 with `Store::join`. Export calls `reqif_xml::write(&Store, impl Write)` only after
 validation. File output is written and flushed to a temporary file in the same
 parent directory before atomic persistence. Existing output is preserved on
-validation or serialization failure. Canonical output paths that alias an input,
+validation or serialization failure. For multiple roots, export requires an
+existing output directory and writes `<package>.reqif` per root; stdout is
+rejected. Canonical output paths that alias an input,
 including symlinks, are rejected. This is not a crash-durability guarantee or
 protection against concurrent filesystem changes.
 
-From this workspace root, default `check` reports five resources, eleven
-`SpecObject`s, and 73 nodes. The CLI's "requirement object(s)" includes coverage
-records, not just requirements; its two demo requirements are user and software
-levels linked by a refines relation. The isolated coverage demo's two explicit inputs
-produce four objects, three relations, and 37 nodes, including fifteen source
-locators (eight TOML and seven Rust). `check` does not run project-specific policy
-or tests.
+The CLI's "requirement object(s)" includes coverage records, not just requirements.
+`check` does not run project-specific policy or tests.
 
 Standalone compact and legacy TOML loading adds `AlternativeId` locators to every
 model-applicable authored declaration; explicit alternative IDs win. Generic Rust
@@ -104,5 +115,4 @@ After workspace registration, run the subprocess integration tests with:
 cargo test -p cargo-req
 ```
 
-The self-project test expects workspace metadata to list
-`requirements/project.toml` and `crates/reqif-rust/src/lib.rs`.
+The self-project test selects the generic and coverage demo roots explicitly.

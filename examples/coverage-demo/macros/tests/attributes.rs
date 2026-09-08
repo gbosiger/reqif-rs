@@ -1,4 +1,4 @@
-use reqif_coverage_demo_macros::{implements, tests};
+use reqif_coverage_demo_macros::{implements, specifies};
 
 #[implements("REQ")]
 #[derive(Debug, PartialEq)]
@@ -11,15 +11,12 @@ impl Application {
     }
 }
 
-// This remains callable without being registered as a Rust test.
-#[tests("REQ")]
-fn evidence(value: u32) -> Application {
-    Application(value)
-}
+#[specifies(id = "REQ", values(text = "Requirement evidence."))]
+struct Requirement;
 
-#[test]
-#[reqif_coverage_demo_macros::tests("REQ")]
+#[reqif_coverage_demo_macros::tests("REQ", "OTHER")]
 fn annotations_preserve_application_items() {
     const VALUE: u32 = Application(7).value();
-    assert_eq!(evidence(VALUE), Application(7));
+    let _ = Requirement;
+    assert_eq!(Application(VALUE), Application(7));
 }

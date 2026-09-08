@@ -115,7 +115,7 @@ fn emit_inner(
                 ));
             };
             let value = authoring_item(item, field_span.clone());
-            let values = if matches!(key, "defaults" | "annotations") {
+            let values = if matches!(key, "defaults" | "annotations" | "declarations") {
                 if !matches!(value.kind, AuthoringValueKind::Table(_)) {
                     return Err(frontend.error(field_span, "expected a singleton TOML table"));
                 }
@@ -179,6 +179,7 @@ fn compact_family(key: &str) -> bool {
             | "spec-relation"
             | "defaults"
             | "annotations"
+            | "declarations"
     )
 }
 

@@ -1,0 +1,21 @@
+[reqif]
+
+[reqif.defaults]
+last_change = "2026-09-08T00:00:00Z"
+
+[[reqif.datatype]]
+id = "DT-GENERIC-TEXT"
+kind = "string"
+max_length = 4096
+
+[[reqif.attribute-definition]]
+id = "ATTR-GENERIC-STATEMENT"
+key = "statement"
+datatype = "DT-GENERIC-TEXT"
+
+[[reqif.spec-object-type]]
+id = "TYPE-GENERIC-REQUIREMENT"
+attributes = ["ATTR-GENERIC-STATEMENT"]
+
+[[reqif.spec-relation-type]]
+id = "TYPE-GENERIC-REFINES"

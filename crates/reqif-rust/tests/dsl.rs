@@ -204,7 +204,7 @@ fn malformed_and_non_literal_values_fail_at_load() {
             );
         }
     }
-    for target in ["", "A, B", "A,", "call()", "1", "A::<T>", "\"R\"suffix"] {
+    for target in ["", "A B", "call()", "1", "A::<T>", "\"R\"suffix"] {
         let text = format!("#[reqif_macros::implements({target})] fn f() {{}}");
         assert!(
             reqif_rust::load(source("bad.rs", &text)).is_err(),

@@ -9,21 +9,21 @@ Database outputs and Lua integration remain deferred.
 
 ## Run It
 
-From the workspace root, load this project's own requirements:
+From the workspace root, select a document root:
 
 ```sh
-cargo run -p cargo-req -- check
-cargo run -p cargo-req -- export --format xml --output target/project.reqif
+cargo run -p cargo-req -- --package reqif-coverage-demo check
+cargo run -p cargo-req -- --package reqif-generic-demo export --format xml --output target/generic-demo.reqif
 ```
 
-These commands discover five resources, eleven `SpecObject`s, and 73 nodes using this
-workspace's Cargo metadata: seven tooling requirements, a user and software-level
-demo requirement, and two coverage records, not eleven requirements. Install the Cargo subcommand locally from this checkout:
+Both examples are independent document roots with their own explicit headers. Use
+`--workspace` to validate all marked roots separately; it cannot merge them into one
+ReqIF document. Install the Cargo subcommand locally from this checkout:
 
 ```sh
 cargo install --path crates/cargo-req
-cargo req check --jobs 4
-cargo req export --format xml --output target/project.reqif
+cargo req --package reqif-coverage-demo check --jobs 4
+cargo req --package reqif-generic-demo export --format xml --output target/generic-demo.reqif
 ```
 
 The installed binary also accepts direct invocation as `cargo-req check`.
@@ -38,17 +38,20 @@ files = ["requirements/project.toml"]
 
 # In a workspace member's manifest:
 [package.metadata.req]
+root = true
 sources = true
-files = ["requirements.toml"]
+files = ["requirements/document.toml", "requirements.toml"]
+includes = ["shared-requirements"]
 ```
 
-Workspace paths are relative to the workspace root and come first. Package paths
-are relative to their manifest directory; only workspace members participate,
-sorted by manifest path. Each `files` array retains its order. Rust source scanning
+Each root's files are relative to its manifest directory and retain their order.
+The ReqIF header is ordinary content in those files, and the assembled root must
+contain exactly one. `includes` names explicit headerless workspace fragments;
+Cargo dependencies are not followed. Rust source scanning
 is opt-in: package `sources = true` enables that member, including a root package;
 workspace `sources = true` enables all members. Package `sources = false` does not
 override workspace enablement. Without either flag, only configured files load.
-A `req` table may omit `files` only when `sources = true`.
+A `req` table may omit `files` when `sources = true` or includes provide its content.
 
 Enabled members recursively scan physical `.rs` files in `src`, `tests`,
 `examples`, and `benches`, plus each Cargo target's `.rs` entry file, excluding
@@ -161,6 +164,10 @@ fn login() {}
 `reqif-relation` fences similarly declare `id`, `type`, `source`, and `target`.
 Only those exact fence tags are collected, with one fence per ordinary item or impl
 method; they cannot be combined with a direct `reqif_spec` or `reqif_relation` attribute.
+Put a fence inside a Rustdoc HTML comment to keep its declaration out of rendered
+prose, then add the relevant IDs as an ordinary final documentation line. Static
+collection still sees the source fence. See `examples/generic-demo` for the complete
+pattern.
 
 Depend on `reqif-macros` under that name. Generic attributes return the existing
 application item unchanged: no requirement constants, generated structs, runtime

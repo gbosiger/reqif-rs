@@ -52,14 +52,16 @@ type = "SOT-CODE"
 relation_type = "SRT-IMPLEMENTS"
 ```
 
-The primary `spec` and `relation` attributes return the original item with a
-generated ReqIF Rustdoc details card after its human documentation. They require
+The primary `spec_object` and `spec_relation` attributes return the original item
+with only a concise ReqIF ID reference after its human documentation. They require
 only an application dependency on `reqif-macros`, not `reqif-core`, and generate no
 requirement constants, structs, runtime code, or tests. Compilation checks literal
 syntax, not the ReqIF model, configuration, endpoints, or satisfaction.
-`reqif_spec` and `reqif_relation` remain compatibility spellings without generated
-Rustdoc. `#[reqif:spec]` is invalid Rust syntax and is not supported; there are no
-`spec_object` or `spec_relation` attribute aliases. TOML role keys are unchanged.
+`spec` and `relation` are compatibility aliases; `reqif_spec` and `reqif_relation`
+remain compatibility spellings without generated Rustdoc. A fence declaration may
+sit inside a Rustdoc HTML comment followed by an ordinary visible ID line: static
+collection still reads the source fence while Rustdoc hides its contents. TOML role
+keys are unchanged.
 
 `reqif_spec` and `reqif_relation` require exactly one string-literal `id` at
 syntax parsing. Core validates other declaration fields at join; relations require

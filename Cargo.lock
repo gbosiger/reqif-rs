@@ -380,7 +380,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "reqif-macros",
+ "reqif-syntax",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "reqif-generic-demo"
+version = "0.1.0"
+dependencies = [
+ "reqif-macros",
 ]
 
 [[package]]

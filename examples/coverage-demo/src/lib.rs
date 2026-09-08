@@ -1,36 +1,39 @@
 //! Static coverage declarations alongside executable implementation and tests.
 
-/// Addition functionality for callers that need a non-overflowing `u32` sum.
-#[reqif_macros::spec(
-    id = "REQ-DEMO-USER-ADD",
-    type = "TYPE-DEMO-REQUIREMENT",
+use reqif_coverage_demo_macros::specifies;
+
+#[specifies(
+    id = "SWS-DEMO-USER-ADD",
     values(text = "The crate shall provide users with addition of two u32 operands.")
 )]
-#[reqif_macros::relation(
-    id = "REL-DEMO-SWS-REFINES-USER",
-    type = "TYPE-DEMO-REFINES",
-    source = "SWS-DEMO-ADD",
-    target = "REQ-DEMO-USER-ADD"
-)]
 pub mod addition {
-    /// Adds two `u32` operands without overflow by returning their sum as `u64`.
-    #[reqif_macros::spec(
-        id = "SWS-DEMO-ADD",
-        type = "TYPE-DEMO-REQUIREMENT",
-        values(text = "Adder shall return the sum of two u32 operands as a u64 without overflow.")
+    #[cfg(test)]
+    use reqif_coverage_demo_macros::tests;
+    use reqif_coverage_demo_macros::{implements, specifies};
+
+    #[specifies(
+        id = "SWRS-DEMO-ADD",
+        values(text = "Adder shall return the sum of two u32 operands as a u64 without overflow."),
+        refines = "SWS-DEMO-USER-ADD"
     )]
     pub struct Adder;
 
     impl Adder {
-        #[reqif_coverage_demo_macros::implements("SWS-DEMO-ADD")]
+        #[specifies(
+            id = "SWRS-DEMO-RETURN",
+            values(
+                text = "Adder shall preserve the full u32 addition result in its u64 return value."
+            ),
+            refines = "SWS-DEMO-USER-ADD"
+        )]
+        #[implements("SWRS-DEMO-ADD")]
         pub fn add(left: u32, right: u32) -> u64 {
             u64::from(left) + u64::from(right)
         }
     }
 
     #[cfg(test)]
-    #[test]
-    #[reqif_coverage_demo_macros::tests("SWS-DEMO-ADD")]
+    #[tests("SWRS-DEMO-ADD", "SWRS-DEMO-RETURN")]
     fn adds_without_overflow() {
         assert_eq!(Adder::add(2, 3), 5);
         assert_eq!(Adder::add(0, 0), 0);

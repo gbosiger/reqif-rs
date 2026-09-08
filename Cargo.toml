@@ -10,6 +10,7 @@ members = [
     "crates/reqif-syntax",
     "examples/coverage-demo",
     "examples/coverage-demo/macros",
+    "examples/generic-demo",
 ]
 
 [workspace.metadata.req]

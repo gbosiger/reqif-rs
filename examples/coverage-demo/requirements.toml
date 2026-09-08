@@ -18,6 +18,12 @@ spec-relation-type = [
 last_change = "2026-09-08T00:00:00Z"
 creation_time = "2026-09-08T00:00:00Z"
 
+[reqif.declarations.specifies]
+macros = ["specifies", "reqif_coverage_demo_macros::specifies"]
+kind = "spec-object"
+object_type = "TYPE-DEMO-REQUIREMENT"
+relations = {refines = "TYPE-DEMO-REFINES"}
+
 [reqif.annotations.demo-implements]
 macros = ["implements", "reqif_coverage_demo_macros::implements"]
 type = "TYPE-DEMO-COVERAGE"

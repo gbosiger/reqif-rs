@@ -7,7 +7,7 @@ use std::{
     process::ExitCode,
 };
 
-use cargo_metadata::MetadataCommand;
+use cargo_metadata::{MetadataCommand, Package};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use reqif_core::{
     loader::{LoadRequest, ResourceLoader, load_resources},
@@ -31,8 +31,14 @@ struct Cli {
     #[arg(long, global = true)]
     jobs: Option<NonZeroUsize>,
     /// Input file relative to the current directory; repeat to override discovery.
-    #[arg(long, global = true, value_name = "FILE")]
+    #[arg(long, global = true, value_name = "FILE", conflicts_with_all = ["package", "workspace"])]
     input: Vec<PathBuf>,
+    /// Package whose requirement document to load; repeat to select multiple roots.
+    #[arg(short = 'p', long, global = true, value_name = "PACKAGE", conflicts_with_all = ["input", "workspace"])]
+    package: Vec<String>,
+    /// Load every package marked metadata.req.root = true as a separate document.
+    #[arg(long, global = true, conflicts_with_all = ["input", "package"])]
+    workspace: bool,
     /// Export format.
     #[arg(long, global = true, value_enum, default_value = "xml")]
     format: Format,
@@ -62,19 +68,27 @@ fn main() -> ExitCode {
     }
     // Clap propagates global values by replacement, not by appending across
     // subcommands. Collect this repeatable option at both levels explicitly.
-    let mut command = Cli::command().mut_arg("input", |arg| arg.global(false));
-    let input = command
-        .get_arguments()
-        .find(|arg| arg.get_id() == "input")
-        .unwrap()
-        .clone();
-    command = command.mut_subcommands(|subcommand| subcommand.arg(input.clone()));
+    let mut command = Cli::command();
+    for name in ["input", "package"] {
+        command = command.mut_arg(name, |arg| arg.global(false));
+        let arg = command
+            .get_arguments()
+            .find(|arg| arg.get_id() == name)
+            .unwrap()
+            .clone();
+        command = command.mut_subcommands(|subcommand| subcommand.arg(arg.clone()));
+    }
     let matches = command.get_matches_from(args);
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     if let Some((_, subcommand)) = matches.subcommand()
         && let Some(inputs) = subcommand.get_many::<PathBuf>("input")
     {
         cli.input.extend(inputs.cloned());
+    }
+    if let Some((_, subcommand)) = matches.subcommand()
+        && let Some(packages) = subcommand.get_many::<String>("package")
+    {
+        cli.package.extend(packages.cloned());
     }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
@@ -85,22 +99,26 @@ fn main() -> ExitCode {
     }
 }
 
-fn metadata_files(
-    metadata: &serde_json::Value,
-    base: &Path,
-    owner: &str,
-    paths: &mut Vec<PathBuf>,
-) -> Result<bool, Box<dyn Error>> {
+#[derive(Default)]
+struct ReqMetadata {
+    files: Vec<String>,
+    sources: bool,
+    root: bool,
+    includes: Vec<String>,
+}
+
+fn metadata_req(metadata: &serde_json::Value, owner: &str) -> Result<ReqMetadata, Box<dyn Error>> {
     let Some(req) = metadata.get("req") else {
-        return Ok(false);
+        return Ok(ReqMetadata::default());
     };
     let req = req
         .as_object()
         .ok_or_else(|| format!("{owner}: metadata.req must be a table"))?;
-    if req.keys().any(|key| key != "files" && key != "sources") {
-        return Err(
-            format!("{owner}: unknown metadata.req field (expected files or sources)").into(),
-        );
+    if req
+        .keys()
+        .any(|key| !["files", "sources", "root", "includes"].contains(&key.as_str()))
+    {
+        return Err(format!("{owner}: unknown metadata.req field").into());
     }
     let sources = match req.get("sources") {
         None => false,
@@ -108,23 +126,54 @@ fn metadata_files(
             .as_bool()
             .ok_or_else(|| format!("{owner}: metadata.req.sources must be a boolean"))?,
     };
-    if sources && !req.contains_key("files") {
-        return Ok(true);
+    let mut files = Vec::new();
+    if let Some(values) = req.get("files") {
+        let values = values
+            .as_array()
+            .ok_or_else(|| format!("{owner}: metadata.req.files must be an array of strings"))?;
+        for file in values {
+            let file = file
+                .as_str()
+                .filter(|file| !file.is_empty())
+                .ok_or_else(|| {
+                    format!("{owner}: metadata.req.files entries must be nonempty strings")
+                })?;
+            files.push(file.to_owned());
+        }
+    } else if !sources && req.get("root").is_none() && req.get("includes").is_none() {
+        return Err(format!("{owner}: metadata.req.files must be an array of strings").into());
     }
-    let files = req
-        .get("files")
-        .and_then(|files| files.as_array())
-        .ok_or_else(|| format!("{owner}: metadata.req.files must be an array of strings"))?;
-    for file in files {
-        let file = file
-            .as_str()
-            .filter(|file| !file.is_empty())
-            .ok_or_else(|| {
-                format!("{owner}: metadata.req.files entries must be nonempty strings")
-            })?;
-        paths.push(base.join(file));
-    }
-    Ok(sources)
+    let boolean = |name: &str| -> Result<bool, Box<dyn Error>> {
+        match req.get(name) {
+            None => Ok(false),
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| format!("{owner}: metadata.req.{name} must be a boolean").into()),
+        }
+    };
+    let includes = match req.get("includes") {
+        None => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .ok_or_else(|| format!("{owner}: metadata.req.includes must be an array of strings"))?
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(|| {
+                        format!("{owner}: metadata.req.includes entries must be nonempty strings")
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+    Ok(ReqMetadata {
+        files,
+        sources,
+        root: boolean("root")?,
+        includes,
+    })
 }
 
 fn source_files(base: &Path, paths: &mut Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
@@ -168,66 +217,42 @@ fn source_files(base: &Path, paths: &mut Vec<PathBuf>) -> Result<(), Box<dyn Err
     Ok(())
 }
 
-struct Inputs {
+struct DocumentInputs {
     paths: Vec<PathBuf>,
+    name: String,
+}
+
+struct Inputs {
+    documents: Vec<DocumentInputs>,
     locator_root: PathBuf,
 }
 
-fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
-    let mut paths = cli.input.clone();
-    let locator_root;
-    if paths.is_empty() {
-        let mut command = MetadataCommand::new();
-        command.no_deps();
-        if let Some(manifest) = &cli.manifest_path {
-            command.manifest_path(manifest);
-        }
-        let metadata = command.exec()?;
-        locator_root = metadata.workspace_root.into_std_path_buf();
-        let workspace_sources = metadata_files(
-            &metadata.workspace_metadata,
-            &locator_root,
-            "workspace",
-            &mut paths,
-        )?;
-        let mut members: Vec<_> = metadata
-            .packages
-            .iter()
-            .filter(|package| metadata.workspace_members.contains(&package.id))
-            .collect();
-        members.sort_by(|a, b| a.manifest_path.cmp(&b.manifest_path));
+fn add_package_files(
+    package: &Package,
+    req: &ReqMetadata,
+    paths: &mut Vec<PathBuf>,
+) -> Result<(), Box<dyn Error>> {
+    let base = package
+        .manifest_path
+        .parent()
+        .expect("manifest parent")
+        .as_std_path();
+    paths.extend(req.files.iter().map(|file| base.join(file)));
+    if req.sources {
         let mut discovered = Vec::new();
-        for member in members {
-            let base = member
-                .manifest_path
-                .parent()
-                .expect("manifest parent")
-                .as_std_path();
-            let package_sources = metadata_files(
-                &member.metadata,
-                base,
-                member.manifest_path.as_str(),
-                &mut paths,
-            )?;
-            if workspace_sources || package_sources {
-                source_files(base, &mut discovered)?;
-                for target in &member.targets {
-                    if !target.is_custom_build() && target.src_path.extension() == Some("rs") {
-                        discovered.push(target.src_path.clone().into_std_path_buf());
-                    }
-                }
+        source_files(base, &mut discovered)?;
+        for target in &package.targets {
+            if !target.is_custom_build() && target.src_path.extension() == Some("rs") {
+                discovered.push(target.src_path.clone().into_std_path_buf());
             }
         }
         discovered.sort();
         paths.extend(discovered);
-    } else {
-        locator_root = std::env::current_dir()?;
     }
-    if paths.is_empty() {
-        return Err(
-            "no requirement resources configured; set metadata.req.files, enable metadata.req.sources, or use --input".into(),
-        );
-    }
+    Ok(())
+}
+
+fn unique_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     let mut seen = HashSet::new();
     let mut unique = Vec::new();
     for path in paths {
@@ -238,10 +263,190 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
             unique.push(path);
         }
     }
-    Ok(Inputs {
-        paths: unique,
-        locator_root,
+    Ok(unique)
+}
+
+fn root_document(
+    root: &Package,
+    configs: &std::collections::HashMap<String, ReqMetadata>,
+    packages: &std::collections::HashMap<String, &Package>,
+) -> Result<DocumentInputs, Box<dyn Error>> {
+    fn visit(
+        name: &str,
+        configs: &std::collections::HashMap<String, ReqMetadata>,
+        packages: &std::collections::HashMap<String, &Package>,
+        stack: &mut Vec<String>,
+        visited: &mut HashSet<String>,
+        paths: &mut Vec<PathBuf>,
+    ) -> Result<(), Box<dyn Error>> {
+        if stack.iter().any(|item| item == name) {
+            return Err(format!(
+                "metadata.req.includes cycle: {}",
+                stack
+                    .iter()
+                    .chain(std::iter::once(&name.to_owned()))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" -> ")
+            )
+            .into());
+        }
+        if !visited.insert(name.to_owned()) {
+            return Ok(());
+        }
+        let package = packages.get(name).expect("validated package name");
+        let config = configs.get(name).expect("validated package config");
+        add_package_files(package, config, paths)?;
+        stack.push(name.to_owned());
+        let mut includes = HashSet::new();
+        for include in &config.includes {
+            if !includes.insert(include) {
+                return Err(
+                    format!("{name}: duplicate metadata.req.includes entry {include}").into(),
+                );
+            }
+            if !packages.contains_key(include) {
+                return Err(format!(
+                    "{name}: metadata.req.includes references missing workspace package {include}"
+                )
+                .into());
+            }
+            visit(include, configs, packages, stack, visited, paths)?;
+        }
+        stack.pop();
+        Ok(())
+    }
+    let mut paths = Vec::new();
+    visit(
+        root.name.as_str(),
+        configs,
+        packages,
+        &mut Vec::new(),
+        &mut HashSet::new(),
+        &mut paths,
+    )?;
+    Ok(DocumentInputs {
+        paths: unique_paths(paths)?,
+        name: root.name.to_string(),
     })
+}
+
+fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
+    if !cli.input.is_empty() {
+        return Ok(Inputs {
+            documents: vec![DocumentInputs {
+                paths: unique_paths(cli.input.clone())?,
+                name: "input".to_owned(),
+            }],
+            locator_root: std::env::current_dir()?,
+        });
+    }
+    let locator_root;
+    {
+        let mut command = MetadataCommand::new();
+        command.no_deps();
+        if let Some(manifest) = &cli.manifest_path {
+            command.manifest_path(manifest);
+        }
+        let metadata = command.exec()?;
+        locator_root = metadata.workspace_root.into_std_path_buf();
+        let workspace_req = metadata_req(&metadata.workspace_metadata, "workspace")?;
+        let mut members: Vec<_> = metadata
+            .packages
+            .iter()
+            .filter(|package| metadata.workspace_members.contains(&package.id))
+            .collect();
+        members.sort_by(|a, b| a.manifest_path.cmp(&b.manifest_path));
+        let mut configs = std::collections::HashMap::new();
+        let mut packages = std::collections::HashMap::new();
+        for member in &members {
+            configs.insert(
+                member.name.to_string(),
+                metadata_req(&member.metadata, member.manifest_path.as_str())?,
+            );
+            if packages.insert(member.name.to_string(), *member).is_some() {
+                return Err("duplicate workspace package name".into());
+            }
+        }
+        let roots: Vec<_> = if !cli.package.is_empty() {
+            let mut seen = HashSet::new();
+            cli.package
+                .iter()
+                .map(|name| {
+                    if !seen.insert(name) {
+                        return Err(format!("duplicate selected package {name}").into());
+                    }
+                    packages
+                        .get(name.as_str())
+                        .copied()
+                        .ok_or_else(|| format!("unknown workspace package {name}").into())
+                })
+                .collect::<Result<_, Box<dyn Error>>>()?
+        } else {
+            let marked: Vec<_> = members
+                .iter()
+                .copied()
+                .filter(|package| configs[package.name.as_str()].root)
+                .collect();
+            if cli.workspace {
+                marked
+            } else if marked.len() > 1 {
+                return Err("multiple metadata.req.root packages; select one with --package or all with --workspace".into());
+            } else {
+                marked
+            }
+        };
+        if !roots.is_empty() {
+            let documents = roots
+                .into_iter()
+                .map(|root| root_document(root, &configs, &packages))
+                .collect::<Result<Vec<_>, _>>()?;
+            if documents.iter().any(|document| document.paths.is_empty()) {
+                return Err("no requirement resources configured for selected package".into());
+            }
+            return Ok(Inputs {
+                documents,
+                locator_root,
+            });
+        }
+        // No roots preserves the original workspace-wide aggregate discovery.
+        let mut paths: Vec<_> = workspace_req
+            .files
+            .iter()
+            .map(|file| locator_root.join(file))
+            .collect();
+        let mut discovered = Vec::new();
+        for member in members {
+            let config = &configs[member.name.as_str()];
+            let base = member
+                .manifest_path
+                .parent()
+                .expect("manifest parent")
+                .as_std_path();
+            paths.extend(config.files.iter().map(|file| base.join(file)));
+            if workspace_req.sources || config.sources {
+                source_files(base, &mut discovered)?;
+                for target in &member.targets {
+                    if !target.is_custom_build() && target.src_path.extension() == Some("rs") {
+                        discovered.push(target.src_path.clone().into_std_path_buf());
+                    }
+                }
+            }
+        }
+        discovered.sort();
+        paths.extend(discovered);
+        let paths = unique_paths(paths)?;
+        if paths.is_empty() {
+            return Err("no requirement resources configured; set metadata.req.files, enable metadata.req.sources, or use --input".into());
+        }
+        Ok(Inputs {
+            documents: vec![DocumentInputs {
+                paths,
+                name: "workspace".to_owned(),
+            }],
+            locator_root,
+        })
+    }
 }
 
 fn diagnostics(errors: Vec<Diagnostic>) -> String {
@@ -263,12 +468,28 @@ fn diagnostics(errors: Vec<Diagnostic>) -> String {
 
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let inputs = inputs(&cli)?;
-    let paths = inputs.paths;
     let destination = matches!(cli.command, Command::Export) && cli.output != Path::new("-");
-    if destination {
+    if matches!(cli.command, Command::Export) && inputs.documents.len() > 1 && !destination {
+        return Err(
+            "cannot export multiple document roots to stdout; specify an output directory".into(),
+        );
+    }
+    if destination && inputs.documents.len() > 1 && !cli.output.is_dir() {
+        return Err(format!(
+            "multi-root export output {} must be an existing directory",
+            cli.output.display()
+        )
+        .into());
+    }
+    let all_paths: Vec<_> = inputs
+        .documents
+        .iter()
+        .flat_map(|document| document.paths.iter())
+        .collect();
+    if destination && inputs.documents.len() == 1 {
         match cli.output.canonicalize() {
             Ok(output) => {
-                for path in &paths {
+                for path in &all_paths {
                     if path.canonicalize()? == output {
                         return Err(format!(
                             "output {} aliases input {}",
@@ -283,60 +504,76 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             Err(error) => return Err(format!("{}: {error}", cli.output.display()).into()),
         }
     }
-    let requests = paths
-        .iter()
-        .map(|path| {
-            let loader: &dyn ResourceLoader = match path.extension().and_then(|ext| ext.to_str()) {
-                Some("toml") => &reqif_toml::TomlLoader,
-                Some("rs") => &reqif_rust::RustLoader,
-                Some("reqif" | "xml") => &reqif_xml::XmlLoader,
-                _ => {
-                    return Err(format!(
-                        "{}: unknown resource extension (expected .toml, .rs, .reqif, or .xml)",
-                        path.display()
-                    ));
-                }
-            };
-            Ok(LoadRequest {
-                path: path.clone(),
-                locator_path: path
-                    .strip_prefix(&inputs.locator_root)
-                    .ok()
-                    .map(Path::to_path_buf),
-                loader,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
     let jobs = cli
         .jobs
         .unwrap_or_else(|| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
-    let resources = load_resources(&requests, jobs).map_err(diagnostics)?;
-    let store = Store::join(resources).map_err(diagnostics)?;
+    let stores = inputs.documents.iter().map(|document| {
+        let requests = document.paths.iter().map(|path| {
+            let loader: &dyn ResourceLoader = match path.extension().and_then(|ext| ext.to_str()) {
+                Some("toml") => &reqif_toml::TomlLoader, Some("rs") => &reqif_rust::RustLoader,
+                Some("reqif" | "xml") => &reqif_xml::XmlLoader,
+                _ => return Err(format!("{}: unknown resource extension (expected .toml, .rs, .reqif, or .xml)", path.display())),
+            };
+            Ok(LoadRequest { path: path.clone(), locator_path: path.strip_prefix(&inputs.locator_root).ok().map(Path::to_path_buf), loader })
+        }).collect::<Result<Vec<_>, String>>()?;
+        Ok::<_, Box<dyn Error>>((load_resources(&requests, jobs).map_err(diagnostics).and_then(|resources| Store::join(resources).map_err(diagnostics))?, document))
+    }).collect::<Result<Vec<_>, _>>()?;
     match cli.command {
         Command::Check => {
-            writeln!(
-                io::stdout().lock(),
-                "Checked {} resource(s): {} requirement object(s), {} node(s).",
-                paths.len(),
-                store.of_kind(ReqIfNodeKind::SpecObject).count(),
-                store.nodes().count()
-            )?;
+            for (store, document) in stores {
+                if inputs.documents.len() == 1 {
+                    writeln!(
+                        io::stdout().lock(),
+                        "Checked {} resource(s): {} requirement object(s), {} node(s).",
+                        document.paths.len(),
+                        store.of_kind(ReqIfNodeKind::SpecObject).count(),
+                        store.nodes().count()
+                    )?;
+                } else {
+                    writeln!(
+                        io::stdout().lock(),
+                        "Checked {} ({} resource(s)): {} requirement object(s), {} node(s).",
+                        document.name,
+                        document.paths.len(),
+                        store.of_kind(ReqIfNodeKind::SpecObject).count(),
+                        store.nodes().count()
+                    )?;
+                }
+            }
         }
         Command::Export if !destination => {
             let mut stdout = io::stdout().lock();
-            reqif_xml::write(&store, &mut stdout)?;
+            reqif_xml::write(&stores[0].0, &mut stdout)?;
             stdout.flush()?;
         }
         Command::Export => {
-            let parent = cli
-                .output
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            let mut file = tempfile::NamedTempFile::new_in(parent)?;
-            reqif_xml::write(&store, &mut file)?;
-            file.flush()?;
-            file.persist(&cli.output)?;
+            for (store, document) in stores {
+                let output = if inputs.documents.len() > 1 {
+                    cli.output.join(format!("{}.reqif", document.name))
+                } else {
+                    cli.output.clone()
+                };
+                if let Ok(output_canonical) = output.canonicalize() {
+                    for input in &all_paths {
+                        if input.canonicalize()? == output_canonical {
+                            return Err(format!(
+                                "output {} aliases input {}",
+                                output.display(),
+                                input.display()
+                            )
+                            .into());
+                        }
+                    }
+                }
+                let parent = output
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                let mut file = tempfile::NamedTempFile::new_in(parent)?;
+                reqif_xml::write(&store, &mut file)?;
+                file.flush()?;
+                file.persist(output)?;
+            }
         }
     }
     Ok(())

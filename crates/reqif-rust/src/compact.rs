@@ -9,7 +9,7 @@ use reqif_core::{
     events::Value,
     source::LoadedSource,
 };
-use reqif_syntax::{AttributeFields, Fields, Target, TraceArgs, ValueKind};
+use reqif_syntax::{AttributeFields, Fields, Target, TargetList, TraceArgs, ValueKind};
 use syn::{spanned::Spanned, visit::Visit};
 use toml_edit::{DocumentMut, Item};
 
@@ -197,6 +197,8 @@ impl<'a> Collector<'a> {
         let direct = attributes.iter().find(|attr| {
             recognized(attr.path(), "reqif_spec")
                 || recognized(attr.path(), "reqif_relation")
+                || recognized(attr.path(), "spec_object")
+                || recognized(attr.path(), "spec_relation")
                 || recognized(attr.path(), "spec")
                 || recognized(attr.path(), "relation")
         });
@@ -292,6 +294,8 @@ impl<'a> Collector<'a> {
             if let Some((_, family)) = [
                 ("reqif_spec", "spec-object"),
                 ("reqif_relation", "spec-relation"),
+                ("spec_object", "spec-object"),
+                ("spec_relation", "spec-relation"),
                 ("spec", "spec-object"),
                 ("relation", "spec-relation"),
             ]
@@ -345,18 +349,66 @@ impl<'a> Collector<'a> {
                 }
                 continue;
             }
+            // Generic project declarations are intentionally parsed only as
+            // candidates. Core decides whether this exact path is registered.
+            if !recognized(attr.path(), "trace")
+                && !super::qualified(attr.path(), "reqif_macros", "implements")
+                && !super::qualified(attr.path(), "reqif_macros", "tests")
+                && let Ok(parsed) = attr.parse_args::<AttributeFields>()
+            {
+                let mut entries = vec![
+                    (
+                        "path".into(),
+                        AuthoringValue {
+                            kind: AuthoringValueKind::Scalar(Value::String(
+                                attr.path()
+                                    .segments
+                                    .iter()
+                                    .map(|s| s.ident.to_string())
+                                    .collect::<Vec<_>>()
+                                    .join("::")
+                                    .into(),
+                            )),
+                            span: span.clone(),
+                        },
+                    ),
+                    (
+                        "item".into(),
+                        AuthoringValue {
+                            kind: AuthoringValueKind::Scalar(Value::String(
+                                self.context.join("::").into(),
+                            )),
+                            span: span.clone(),
+                        },
+                    ),
+                ];
+                entries.extend(
+                    parsed
+                        .0
+                        .into_iter()
+                        .map(|field| (field.key, value(field.value))),
+                );
+                self.authoring.declarations.push(Declaration {
+                    family: "declaration-use".into(),
+                    symbol: None,
+                    value: AuthoringValue {
+                        kind: AuthoringValueKind::Table(entries),
+                        span: span.clone(),
+                    },
+                });
+            }
             let legacy = ["implements", "tests"]
                 .into_iter()
                 .find(|name| super::qualified(attr.path(), "reqif_macros", name));
             let explicit = recognized(attr.path(), "trace");
             let mut profile = None;
-            let parsed = if explicit {
+            let parsed: Result<TargetList, syn::Error> = if explicit {
                 attr.parse_args::<TraceArgs>().map(|args| {
                     profile = Some(args.profile);
                     args.target
                 })
             } else {
-                attr.parse_args::<Target>()
+                attr.parse_args_with(TargetList::parse_attribute)
             };
             let scalar = |value| AuthoringValue {
                 kind: AuthoringValueKind::Scalar(value),
@@ -390,39 +442,59 @@ impl<'a> Collector<'a> {
                 ));
             }
             match parsed {
-                Ok(target) => {
-                    let target_span = match &target {
-                        Target::Identifier(id) => id.span(),
-                        Target::Symbol(path) => path.span(),
-                    }
-                    .byte_range();
-                    let (target, symbolic) = match target {
-                        Target::Identifier(id) => (id.value(), false),
-                        Target::Symbol(path) => {
-                            let name = path
-                                .segments
-                                .iter()
-                                .map(|s| s.ident.to_string())
-                                .collect::<Vec<_>>()
-                                .join("::");
-                            // Bare symbols are module-relative. Multi-segment paths
-                            // are exact authoring names, not Rust import resolution.
-                            let name = if path.segments.len() == 1
-                                && path.leading_colon.is_none()
-                                && !self.modules.is_empty()
-                            {
-                                format!("{}::{name}", self.modules.join("::"))
-                            } else {
-                                name
-                            };
-                            (name, true)
+                Ok(TargetList(parsed_targets)) => {
+                    let mut target_values = Vec::new();
+                    let mut target_names = Vec::new();
+                    let mut is_symbolic = None;
+                    for target in parsed_targets {
+                        let target_span = match &target {
+                            Target::Identifier(id) => id.span(),
+                            Target::Symbol(path) => path.span(),
                         }
-                    };
+                        .byte_range();
+                        let (target, symbolic) = match target {
+                            Target::Identifier(id) => (id.value(), false),
+                            Target::Symbol(path) => {
+                                let name = path
+                                    .segments
+                                    .iter()
+                                    .map(|s| s.ident.to_string())
+                                    .collect::<Vec<_>>()
+                                    .join("::");
+                                // Bare symbols are module-relative. Multi-segment paths
+                                // are exact authoring names, not Rust import resolution.
+                                let name = if path.segments.len() == 1
+                                    && path.leading_colon.is_none()
+                                    && !self.modules.is_empty()
+                                {
+                                    format!("{}::{name}", self.modules.join("::"))
+                                } else {
+                                    name
+                                };
+                                (name, true)
+                            }
+                        };
+                        if is_symbolic
+                            .replace(symbolic)
+                            .is_some_and(|previous| previous != symbolic)
+                        {
+                            self.errors.push(syn::Error::new(
+                                attr.span(),
+                                "annotation target list cannot mix IDs and symbols",
+                            ));
+                            continue;
+                        }
+                        target_names.push(target.clone());
+                        target_values.push(AuthoringValue {
+                            kind: AuthoringValueKind::Scalar(Value::String(target.into())),
+                            span: target_span,
+                        });
+                    }
                     if let Some(profile) = legacy {
                         self.authoring.annotations.push(Annotation {
                             profile: profile.into(),
-                            target,
-                            symbolic,
+                            targets: target_names,
+                            symbolic: is_symbolic.unwrap_or(false),
                             item: self.context.join("::"),
                             span: attr.span().byte_range(),
                         });
@@ -430,12 +502,19 @@ impl<'a> Collector<'a> {
                     }
                     entries.push((
                         "target".into(),
-                        AuthoringValue {
-                            kind: AuthoringValueKind::Scalar(Value::String(target.into())),
-                            span: target_span,
+                        if target_values.len() == 1 {
+                            target_values.pop().unwrap()
+                        } else {
+                            AuthoringValue {
+                                kind: AuthoringValueKind::Array(target_values),
+                                span: span.clone(),
+                            }
                         },
                     ));
-                    entries.push(("symbolic".into(), scalar(Value::Boolean(symbolic))));
+                    entries.push((
+                        "symbolic".into(),
+                        scalar(Value::Boolean(is_symbolic.unwrap_or(false))),
+                    ));
                 }
                 Err(error) if explicit || legacy.is_some() => {
                     self.errors.push(error);

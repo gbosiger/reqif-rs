@@ -1,10 +1,10 @@
-use reqif_macros::{relation, reqif_relation, reqif_spec, spec, trace};
+use reqif_macros::{relation, reqif_relation, reqif_spec, spec, spec_object, spec_relation, trace};
 
 #[reqif_spec(id = "REQ-001", type = "SOT", values(text = "hello", n = 1))]
 struct Service(usize);
 
 /// User documentation remains before the generated ReqIF card.
-#[spec(
+#[spec_object(
     id = "DOCUMENTED<&>\"'",
     type = "SOT",
     long_name = "A <name>",
@@ -13,9 +13,14 @@ struct Service(usize);
 #[allow(dead_code)]
 struct Documented;
 
-#[relation(id = "DOCUMENTED-REL", type = "SRT", source = "A", target = "B")]
+#[spec_relation(id = "DOCUMENTED-REL", type = "SRT", source = "A", target = "B")]
 #[allow(dead_code)]
 fn documented_relation() {}
+
+#[spec(id = "COMPAT-SPEC", type = "SOT")]
+#[relation(id = "COMPAT-REL", type = "SRT", source = "A", target = "B")]
+#[allow(dead_code)]
+fn documented_compatibility_aliases() {}
 
 #[reqif_relation(id = "REL", type = "SRT", source = "A", target = "B", values())]
 impl Service {
@@ -99,9 +104,9 @@ fn shared_trace_parser_checks_only_argument_contract() {
     let args: TraceArgs =
         syn::parse_str(r#"target = "REQ", profile = "demo-implements","#).unwrap();
     assert_eq!(args.profile.value(), "demo-implements");
-    assert!(matches!(args.target, Target::Identifier(id) if id.value() == "REQ"));
+    assert!(matches!(args.target.0.as_slice(), [Target::Identifier(id)] if id.value() == "REQ"));
     let args: TraceArgs = syn::parse_str(r#"profile = "demo", target = ::module::REQ"#).unwrap();
-    assert!(matches!(args.target, Target::Symbol(_)));
+    assert!(matches!(args.target.0.as_slice(), [Target::Symbol(_)]));
     for source in [
         "",
         r#"profile = "p""#,

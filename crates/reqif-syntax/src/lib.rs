@@ -82,7 +82,7 @@ impl AttributeFields {
 /// `profile` is an unsuffixed string; `target` is a string or plain symbolic path.
 pub struct TraceArgs {
     pub profile: syn::LitStr,
-    pub target: Target,
+    pub target: TargetList,
 }
 
 impl Parse for TraceArgs {
@@ -230,6 +230,39 @@ impl Parse for Value {
 pub enum Target {
     Symbol(syn::Path),
     Identifier(syn::LitStr),
+}
+
+/// One or more literal/symbolic targets used by annotation profiles.
+pub struct TargetList(pub Vec<Target>);
+
+impl Parse for TargetList {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        if input.peek(syn::token::Bracket) {
+            let content;
+            syn::bracketed!(content in input);
+            let values = content.parse_terminated(Target::parse, Token![,])?;
+            if values.is_empty() {
+                return Err(syn::Error::new(
+                    content.span(),
+                    "target list cannot be empty",
+                ));
+            }
+            Ok(Self(values.into_iter().collect()))
+        } else {
+            Ok(Self(vec![input.parse()?]))
+        }
+    }
+}
+
+impl TargetList {
+    /// Parses one or more comma-separated targets at an attribute's top level.
+    pub fn parse_attribute(input: ParseStream) -> syn::Result<Self> {
+        let values = input.parse_terminated(Target::parse, Token![,])?;
+        if values.is_empty() {
+            return Err(syn::Error::new(input.span(), "target list cannot be empty"));
+        }
+        Ok(Self(values.into_iter().collect()))
+    }
 }
 
 impl Parse for Target {

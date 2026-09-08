@@ -15,5 +15,6 @@ reqif-toml = { path = "../../crates/reqif-toml" }
 reqif-rust = { path = "../../crates/reqif-rust" }
 
 [package.metadata.req]
-files = ["requirements.toml"]
+root = true
+files = ["document.toml", "requirements.toml"]
 sources = true

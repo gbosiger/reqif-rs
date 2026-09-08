@@ -45,6 +45,8 @@ fn renamed_generic_paths_preserve_declaration_families() {
     for (name, family) in [
         ("reqif_spec", "spec-object"),
         ("reqif_relation", "spec-relation"),
+        ("spec_object", "spec-object"),
+        ("spec_relation", "spec-relation"),
         ("spec", "spec-object"),
         ("relation", "spec-relation"),
     ] {
@@ -94,8 +96,7 @@ fn documentation_fences_lower_to_generic_declarations() {
 
 #[test]
 fn documentation_fence_errors_and_unsupported_sites_are_handled() {
-    let conflict =
-        "#[reqif_macros::spec(id = \"A\")]\n/// ```reqif-spec\n/// id = \"B\"\n/// ```\nstruct A;";
+    let conflict = "#[reqif_macros::spec_object(id = \"A\")]\n/// ```reqif-spec\n/// id = \"B\"\n/// ```\nstruct A;";
     let Err(errors) = reqif_rust::load(source("conflict.rs", conflict)) else {
         panic!("expected conflict")
     };
@@ -328,13 +329,13 @@ fn project_annotations_and_explicit_trace_generate_objects_and_relations() {
 fn arbitrary_attributes_defer_errors_and_do_not_generate_headers() {
     let text = "#[derive(Clone, Debug)] #[cfg(any())] struct S; #[test] #[unregistered(call())] fn test() {}";
     let resource = reqif_rust::load(source("ordinary.rs", text)).unwrap();
-    assert_eq!(resource.authoring.declarations.len(), 4);
+    assert_eq!(resource.authoring.declarations.len(), 6);
     assert!(
         resource
             .authoring
             .declarations
             .iter()
-            .all(|d| d.family == "annotation-use")
+            .all(|d| matches!(d.family.as_str(), "annotation-use" | "declaration-use"))
     );
     let errors = Store::join(vec![resource]).err().unwrap();
     assert!(
@@ -347,7 +348,7 @@ fn arbitrary_attributes_defer_errors_and_do_not_generate_headers() {
     ])
     .unwrap();
     assert_eq!(store.of_kind(K::SpecObject).count(), 0);
-    for target in ["", "call()", "A, B", "A::<T>", "1", "\"R\"suffix"] {
+    for target in ["", "call()", "A B", "A::<T>", "1", "\"R\"suffix"] {
         let text = format!("#[project::covers({target})] struct S;");
         let resource = reqif_rust::load(source("bad.rs", &text)).unwrap();
         let errors = Store::join(vec![
@@ -364,6 +365,38 @@ fn arbitrary_attributes_defer_errors_and_do_not_generate_headers() {
         assert_eq!(location.path.to_str(), Some("bad.rs"));
         assert!(text[location.span.clone().unwrap()].starts_with("#[project::covers("));
     }
+}
+
+#[test]
+fn project_declaration_profiles_lower_objects_and_target_lists() {
+    let config = r#"
+[reqif]
+datatype = [{id = 'DT', kind = 'string'}]
+attribute-definition = [
+  {id = 'TEXT', key = 'text', datatype = 'DT'},
+  {id = 'EVIDENCE', key = 'evidence', datatype = 'DT'}
+]
+spec-object-type = [{id = 'REQ', attributes = ['TEXT']}, {id = 'CODE', attributes = ['EVIDENCE']}]
+spec-relation-type = [{id = 'REFINES'}]
+spec-object = [
+  {id = 'A', type = 'REQ', values = {text = 'a'}},
+  {id = 'B', type = 'REQ', values = {text = 'b'}}
+]
+[reqif.declarations.implementation]
+macros = ['project::implementation']
+kind = 'spec-object'
+object_type = 'CODE'
+relations = {refines = 'REFINES'}
+"#;
+    let rust = "#[project::implementation(id = \"CODE-1\", values(evidence = \"source\"), refines = [\"A\", \"B\"])] fn implementation() {}";
+    let store = Store::join(vec![
+        reqif_toml::load(source("profile.toml", config)).unwrap(),
+        reqif_rust::load(source("implementation.rs", rust)).unwrap(),
+    ])
+    .unwrap();
+    assert!(store.find("CODE-1").is_some());
+    assert_eq!(store.of_kind(K::SpecObject).count(), 3);
+    assert_eq!(store.of_kind(K::SpecRelation).count(), 2);
 }
 
 #[test]

@@ -251,6 +251,10 @@ method declares that item. Its body uses TOML fields (`id = "REQ-001"`, `type = 
 `values = { text = "..." }`); relation fences also use `source` and `target`.
 Ignore other fences and docs, fields, trait methods, and opaque macro templates.
 Do not combine a documentation fence with `reqif_spec` or `reqif_relation` on one item.
+ReqIF fences may sit inside Rustdoc HTML comments: static collection still sees the
+source fence while rendered documentation hides it. Add concise declaration and
+endpoint IDs as ordinary documentation after the comment when readers need a lookup
+key; no documentation aggregation macro or generated requirements module is used.
 
 Traces use `#[reqif_macros::trace(profile = "implementation", target = "REQ-001")]`.
 With a declared `SOT-COVERAGE` owning string key `kind` and declared relation type
@@ -484,18 +488,23 @@ through the sibling loaders and `load_resources`, then validates with `Store::jo
 From the workspace root, run:
 
 ```sh
-cargo run -p cargo-req -- check
-cargo run -p cargo-req -- export --format xml --output target/project.reqif
+cargo run -p cargo-req -- --package reqif-coverage-demo check
+cargo run -p cargo-req -- --package reqif-coverage-demo export --format xml --output target/coverage-demo.reqif
 cargo install --path crates/cargo-req
-cargo req check
-cargo req export --format xml --output target/project.reqif
+cargo req --package reqif-coverage-demo check
+cargo req --package reqif-coverage-demo export --format xml --output target/coverage-demo.reqif
 ```
 
-Without explicit inputs, `cargo metadata --no-deps` discovers
-`[workspace.metadata.req].files` followed by `[package.metadata.req].files` for
-workspace members sorted by manifest path. Workspace paths are relative to the
-workspace root; package paths are relative to their manifest directory. Preserve
-each array's order and deduplicate canonical paths in first-seen order.
+Without explicit inputs, `cargo metadata --no-deps` selects package document roots.
+`[package.metadata.req]` accepts `root`, `files`, `sources`, and ordered `includes`.
+A selected root loads its files/sources, then each explicitly included workspace
+package's files/sources. The ReqIF header is ordinary authored input and the
+assembled document must contain exactly one; included packages are headerless
+fragments. Includes use exact workspace package names; missing, duplicate, and
+cyclic includes fail. Cargo dependencies are never requirement dependencies.
+`--package` selects one or more roots; `--workspace` validates every `root = true`
+package independently. Multiple marked roots require one of those selectors. If no
+root is marked, legacy workspace aggregate discovery remains available.
 Rust source scanning is opt-in: package `sources = true` enables that member
 (including a root package); workspace `sources = true` enables all members.
 Package `sources = false` does not override workspace enablement. Without either
@@ -522,15 +531,11 @@ Options work before or after the subcommand, including repeated `--input` across
 it. `--jobs` must be nonzero and defaults to available parallelism. Stdin input
 is not supported; `--input -` is not a stdin selector.
 
-Root default discovery loads five resources and 73 nodes with eleven `SpecObject`s: seven
-tooling requirements, user and software-level demo requirements, and two coverage records, not eleven
-requirements. The configured workspace files supply the header, five TOML tooling
-requirements, and two generic object attributes on existing items in
-`crates/reqif-rust/src/lib.rs`. Those two attributes add two source alternative-ID
-nodes; standalone TOML declarations, including the five TOML requirements, also
-receive automatic locators wherever the model supports `AlternativeId`.
-The demo adds its TOML plus scanned `src/lib.rs` and marker-free
-`tests/policy.rs`. The CLI's "requirement object(s)" count includes all `SpecObject`s.
+The coverage demo root loads `document.toml`, its requirements TOML, scanned
+`src/lib.rs`, and marker-free `tests/policy.rs`; it has five `SpecObject`s and 44
+nodes. The generic demo root loads its document header, requirements TOML, and
+scanned source; it has two `SpecObject`s. The CLI's "requirement object(s)" count
+includes all `SpecObject`s.
 
 `check` prints resource/object/node counts after validation, not project-specific
 policy results. `export` defaults to XML on stdout (`--output -`); diagnostics go

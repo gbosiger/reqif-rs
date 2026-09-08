@@ -30,7 +30,7 @@ pub struct Declaration {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Annotation {
     pub profile: String,
-    pub target: String,
+    pub targets: Vec<String>,
     pub symbolic: bool,
     pub item: String,
     pub span: Range<usize>,
@@ -603,6 +603,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         origins: BTreeMap::new(),
     };
     let mut profiles = BTreeMap::<String, (usize, AuthoringValue)>::new();
+    let mut declaration_profiles = BTreeMap::<String, (usize, AuthoringValue)>::new();
     let mut annotations = Vec::new();
     let mut candidates = Vec::new();
     let mut symbols = BTreeMap::new();
@@ -621,14 +622,20 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         }
         let authoring = std::mem::take(&mut resource.authoring);
         for declaration in authoring.declarations {
-            if declaration.family == "annotation-use" {
+            if matches!(
+                declaration.family.as_str(),
+                "annotation-use" | "declaration-use"
+            ) {
                 candidates.push((r, declaration));
                 continue;
             }
             first_compact.get_or_insert(r);
             let source = &resolver.sources[r];
             let fields = table(source, &declaration.value)?;
-            if matches!(declaration.family.as_str(), "defaults" | "annotations") {
+            if matches!(
+                declaration.family.as_str(),
+                "defaults" | "annotations" | "declarations"
+            ) {
                 if declaration.symbol.is_some() {
                     return Err(error(
                         source,
@@ -685,8 +692,10 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                             }
                         }
                         &mut resolver.defaults
-                    } else {
+                    } else if declaration.family == "annotations" {
                         &mut profiles
+                    } else {
+                        &mut declaration_profiles
                     };
                     if let Some((first_r, first)) = map.get(key) {
                         if !same_value(first, value) {
@@ -983,7 +992,242 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             }
         }
     }
+    let mut declaration_macros = BTreeMap::new();
+    for (profile, (r, config)) in &declaration_profiles {
+        let source = &resolver.sources[*r];
+        let fields = table(source, config)?;
+        for (key, value) in &fields {
+            if !matches!(*key, "macros" | "kind" | "object_type" | "relations") {
+                return Err(error(
+                    source,
+                    value,
+                    format!("unknown declaration configuration field {key:?}"),
+                ));
+            }
+        }
+        if text(source, required(source, config, &fields, "kind")?)? != "spec-object" {
+            return Err(error(
+                source,
+                fields["kind"],
+                "declaration kind must be \"spec-object\"",
+            ));
+        }
+        let object_type = text(source, required(source, config, &fields, "object_type")?)?;
+        if !resolver
+            .ids
+            .get(object_type)
+            .is_some_and(|(kind, _)| *kind == K::SpecObjectType)
+        {
+            return Err(error(
+                source,
+                fields["object_type"],
+                "declaration object_type must name a SpecObjectType",
+            ));
+        }
+        let relations = table(source, required(source, config, &fields, "relations")?)?;
+        for (field, relation_type) in relations {
+            if matches!(
+                field,
+                "id" | "type" | "source" | "target" | "values" | "alternative_id"
+            ) {
+                return Err(error(
+                    source,
+                    relation_type,
+                    "reserved declaration relation field",
+                ));
+            }
+            let id = text(source, relation_type)?;
+            if !resolver
+                .ids
+                .get(id)
+                .is_some_and(|(kind, _)| *kind == K::SpecRelationType)
+            {
+                return Err(error(
+                    source,
+                    relation_type,
+                    "declaration relation must name a SpecRelationType",
+                ));
+            }
+        }
+        for value in array(source, required(source, config, &fields, "macros")?)? {
+            let path = text(source, value)?;
+            if !path.split("::").all(|part| {
+                !part.is_empty()
+                    && part
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c == '_' || c.is_alphabetic())
+                    && part.chars().all(|c| c == '_' || c.is_alphanumeric())
+                    && part != "_"
+            }) {
+                return Err(error(source, value, "invalid declaration macro path"));
+            }
+            if declaration_macros
+                .insert(path.to_owned(), profile.clone())
+                .is_some()
+                || macros.contains_key(path)
+            {
+                return Err(error(
+                    source,
+                    value,
+                    format!("duplicate macro registration {path:?}"),
+                ));
+            }
+        }
+    }
     for (r, candidate) in candidates {
+        if candidate.family == "declaration-use" {
+            let source = &resolver.sources[r];
+            let fields = table(source, &candidate.value)?;
+            let path = text(source, required(source, &candidate.value, &fields, "path")?)?;
+            let Some(profile) = declaration_macros.get(path) else {
+                continue;
+            };
+            if candidate.symbol.is_some() {
+                return Err(error(
+                    source,
+                    &candidate.value,
+                    "declaration uses cannot define symbols",
+                ));
+            }
+            let (_, config) = &declaration_profiles[profile];
+            let config_source = &resolver.sources[declaration_profiles[profile].0];
+            let config_fields = table(config_source, config)?;
+            for (key, value) in &fields {
+                if matches!(*key, "path" | "item" | "id" | "values" | "alternative_id")
+                    || table(config_source, config_fields["relations"])?.contains_key(key)
+                {
+                    continue;
+                }
+                if matches!(*key, "type" | "source" | "target") {
+                    return Err(error(
+                        source,
+                        value,
+                        "declaration profile owns relation type and endpoints",
+                    ));
+                }
+                return Err(error(
+                    source,
+                    value,
+                    format!("unknown declaration field {key:?}"),
+                ));
+            }
+            let id_value = required(source, &candidate.value, &fields, "id")?;
+            let id = text(source, id_value)?;
+            let span = candidate.value.span.clone();
+            let locator = source_locator(source, span.clone())?;
+            let alternative_id = fields
+                .get("alternative_id")
+                .map(|v| text(source, v))
+                .transpose()?
+                .unwrap_or(&locator);
+            let object_type = text(config_source, config_fields["object_type"])?;
+            let mut object = vec![
+                ("id".into(), string(id, id_value.span.clone())),
+                ("type".into(), string(object_type, span.clone())),
+                (
+                    "alternative_id".into(),
+                    string(alternative_id, span.clone()),
+                ),
+            ];
+            if let Some(values) = fields.get("values") {
+                object.push(("values".into(), (*values).clone()));
+            }
+            if let Some((_, first)) = resolver.ids.insert(
+                id.into(),
+                (
+                    K::SpecObject,
+                    Location {
+                        path: source.path().into(),
+                        span: Some(span.clone()),
+                    },
+                ),
+            ) {
+                let mut diagnostic =
+                    error(source, id_value, format!("duplicate identifier {id:?}"));
+                diagnostic.related.push(first);
+                return Err(diagnostic);
+            }
+            resolver.declarations.push((
+                r,
+                Declaration {
+                    family: "spec-object".into(),
+                    symbol: None,
+                    value: AuthoringValue {
+                        kind: AuthoringValueKind::Table(object),
+                        span: span.clone(),
+                    },
+                },
+            ));
+            for (field, relation_type) in table(config_source, config_fields["relations"])? {
+                let Some(targets) = fields.get(field) else {
+                    continue;
+                };
+                let targets: Vec<&AuthoringValue> = match &targets.kind {
+                    AuthoringValueKind::Scalar(Value::String(_)) => vec![targets],
+                    AuthoringValueKind::Array(values) => values.iter().collect(),
+                    _ => {
+                        return Err(error(
+                            source,
+                            targets,
+                            "declaration relation target must be a string or array of strings",
+                        ));
+                    }
+                };
+                let mut seen = std::collections::BTreeSet::new();
+                for target in &targets {
+                    let target = text(source, target)?;
+                    if !seen.insert(target) {
+                        return Err(error(
+                            source,
+                            targets.first().copied().unwrap(),
+                            "duplicate declaration relation target",
+                        ));
+                    }
+                    let relation_id = stable_id("R", &[profile, id, field, target]);
+                    if let Some((_, first)) = resolver.ids.insert(
+                        relation_id.clone(),
+                        (
+                            K::SpecRelation,
+                            Location {
+                                path: source.path().into(),
+                                span: Some(span.clone()),
+                            },
+                        ),
+                    ) {
+                        let mut diagnostic = error(
+                            source,
+                            &candidate.value,
+                            format!("duplicate generated identifier {relation_id:?}"),
+                        );
+                        diagnostic.related.push(first);
+                        return Err(diagnostic);
+                    }
+                    resolver.declarations.push((
+                        r,
+                        Declaration {
+                            family: "spec-relation".into(),
+                            symbol: None,
+                            value: AuthoringValue {
+                                kind: AuthoringValueKind::Table(vec![
+                                    ("id".into(), string(&relation_id, span.clone())),
+                                    (
+                                        "type".into(),
+                                        string(text(config_source, relation_type)?, span.clone()),
+                                    ),
+                                    ("source".into(), string(id, span.clone())),
+                                    ("target".into(), string(target, span.clone())),
+                                    ("alternative_id".into(), string(&locator, span.clone())),
+                                ]),
+                                span: span.clone(),
+                            },
+                        },
+                    ));
+                }
+            }
+            first_compact.get_or_insert(r);
+            continue;
+        }
         let source = &resolver.sources[r];
         let fields = table(source, &candidate.value)?;
         let profile = if let Some(profile) = fields.get("profile") {
@@ -1037,11 +1281,20 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             r,
             Annotation {
                 profile,
-                target: text(
-                    source,
-                    required(source, &candidate.value, &fields, "target")?,
-                )?
-                .into(),
+                targets: match &required(source, &candidate.value, &fields, "target")?.kind {
+                    AuthoringValueKind::Scalar(Value::String(target)) => vec![target.to_string()],
+                    AuthoringValueKind::Array(values) => values
+                        .iter()
+                        .map(|value| text(source, value).map(str::to_owned))
+                        .collect::<Result<_, _>>()?,
+                    _ => {
+                        return Err(error(
+                            source,
+                            required(source, &candidate.value, &fields, "target")?,
+                            "annotation target must be a string or array of strings",
+                        ));
+                    }
+                },
                 item: text(source, required(source, &candidate.value, &fields, "item")?)?.into(),
                 symbolic,
                 span: candidate.value.span,
@@ -1072,29 +1325,40 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         })?;
         let ps = &resolver.sources[*pr];
         let fields = table(ps, config)?;
-        let target = if annotation.symbolic {
-            symbols
-                .get(&annotation.target)
-                .ok_or_else(|| {
-                    error(
-                        source,
-                        &at,
-                        format!("missing requirement symbol {:?}", annotation.target),
-                    )
-                })?
-                .as_str()
-        } else {
-            &annotation.target
-        };
-        if !declared_objects.contains(target) {
+        let mut targets = std::collections::BTreeSet::new();
+        for target in &annotation.targets {
+            let target = if annotation.symbolic {
+                symbols
+                    .get(target)
+                    .ok_or_else(|| {
+                        error(
+                            source,
+                            &at,
+                            format!("missing requirement symbol {target:?}"),
+                        )
+                    })?
+                    .as_str()
+            } else {
+                target.as_str()
+            };
+            if !targets.insert(target) {
+                return Err(error(source, &at, "duplicate annotation target"));
+            }
+        }
+        if targets.len() > 1 && !fields.contains_key("relation_type") {
             return Err(error(
                 source,
                 &at,
-                format!("annotation target {target:?} must name a declared SpecObject"),
+                "legacy annotation profiles accept only one target",
             ));
         }
         let evidence = format!("{}::{}", source.path().display(), annotation.item);
-        let id = stable_id("C", &[&annotation.profile, &evidence, target]);
+        // Preserve the established one-target identity while allowing one evidence
+        // object to relate to several targets.
+        let id = stable_id(
+            "C",
+            &[&annotation.profile, &evidence, targets.first().unwrap()],
+        );
         if resolver.ids.contains_key(&id) {
             return Err(error(
                 source,
@@ -1102,128 +1366,139 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 format!("duplicate generated identifier {id:?}"),
             ));
         }
-        let mut values = Vec::new();
-        if let Some(configured) = fields.get("values") {
-            for (key, value) in table(ps, configured)? {
-                resolver
-                    .origins
-                    .insert((id.clone(), format!("values.{key}")), (*pr, value.clone()));
-                let mut value = value.clone();
-                value.span = annotation.span.clone();
-                values.push((key.to_owned(), value));
-            }
-        }
-        for (field, content) in [("target", target), ("evidence", evidence.as_str())] {
-            if let Some(key) = fields.get(field) {
-                values.push((
-                    text(ps, key)?.into(),
-                    string(content, annotation.span.clone()),
-                ));
-            }
-        }
         let locator = source_locator(source, annotation.span.clone())?;
-        resolver
-            .origins
-            .insert((id.clone(), "type".into()), (*pr, fields["type"].clone()));
-        let value = AuthoringValue {
-            span: annotation.span.clone(),
-            kind: AuthoringValueKind::Table(vec![
-                ("id".into(), string(&id, annotation.span.clone())),
-                (
-                    "alternative_id".into(),
-                    string(&locator, annotation.span.clone()),
-                ),
-                (
-                    "type".into(),
-                    string(text(ps, fields["type"])?, annotation.span.clone()),
-                ),
-                (
-                    "values".into(),
-                    AuthoringValue {
-                        kind: AuthoringValueKind::Table(values),
-                        span: annotation.span.clone(),
-                    },
-                ),
-            ]),
-        };
-        resolver.ids.insert(
-            id.clone(),
-            (
-                K::SpecObject,
-                Location {
-                    path: source.path().into(),
-                    span: Some(annotation.span.clone()),
-                },
-            ),
-        );
-        resolver.declarations.push((
-            r,
-            Declaration {
-                family: "spec-object".into(),
-                value,
-                symbol: None,
-            },
-        ));
-        if let Some(relation_type) = fields.get("relation_type") {
-            let relation_id = stable_id("R", &[&annotation.profile, &evidence, target]);
-            if resolver.ids.contains_key(&relation_id) {
+        for (target_index, target) in targets.into_iter().enumerate() {
+            if !declared_objects.contains(target) {
                 return Err(error(
                     source,
                     &at,
-                    format!("duplicate generated identifier {relation_id:?}"),
+                    format!("annotation target {target:?} must name a declared SpecObject"),
                 ));
             }
-            let mut entries = vec![
-                ("id".into(), string(&relation_id, annotation.span.clone())),
-                (
-                    "type".into(),
-                    string(text(ps, relation_type)?, annotation.span.clone()),
-                ),
-                ("source".into(), string(&id, annotation.span.clone())),
-                ("target".into(), string(target, annotation.span.clone())),
-                (
-                    "alternative_id".into(),
-                    string(locator, annotation.span.clone()),
-                ),
-            ];
-            resolver.origins.insert(
-                (relation_id.clone(), "type".into()),
-                (*pr, (*relation_type).clone()),
-            );
-            if let Some(values) = fields.get("relation_values") {
-                resolver.origins.insert(
-                    (relation_id.clone(), "values".into()),
-                    (*pr, (*values).clone()),
-                );
-                for (key, value) in table(ps, values)? {
-                    resolver.origins.insert(
-                        (relation_id.clone(), format!("values.{key}")),
-                        (*pr, value.clone()),
-                    );
+            if target_index == 0 {
+                let mut values = Vec::new();
+                if let Some(configured) = fields.get("values") {
+                    for (key, value) in table(ps, configured)? {
+                        resolver
+                            .origins
+                            .insert((id.clone(), format!("values.{key}")), (*pr, value.clone()));
+                        let mut value = value.clone();
+                        value.span = annotation.span.clone();
+                        values.push((key.to_owned(), value));
+                    }
                 }
-                entries.push(("values".into(), (*values).clone()));
+                for (field, content) in [("target", target), ("evidence", evidence.as_str())] {
+                    if let Some(key) = fields.get(field) {
+                        values.push((
+                            text(ps, key)?.into(),
+                            string(content, annotation.span.clone()),
+                        ));
+                    }
+                }
+                resolver
+                    .origins
+                    .insert((id.clone(), "type".into()), (*pr, fields["type"].clone()));
+                let value = AuthoringValue {
+                    span: annotation.span.clone(),
+                    kind: AuthoringValueKind::Table(vec![
+                        ("id".into(), string(&id, annotation.span.clone())),
+                        (
+                            "alternative_id".into(),
+                            string(&locator, annotation.span.clone()),
+                        ),
+                        (
+                            "type".into(),
+                            string(text(ps, fields["type"])?, annotation.span.clone()),
+                        ),
+                        (
+                            "values".into(),
+                            AuthoringValue {
+                                kind: AuthoringValueKind::Table(values),
+                                span: annotation.span.clone(),
+                            },
+                        ),
+                    ]),
+                };
+                resolver.ids.insert(
+                    id.clone(),
+                    (
+                        K::SpecObject,
+                        Location {
+                            path: source.path().into(),
+                            span: Some(annotation.span.clone()),
+                        },
+                    ),
+                );
+                resolver.declarations.push((
+                    r,
+                    Declaration {
+                        family: "spec-object".into(),
+                        value,
+                        symbol: None,
+                    },
+                ));
             }
-            resolver.ids.insert(
-                relation_id,
-                (
-                    K::SpecRelation,
-                    Location {
-                        path: source.path().into(),
-                        span: Some(annotation.span.clone()),
+            if let Some(relation_type) = fields.get("relation_type") {
+                let relation_id = stable_id("R", &[&annotation.profile, &evidence, target]);
+                if resolver.ids.contains_key(&relation_id) {
+                    return Err(error(
+                        source,
+                        &at,
+                        format!("duplicate generated identifier {relation_id:?}"),
+                    ));
+                }
+                let mut entries = vec![
+                    ("id".into(), string(&relation_id, annotation.span.clone())),
+                    (
+                        "type".into(),
+                        string(text(ps, relation_type)?, annotation.span.clone()),
+                    ),
+                    ("source".into(), string(&id, annotation.span.clone())),
+                    ("target".into(), string(target, annotation.span.clone())),
+                    (
+                        "alternative_id".into(),
+                        string(&locator, annotation.span.clone()),
+                    ),
+                ];
+                resolver.origins.insert(
+                    (relation_id.clone(), "type".into()),
+                    (*pr, (*relation_type).clone()),
+                );
+                if let Some(values) = fields.get("relation_values") {
+                    resolver.origins.insert(
+                        (relation_id.clone(), "values".into()),
+                        (*pr, (*values).clone()),
+                    );
+                    for (key, value) in table(ps, values)? {
+                        resolver.origins.insert(
+                            (relation_id.clone(), format!("values.{key}")),
+                            (*pr, value.clone()),
+                        );
+                    }
+                    entries.push(("values".into(), (*values).clone()));
+                }
+                resolver.ids.insert(
+                    relation_id,
+                    (
+                        K::SpecRelation,
+                        Location {
+                            path: source.path().into(),
+                            span: Some(annotation.span.clone()),
+                        },
+                    ),
+                );
+                resolver.declarations.push((
+                    r,
+                    Declaration {
+                        family: "spec-relation".into(),
+                        symbol: None,
+                        value: AuthoringValue {
+                            kind: AuthoringValueKind::Table(entries),
+                            span: annotation.span.clone(),
+                        },
                     },
-                ),
-            );
-            resolver.declarations.push((
-                r,
-                Declaration {
-                    family: "spec-relation".into(),
-                    symbol: None,
-                    value: AuthoringValue {
-                        kind: AuthoringValueKind::Table(entries),
-                        span: annotation.span,
-                    },
-                },
-            ));
+                ));
+            }
         }
     }
     let auto_header = first_compact.filter(|_| !resources.iter().any(ResourceStore::has_header));
@@ -1771,7 +2046,7 @@ mod tests {
         resources[0].authoring.declarations[0].symbol = Some("MY_REQ".into());
         resources[0].authoring.annotations.push(Annotation {
             profile: "implements".into(),
-            target: "MY_REQ".into(),
+            targets: vec!["MY_REQ".into()],
             symbolic: true,
             item: "module::function".into(),
             span: 5..7,
@@ -1862,11 +2137,11 @@ mod tests {
         resources[0].authoring.annotations.push(annotation);
         fails(resources, "duplicate generated identifier");
         let mut resources = annotated();
-        resources[0].authoring.annotations[0].target = "MISSING".into();
+        resources[0].authoring.annotations[0].targets = vec!["MISSING".into()];
         fails(resources, "missing requirement symbol");
         let mut resources = annotated();
         resources[0].authoring.annotations[0].symbolic = false;
-        resources[0].authoring.annotations[0].target = "DT".into();
+        resources[0].authoring.annotations[0].targets = vec!["DT".into()];
         fails(resources, "must name a declared SpecObject");
         let mut resources = annotated();
         resources[1].authoring.declarations[0].symbol = Some("MY_REQ".into());
@@ -2398,7 +2673,7 @@ mod tests {
             let mut resources = annotated();
             resources[0].authoring.annotations.push(Annotation {
                 profile: "implements".into(),
-                target: generated.clone(),
+                targets: vec![generated.clone()],
                 symbolic: false,
                 item: "other".into(),
                 span: 8..9,
@@ -2646,7 +2921,7 @@ mod tests {
         let mut extra = resource("annotation.rs", vec![config]);
         extra.authoring.annotations.push(Annotation {
             profile: "implements".into(),
-            target: "REQ".into(),
+            targets: vec!["REQ".into()],
             symbolic: false,
             item: "other".into(),
             span: 0..1,

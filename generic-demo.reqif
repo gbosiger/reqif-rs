@@ -1,0 +1,219 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<REQ-IF xmlns="http://www.omg.org/spec/ReqIF/20110401/reqif.xsd">
+  <THE-HEADER>
+    <REQ-IF-HEADER IDENTIFIER="DOC-COVERAGE-DEMO">
+      <CREATION-TIME>2026-09-08T00:00:00Z</CREATION-TIME>
+      <REQ-IF-TOOL-ID>cargo-reqif2</REQ-IF-TOOL-ID>
+      <REQ-IF-VERSION>1.0</REQ-IF-VERSION>
+      <SOURCE-TOOL-ID>cargo-reqif2</SOURCE-TOOL-ID>
+      <TITLE>Coverage demo</TITLE>
+    </REQ-IF-HEADER>
+  </THE-HEADER>
+  <CORE-CONTENT>
+    <REQ-IF-CONTENT>
+      <DATATYPES>
+        <DATATYPE-DEFINITION-STRING IDENTIFIER="DT-DEMO-TEXT" LAST-CHANGE="2026-09-08T00:00:00Z" MAX-LENGTH="4096">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/requirements.toml#L2:C13"/>
+          </ALTERNATIVE-ID>
+        </DATATYPE-DEFINITION-STRING>
+      </DATATYPES>
+      <SPEC-TYPES>
+        <SPEC-OBJECT-TYPE IDENTIFIER="TYPE-DEMO-REQUIREMENT" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/requirements.toml#L8:C5"/>
+          </ALTERNATIVE-ID>
+          <SPEC-ATTRIBUTES>
+            <ATTRIBUTE-DEFINITION-STRING IDENTIFIER="ATTR-DEMO-STATEMENT" LAST-CHANGE="2026-09-08T00:00:00Z">
+              <ALTERNATIVE-ID>
+                <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/requirements.toml#L4:C5"/>
+              </ALTERNATIVE-ID>
+              <TYPE>
+                <DATATYPE-DEFINITION-STRING-REF>DT-DEMO-TEXT</DATATYPE-DEFINITION-STRING-REF>
+              </TYPE>
+            </ATTRIBUTE-DEFINITION-STRING>
+          </SPEC-ATTRIBUTES>
+        </SPEC-OBJECT-TYPE>
+        <SPEC-OBJECT-TYPE IDENTIFIER="TYPE-DEMO-COVERAGE" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/requirements.toml#L9:C5"/>
+          </ALTERNATIVE-ID>
+          <SPEC-ATTRIBUTES>
+            <ATTRIBUTE-DEFINITION-STRING IDENTIFIER="ATTR-DEMO-KIND" LAST-CHANGE="2026-09-08T00:00:00Z">
+              <ALTERNATIVE-ID>
+                <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/requirements.toml#L5:C5"/>
+              </ALTERNATIVE-ID>
+              <TYPE>
+                <DATATYPE-DEFINITION-STRING-REF>DT-DEMO-TEXT</DATATYPE-DEFINITION-STRING-REF>
+              </TYPE>
+            </ATTRIBUTE-DEFINITION-STRING>
+          </SPEC-ATTRIBUTES>
+        </SPEC-OBJECT-TYPE>
+        <SPEC-RELATION-TYPE IDENTIFIER="TYPE-DEMO-IMPLEMENTS" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/requirements.toml#L12:C5"/>
+          </ALTERNATIVE-ID>
+        </SPEC-RELATION-TYPE>
+        <SPEC-RELATION-TYPE IDENTIFIER="TYPE-DEMO-TESTS" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/requirements.toml#L13:C5"/>
+          </ALTERNATIVE-ID>
+        </SPEC-RELATION-TYPE>
+        <SPEC-RELATION-TYPE IDENTIFIER="TYPE-DEMO-REFINES" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/requirements.toml#L14:C5"/>
+          </ALTERNATIVE-ID>
+        </SPEC-RELATION-TYPE>
+      </SPEC-TYPES>
+      <SPEC-OBJECTS>
+        <SPEC-OBJECT IDENTIFIER="SWS-DEMO-USER-ADD" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/src/lib.rs#L5:C1"/>
+          </ALTERNATIVE-ID>
+          <VALUES>
+            <ATTRIBUTE-VALUE-STRING THE-VALUE="The crate shall provide users with addition of two u32 operands.">
+              <DEFINITION>
+                <ATTRIBUTE-DEFINITION-STRING-REF>ATTR-DEMO-STATEMENT</ATTRIBUTE-DEFINITION-STRING-REF>
+              </DEFINITION>
+            </ATTRIBUTE-VALUE-STRING>
+          </VALUES>
+          <TYPE>
+            <SPEC-OBJECT-TYPE-REF>TYPE-DEMO-REQUIREMENT</SPEC-OBJECT-TYPE-REF>
+          </TYPE>
+        </SPEC-OBJECT>
+        <SPEC-OBJECT IDENTIFIER="SWRS-DEMO-ADD" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/src/lib.rs#L14:C5"/>
+          </ALTERNATIVE-ID>
+          <VALUES>
+            <ATTRIBUTE-VALUE-STRING THE-VALUE="Adder shall return the sum of two u32 operands as a u64 without overflow.">
+              <DEFINITION>
+                <ATTRIBUTE-DEFINITION-STRING-REF>ATTR-DEMO-STATEMENT</ATTRIBUTE-DEFINITION-STRING-REF>
+              </DEFINITION>
+            </ATTRIBUTE-VALUE-STRING>
+          </VALUES>
+          <TYPE>
+            <SPEC-OBJECT-TYPE-REF>TYPE-DEMO-REQUIREMENT</SPEC-OBJECT-TYPE-REF>
+          </TYPE>
+        </SPEC-OBJECT>
+        <SPEC-OBJECT IDENTIFIER="SWRS-DEMO-RETURN" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/src/lib.rs#L22:C9"/>
+          </ALTERNATIVE-ID>
+          <VALUES>
+            <ATTRIBUTE-VALUE-STRING THE-VALUE="Adder shall preserve the full u32 addition result in its u64 return value.">
+              <DEFINITION>
+                <ATTRIBUTE-DEFINITION-STRING-REF>ATTR-DEMO-STATEMENT</ATTRIBUTE-DEFINITION-STRING-REF>
+              </DEFINITION>
+            </ATTRIBUTE-VALUE-STRING>
+          </VALUES>
+          <TYPE>
+            <SPEC-OBJECT-TYPE-REF>TYPE-DEMO-REQUIREMENT</SPEC-OBJECT-TYPE-REF>
+          </TYPE>
+        </SPEC-OBJECT>
+        <SPEC-OBJECT IDENTIFIER="C_418312e0-c9fd-50db-90d4-e17356704933" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/src/lib.rs#L29:C9"/>
+          </ALTERNATIVE-ID>
+          <VALUES>
+            <ATTRIBUTE-VALUE-STRING THE-VALUE="implementation">
+              <DEFINITION>
+                <ATTRIBUTE-DEFINITION-STRING-REF>ATTR-DEMO-KIND</ATTRIBUTE-DEFINITION-STRING-REF>
+              </DEFINITION>
+            </ATTRIBUTE-VALUE-STRING>
+          </VALUES>
+          <TYPE>
+            <SPEC-OBJECT-TYPE-REF>TYPE-DEMO-COVERAGE</SPEC-OBJECT-TYPE-REF>
+          </TYPE>
+        </SPEC-OBJECT>
+        <SPEC-OBJECT IDENTIFIER="C_99d0fa93-ad9a-50d2-bfe4-8be6193dff53" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/src/lib.rs#L36:C5"/>
+          </ALTERNATIVE-ID>
+          <VALUES>
+            <ATTRIBUTE-VALUE-STRING THE-VALUE="test">
+              <DEFINITION>
+                <ATTRIBUTE-DEFINITION-STRING-REF>ATTR-DEMO-KIND</ATTRIBUTE-DEFINITION-STRING-REF>
+              </DEFINITION>
+            </ATTRIBUTE-VALUE-STRING>
+          </VALUES>
+          <TYPE>
+            <SPEC-OBJECT-TYPE-REF>TYPE-DEMO-COVERAGE</SPEC-OBJECT-TYPE-REF>
+          </TYPE>
+        </SPEC-OBJECT>
+      </SPEC-OBJECTS>
+      <SPEC-RELATIONS>
+        <SPEC-RELATION IDENTIFIER="R_e076ae75-f9fb-5792-af8f-96cdf567d8ff" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/src/lib.rs#L14:C5"/>
+          </ALTERNATIVE-ID>
+          <TYPE>
+            <SPEC-RELATION-TYPE-REF>TYPE-DEMO-REFINES</SPEC-RELATION-TYPE-REF>
+          </TYPE>
+          <SOURCE>
+            <SPEC-OBJECT-REF>SWRS-DEMO-ADD</SPEC-OBJECT-REF>
+          </SOURCE>
+          <TARGET>
+            <SPEC-OBJECT-REF>SWS-DEMO-USER-ADD</SPEC-OBJECT-REF>
+          </TARGET>
+        </SPEC-RELATION>
+        <SPEC-RELATION IDENTIFIER="R_876b150b-35cd-5ca2-9ed5-0bb4c7bb7cb5" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/src/lib.rs#L22:C9"/>
+          </ALTERNATIVE-ID>
+          <TYPE>
+            <SPEC-RELATION-TYPE-REF>TYPE-DEMO-REFINES</SPEC-RELATION-TYPE-REF>
+          </TYPE>
+          <SOURCE>
+            <SPEC-OBJECT-REF>SWRS-DEMO-RETURN</SPEC-OBJECT-REF>
+          </SOURCE>
+          <TARGET>
+            <SPEC-OBJECT-REF>SWS-DEMO-USER-ADD</SPEC-OBJECT-REF>
+          </TARGET>
+        </SPEC-RELATION>
+        <SPEC-RELATION IDENTIFIER="R_136e54ce-9e69-50b8-947f-2a9b44dc1f28" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/src/lib.rs#L29:C9"/>
+          </ALTERNATIVE-ID>
+          <TYPE>
+            <SPEC-RELATION-TYPE-REF>TYPE-DEMO-IMPLEMENTS</SPEC-RELATION-TYPE-REF>
+          </TYPE>
+          <SOURCE>
+            <SPEC-OBJECT-REF>C_418312e0-c9fd-50db-90d4-e17356704933</SPEC-OBJECT-REF>
+          </SOURCE>
+          <TARGET>
+            <SPEC-OBJECT-REF>SWRS-DEMO-ADD</SPEC-OBJECT-REF>
+          </TARGET>
+        </SPEC-RELATION>
+        <SPEC-RELATION IDENTIFIER="R_c60132d3-3a65-5dff-98ce-cb84f66dc010" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/src/lib.rs#L36:C5"/>
+          </ALTERNATIVE-ID>
+          <TYPE>
+            <SPEC-RELATION-TYPE-REF>TYPE-DEMO-TESTS</SPEC-RELATION-TYPE-REF>
+          </TYPE>
+          <SOURCE>
+            <SPEC-OBJECT-REF>C_99d0fa93-ad9a-50d2-bfe4-8be6193dff53</SPEC-OBJECT-REF>
+          </SOURCE>
+          <TARGET>
+            <SPEC-OBJECT-REF>SWRS-DEMO-ADD</SPEC-OBJECT-REF>
+          </TARGET>
+        </SPEC-RELATION>
+        <SPEC-RELATION IDENTIFIER="R_1f9355c4-fbb0-502f-9cd8-030556197caa" LAST-CHANGE="2026-09-08T00:00:00Z">
+          <ALTERNATIVE-ID>
+            <ALTERNATIVE-ID IDENTIFIER="reqif-source:examples/coverage-demo/src/lib.rs#L36:C5"/>
+          </ALTERNATIVE-ID>
+          <TYPE>
+            <SPEC-RELATION-TYPE-REF>TYPE-DEMO-TESTS</SPEC-RELATION-TYPE-REF>
+          </TYPE>
+          <SOURCE>
+            <SPEC-OBJECT-REF>C_99d0fa93-ad9a-50d2-bfe4-8be6193dff53</SPEC-OBJECT-REF>
+          </SOURCE>
+          <TARGET>
+            <SPEC-OBJECT-REF>SWRS-DEMO-RETURN</SPEC-OBJECT-REF>
+          </TARGET>
+        </SPEC-RELATION>
+      </SPEC-RELATIONS>
+    </REQ-IF-CONTENT>
+  </CORE-CONTENT>
+</REQ-IF>

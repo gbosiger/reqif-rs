@@ -30,11 +30,18 @@ pub fn reqif_spec(args: TokenStream, item: TokenStream) -> TokenStream {
     declaration(args, item)
 }
 
-/// Declares a SpecObject and appends a ReqIF details card to its Rustdoc.
-/// This is the primary public spelling; [`reqif_spec`] remains compatible.
+/// Declares a generic ReqIF SpecObject and appends a concise ID reference to its Rustdoc.
+/// This is the primary public spelling. [`spec`] is a compatibility alias and
+/// [`reqif_spec`] is the older plain syntax-only alias.
+#[proc_macro_attribute]
+pub fn spec_object(args: TokenStream, item: TokenStream) -> TokenStream {
+    documented_declaration(args, item, "spec")
+}
+
+/// Compatibility alias for [`spec_object`].
 #[proc_macro_attribute]
 pub fn spec(args: TokenStream, item: TokenStream) -> TokenStream {
-    documented_declaration(args, item, "spec")
+    spec_object(args, item)
 }
 
 /// Declares generic SpecRelation syntax; returns the original item unchanged.
@@ -55,11 +62,18 @@ pub fn reqif_relation(args: TokenStream, item: TokenStream) -> TokenStream {
     declaration(args, item)
 }
 
-/// Declares a SpecRelation and appends a ReqIF details card to its Rustdoc.
-/// This is the primary public spelling; [`reqif_relation`] remains compatible.
+/// Declares a generic ReqIF SpecRelation and appends a concise ID reference to its Rustdoc.
+/// This is the primary public spelling. [`relation`] is a compatibility alias and
+/// [`reqif_relation`] is the older plain syntax-only alias.
+#[proc_macro_attribute]
+pub fn spec_relation(args: TokenStream, item: TokenStream) -> TokenStream {
+    documented_declaration(args, item, "relation")
+}
+
+/// Compatibility alias for [`spec_relation`].
 #[proc_macro_attribute]
 pub fn relation(args: TokenStream, item: TokenStream) -> TokenStream {
-    documented_declaration(args, item, "relation")
+    spec_relation(args, item)
 }
 
 fn declaration(args: TokenStream, item: TokenStream) -> TokenStream {
@@ -77,7 +91,7 @@ fn documented_declaration(args: TokenStream, item: TokenStream, family: &str) ->
         Ok(fields) => fields,
         Err(error) => return error.into_compile_error().into(),
     };
-    let doc = declaration_card(&fields, family);
+    let doc = declaration_reference(&fields, family);
     let doc_attr: syn::Attribute = syn::parse_quote!(#[doc = #doc]);
 
     if let Ok(mut item) = syn::parse::<syn::Item>(item.clone()) {
@@ -118,7 +132,7 @@ fn append_item_doc(item: &mut syn::Item, doc: syn::Attribute) {
     }
 }
 
-fn declaration_card(fields: &AttributeFields, family: &str) -> String {
+fn declaration_reference(fields: &AttributeFields, family: &str) -> String {
     let value = |key| {
         fields
             .0
@@ -127,50 +141,24 @@ fn declaration_card(fields: &AttributeFields, family: &str) -> String {
             .map(|field| format_value(&field.value))
     };
     let id = value("id").expect("validated id");
-    let label = if family == "spec" {
-        "ReqIF specification"
-    } else {
-        "ReqIF relation"
-    };
-    let section = if family == "spec" {
-        "Requirements"
-    } else {
-        "Relations"
-    };
-    let mut rows = Vec::new();
-    for field in &fields.0 {
-        if !matches!(field.key.as_str(), "id" | "alternative_id") {
-            table_rows(&mut rows, &field.key, &field.value);
+    if family == "spec" {
+        return format!("<p><strong>Requirement:</strong> <code>{id}</code></p>");
+    }
+    let source = value("source");
+    let target = value("target");
+    relation_reference(&id, source.as_deref(), target.as_deref())
+}
+
+fn relation_reference(id: &str, source: Option<&str>, target: Option<&str>) -> String {
+    let endpoints = match (source, target) {
+        (Some(source), Some(target)) => {
+            format!("; source <code>{source}</code>, target <code>{target}</code>")
         }
-    }
-    format!(
-        "<h3>{section}</h3><details><summary><strong>{label}</strong>: <code>{id}</code></summary><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody>{}</tbody></table></details>",
-        rows.join("")
-    )
-}
-
-fn table_row(key: &str, value: String) -> String {
-    format!(
-        "<tr><th scope=\"row\"><code>{}</code></th><td>{value}</td></tr>",
-        escape_html(key)
-    )
-}
-
-fn table_rows(rows: &mut Vec<String>, key: &str, value: &Value) {
-    if let ValueKind::Table(fields) = &value.kind {
-        for field in fields {
-            table_rows(rows, &format!("{key}.{}", field.key), &field.value);
-        }
-    } else {
-        rows.push(table_row(key, value_cell(value)));
-    }
-}
-
-fn value_cell(value: &Value) -> String {
-    match &value.kind {
-        ValueKind::String(_) => format_value(value),
-        _ => format!("<code>{}</code>", format_value(value)),
-    }
+        (Some(source), None) => format!("; source <code>{source}</code>"),
+        (None, Some(target)) => format!("; target <code>{target}</code>"),
+        (None, None) => String::new(),
+    };
+    format!("<p><strong>ReqIF relation:</strong> <code>{id}</code>{endpoints}</p>")
 }
 
 fn format_value(value: &Value) -> String {
@@ -387,19 +375,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generated_cards_escape_html_and_show_family_details() {
+    fn generated_references_escape_html_and_show_relation_endpoints() {
         let spec: AttributeFields = syn::parse_str(
             r#"id = "A<&>\"'", type = "SOT", long_name = "A <name>", values(text = "A & B")"#,
         )
         .unwrap();
         assert_eq!(
-            declaration_card(&spec, "spec"),
-            "<h3>Requirements</h3><details><summary><strong>ReqIF specification</strong>: <code>A&lt;&amp;&gt;&quot;&#39;</code></summary><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody><tr><th scope=\"row\"><code>type</code></th><td>SOT</td></tr><tr><th scope=\"row\"><code>long_name</code></th><td>A &lt;name&gt;</td></tr><tr><th scope=\"row\"><code>values.text</code></th><td>A &amp; B</td></tr></tbody></table></details>"
+            declaration_reference(&spec, "spec"),
+            "<p><strong>Requirement:</strong> <code>A&lt;&amp;&gt;&quot;&#39;</code></p>"
         );
         let relation: AttributeFields =
             syn::parse_str(r#"id = "R", type = "SRT", source = "A", target = "B""#).unwrap();
-        assert!(declaration_card(&relation, "relation").contains(
-            "<h3>Relations</h3><details><summary><strong>ReqIF relation</strong>: <code>R</code></summary><table><thead><tr><th>Field</th><th>Value</th></tr></thead><tbody><tr><th scope=\"row\"><code>type</code></th><td>SRT</td></tr><tr><th scope=\"row\"><code>source</code></th><td>A</td></tr><tr><th scope=\"row\"><code>target</code></th><td>B</td></tr>"
-        ));
+        assert_eq!(
+            declaration_reference(&relation, "relation"),
+            "<p><strong>ReqIF relation:</strong> <code>R</code>; source <code>A</code>, target <code>B</code></p>"
+        );
     }
 }

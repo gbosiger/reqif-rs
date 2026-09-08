@@ -1,43 +1,37 @@
 # Coverage Demo
 
-Generic attributes attach ReqIF declarations to existing application items. The
-primary `spec` and `relation` attributes also append a ReqIF details card to normal
-Rustdoc after the item's human prose.
-Compact TOML owns the project types and trace profiles; the project's small
-[`reqif-coverage-demo-macros`](macros/src/lib.rs) crate owns its `implements` and
-`tests` vocabulary. No requirement constants, generated application structs,
-embedded TOML, or manually encoded coverage strings are needed.
+Compact TOML owns the project types and mappings; the project's small
+[`reqif-coverage-demo-macros`](macros/src/lib.rs) crate owns its `specifies`,
+`implements`, and `tests` vocabulary. No requirement constants, generated
+application structs, embedded TOML, or ReqIF type names in Rust are needed.
 
 ```rust
-#[reqif_macros::spec(
-    id = "REQ-DEMO-USER-ADD",
-    type = "TYPE-DEMO-REQUIREMENT",
+#[specifies(
+    id = "SWS-DEMO-USER-ADD",
     values(text = "The crate shall provide users with addition of two u32 operands.")
 )]
-#[reqif_macros::relation(
-    id = "REL-DEMO-SWS-REFINES-USER",
-    type = "TYPE-DEMO-REFINES",
-    source = "SWS-DEMO-ADD",
-    target = "REQ-DEMO-USER-ADD"
-)]
 pub mod addition {
-    #[reqif_macros::spec(
-        id = "SWS-DEMO-ADD",
-        type = "TYPE-DEMO-REQUIREMENT",
-        values(text = "Adder shall return the sum of two u32 operands as a u64 without overflow.")
+    #[specifies(
+        id = "SWRS-DEMO-ADD",
+        values(text = "Adder shall return the sum of two u32 operands as a u64 without overflow."),
+        refines = "SWS-DEMO-USER-ADD"
     )]
     pub struct Adder;
 
     impl Adder {
-        #[reqif_coverage_demo_macros::implements("SWS-DEMO-ADD")]
+        #[specifies(
+            id = "SWRS-DEMO-RETURN",
+            values(text = "Adder shall preserve the full u32 addition result in its u64 return value."),
+            refines = "SWS-DEMO-USER-ADD"
+        )]
+        #[implements("SWRS-DEMO-ADD")]
         pub fn add(left: u32, right: u32) -> u64 {
             u64::from(left) + u64::from(right)
         }
     }
 
     #[cfg(test)]
-    #[test]
-    #[reqif_coverage_demo_macros::tests("SWS-DEMO-ADD")]
+    #[tests("SWRS-DEMO-ADD", "SWRS-DEMO-RETURN")]
     fn adds_without_overflow() {
         assert_eq!(Adder::add(u32::MAX, u32::MAX), 8_589_934_590);
     }
@@ -46,10 +40,10 @@ pub mod addition {
 pub use addition::Adder;
 ```
 
-Default Rustdoc shows the user requirement and refines relationship cards on the
-public `addition` module page, and the software requirement card on `Adder`'s
-page. The root re-export preserves the ergonomic `reqif_coverage_demo::Adder` API
-without acting as a synthetic requirement host.
+The root re-export preserves the ergonomic `reqif_coverage_demo::Adder` API without
+acting as a synthetic requirement host. `tests` adds Rust's `#[test]` attribute;
+one multi-target test annotation creates one evidence object and a typed relation
+to every listed requirement.
 
 ## Project Configuration
 
@@ -59,6 +53,12 @@ type owns `kind`. It also declares ordinary relation types
 `TYPE-DEMO-IMPLEMENTS`, `TYPE-DEMO-TESTS`, and `TYPE-DEMO-REFINES`.
 
 ```toml
+[reqif.declarations.specifies]
+macros = ["specifies", "reqif_coverage_demo_macros::specifies"]
+kind = "spec-object"
+object_type = "TYPE-DEMO-REQUIREMENT"
+relations = {refines = "TYPE-DEMO-REFINES"}
+
 [reqif.annotations.demo-implements]
 macros = ["implements", "reqif_coverage_demo_macros::implements"]
 type = "TYPE-DEMO-COVERAGE"
@@ -72,43 +72,36 @@ relation_type = "TYPE-DEMO-TESTS"
 values = {kind = "test"}
 ```
 
-Each project macro parses a single string literal and forwards the unchanged
-item with `#[reqif_macros::trace(profile = "demo-implements", target = "...")]`
-or the `demo-tests` profile. ReqIF type names live in TOML, not the macro code.
-The application depends directly on `reqif-macros` to resolve that emitted
-attribute; `reqif-core` is only a development dependency.
+The project macros validate only their local syntax and preserve their annotated
+items. The static collector matches their configured paths without expanding them;
+ReqIF type names and relationship mappings live in TOML, not macro code.
 
 The static collector does not expand procedural macros. The profile's `macros`
 list explicitly registers bare and qualified project attribute spellings. It
-does not resolve imports or aliases. Direct generic `reqif_spec`,
-`relation(id = "...", type = "...", source = "...", target = "...")`,
-and `trace(profile = "...", target = "...")` attributes are also available from
-`reqif_macros`. `spec` and `relation` validate syntax and add the documentation
-card; compatibility `reqif_spec` and `reqif_relation` return items unchanged. Requirement
+does not resolve imports or aliases. Generic declarations use
+`reqif_macros::spec_object(...)` and `reqif_macros::spec_relation(...)`; generic
+traces use `reqif_macros::trace(profile = "...", target = "...")`. Requirement
 types and implementation/test semantics are project-owned, not built-ins.
-There are no `spec_object` or `spec_relation` attribute aliases; TOML role keys
-are unchanged.
 
-Joining the standalone demo produces four `SpecObject`s and three `SpecRelation`s:
-the user and software requirements, two generated evidence objects, one explicit
-software-to-user refines relation, and one typed relation from each evidence object
-to the software requirement. Coverage objects store only their kind;
+Joining the standalone demo produces five `SpecObject`s and five `SpecRelation`s:
+three project requirements, two generated evidence objects, two configured refines
+relations, one implementation relation, and two test relations. Coverage objects store only their kind;
 resolved `Source` and `Target` associations carry the links, not string keys.
 Query types and associations rather than hard-coding generated identifiers.
-Standalone CLI loading reports two resources and 37 nodes, including source
+Standalone CLI loading reports two resources and 44 nodes, including source
 alternative IDs; workspace totals depend on the other configured resources.
 
-The collector/core automatically adds an `AlternativeId` to the direct
-requirements, explicit relation, and to both objects and relations generated by
-traces. Standalone TOML loading adds eight more, for fifteen locators total (eight
-TOML and seven Rust).
+The collector/core automatically adds an `AlternativeId` to configured project
+requirements and relations, and to generated evidence objects and relations.
+Standalone TOML loading adds eight more, for eighteen locators total (eight TOML
+and ten Rust).
 Each is a `reqif-source:<percent-encoded-path>#Lline:Ccolumn` locator at the actual
 original declaration span, with one-based lines and Unicode-character columns.
 Only URI-unreserved path bytes and `/` remain literal; an explicit alternative ID
 wins. With `cargo req`, metadata-discovered paths are workspace-relative and
 explicit paths under the current directory are current-directory-relative; other
 caller paths remain unchanged and are not portable across checkouts.
-XML export/import preserves all fifteen locators. The generated header has none;
+XML export/import preserves all eighteen locators. The generated header has none;
 root, content, and attribute-value nodes also receive none. Raw Rust TOML
 compatibility markers use emission only, without automatic locators, unlike
 standalone compact and legacy TOML loading.
@@ -146,16 +139,16 @@ From the workspace root:
 
 ```sh
 cargo test -p reqif-coverage-demo-macros -p reqif-coverage-demo
-cargo run -p cargo-req -- check
-cargo run -p cargo-req -- check --input examples/coverage-demo/requirements.toml --input examples/coverage-demo/src/lib.rs
+cargo run -p cargo-req -- --package reqif-coverage-demo check
 ```
 
-The last command isolates the demo. CLI `check` does not run custom policy or the
-addition test. The macro package tests that application items remain usable,
-including method signatures and test-evidence annotations without adding `#[test]`.
+The package's ordered files list loads `document.toml` first; its header remains
+ordinary ReqIF content. CLI `check` does not run custom policy or the addition test. The macro package tests
+that application items remain usable, including method signatures and test-evidence
+annotations that add `#[test]`.
 
-`[package.metadata.req]` enables scanning for the demo and explicitly lists its
-TOML. Discovery includes marker-free `tests/policy.rs`; the separate macro package
-does not opt into scanning. Scanning does not expand macros, resolve modules, or
-follow `include!`. `--manifest-path examples/coverage-demo/Cargo.toml` still selects
-workspace discovery, not isolation; explicit `--input` overrides discovery.
+`[package.metadata.req]` enables scanning for the demo and explicitly lists
+`document.toml` and `requirements.toml`. Discovery includes marker-free `tests/policy.rs`; the separate
+macro package does not opt into scanning. Scanning does not expand macros, resolve
+modules, or follow `include!`. `--package reqif-coverage-demo` selects this root;
+`--input` bypasses metadata discovery entirely.
