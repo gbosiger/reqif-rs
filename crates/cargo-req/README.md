@@ -85,7 +85,8 @@ rejected. Canonical output paths that alias an input,
 including symlinks, are rejected. This is not a crash-durability guarantee or
 protection against concurrent filesystem changes.
 
-The CLI's "requirement object(s)" includes coverage records, not just requirements.
+The CLI's "requirement object(s)" includes implementation/test records, not just
+requirements.
 `check` does not run project-specific policy or tests.
 
 Standalone compact and legacy TOML loading adds `AlternativeId` locators to every
@@ -100,8 +101,9 @@ workspace-relative; explicit `--input` paths below the current directory are
 current-directory-relative. Paths outside those roots remain unchanged, so
 locators are not guaranteed portable across checkouts.
 
-Generated `C_<uuid>`, `R_<uuid>`, and `H_<uuid>` identifiers are 38-character UUIDv5
-hashes, replacing experimental reversible hex IDs. See the
+Default generated `C_<uuid>`, `R_<uuid>`, and `H_<uuid>` identifiers are
+38-character UUIDv5 hashes; annotation profiles may configure a readable object
+`id_prefix`. See the
 [identity algorithm](../../README.md#source-locators) for fixed namespace/domain
 and length-delimited components. Trace IDs depend on caller source path, not line
 positions. Exported relation endpoints reference actual objects despite opaque IDs.

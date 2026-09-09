@@ -33,26 +33,20 @@ remain documented compatibility aliases. `reqif_spec` and `reqif_relation` are
 older plain syntax-only aliases without generated Rustdoc. `#[reqif:spec]` is not
 Rust attribute syntax and is unsupported; TOML role keys are unchanged.
 
-Fence declarations can remain hidden in rendered Rustdoc while a concise ID stays
-visible:
+Fence declarations use ordinary Rustdoc directly:
 
 ````rust
 /// Addition requirements.
-///
-/// <!-- ReqIF declaration used by static collection.
 /// ```reqif-spec
 /// id = "REQ-ADD"
 /// type = "SOT"
 /// values = { statement = "Add two operands." }
 /// ```
-/// -->
-///
-/// Requirement: `REQ-ADD`
 pub mod addition {}
 ````
 
-Rustdoc suppresses the HTML comment, while `reqif-rust` still reads the exact source
-fence. The visible ID line is ordinary documentation and stays under author control.
+`reqif-rust` reads the exact source fence without requiring another marker or
+documentation macro.
 
 All declaration attributes require exactly one string-literal `id`.
 Other fields are generic syntax, not a compile-time ReqIF schema. Native values

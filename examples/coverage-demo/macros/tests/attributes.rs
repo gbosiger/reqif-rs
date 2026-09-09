@@ -1,4 +1,4 @@
-use reqif_coverage_demo_macros::{implements, specifies};
+use reqif_coverage_demo_macros::implements;
 
 #[implements("REQ")]
 #[derive(Debug, PartialEq)]
@@ -11,7 +11,6 @@ impl Application {
     }
 }
 
-#[specifies(id = "REQ", values(text = "Requirement evidence."))]
 struct Requirement;
 
 #[reqif_coverage_demo_macros::tests("REQ", "OTHER")]

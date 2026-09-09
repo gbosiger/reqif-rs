@@ -9,9 +9,8 @@ relation. Both relation endpoints are direct declarations.
 the defaults, datatype,
 attribute definition, object type, and relation type. The package depends only on
 `reqif-macros`: it has no custom project macro crate and no `implements`, `tests`,
-or other project annotation vocabulary. Each fence sits inside a Rustdoc HTML
-comment, so rendered item documentation shows only the concise ID line after it.
-Static collection still reads the original source fences.
+or other project annotation vocabulary. Static collection reads the source fences
+directly without another marker or documentation macro.
 
 From the workspace root, validate this standalone document by selecting its package
 root:

@@ -251,10 +251,7 @@ method declares that item. Its body uses TOML fields (`id = "REQ-001"`, `type = 
 `values = { text = "..." }`); relation fences also use `source` and `target`.
 Ignore other fences and docs, fields, trait methods, and opaque macro templates.
 Do not combine a documentation fence with `reqif_spec` or `reqif_relation` on one item.
-ReqIF fences may sit inside Rustdoc HTML comments: static collection still sees the
-source fence while rendered documentation hides it. Add concise declaration and
-endpoint IDs as ordinary documentation after the comment when readers need a lookup
-key; no documentation aggregation macro or generated requirements module is used.
+No documentation aggregation macro or generated requirements module is used.
 
 Traces use `#[reqif_macros::trace(profile = "implementation", target = "REQ-001")]`.
 With a declared `SOT-COVERAGE` owning string key `kind` and declared relation type
@@ -277,6 +274,9 @@ object string keys for target ID and source-path/item evidence; without
 `relation_type`, both keys are required and only an object is generated. Validate
 even unused profiles. Unknown fields, wrong types/keys/values, and duplicate macro
 registrations fail. Generated annotation objects cannot become annotation targets.
+Optional `id_prefix` derives the generated object ID from the prefix and final Rust
+item name, uppercasing the item while preserving underscores; omitted prefixes retain
+stable `C_<uuid>` IDs. Collisions fail.
 See root `README.md` for a complete usable shared-definition and trace example.
 
 The collector reserves bare `reqif_spec`, `reqif_relation`, and `trace`, and exact
@@ -325,7 +325,7 @@ provenance because extracted buffers lack original source lines. Raw Rust TOML
 compatibility markers/wrappers use emission only and receive no automatic locators;
 legacy `reqif!` declarations also receive none.
 
-Generated object `C_<uuid>`, relation `R_<uuid>`, and hierarchy `H_<uuid>` IDs are
+Default generated object `C_<uuid>`, relation `R_<uuid>`, and hierarchy `H_<uuid>` IDs are
 38-character UUIDv5-based identifiers, not huge reversible UTF-8 hex encodings.
 Hash the fixed `cargo-reqif2 generated identity` domain, prefix, and components
 with u64 big-endian UTF-8 byte lengths in the fixed UUID URL namespace. Trace
@@ -437,26 +437,17 @@ registrations are errors. Macro templates and unregistered opaque bodies are not
 scanned, macro expansion is not run, and modules and `include!` are not resolved.
 Collect all parsed `cfg` branches, including disabled branches and `#[cfg(test)]`.
 
-`examples/coverage-demo` uses documented `#[reqif_macros::spec(...)]` and
-`#[reqif_macros::relation(...)]` attributes on its public `addition` module, a
-software-level `spec` on `Adder`, and project
-`#[reqif_coverage_demo_macros::implements("SWS-DEMO-ADD")]` and
-`#[reqif_coverage_demo_macros::tests("SWS-DEMO-ADD")]` attributes.
-These proc macros live in `examples/coverage-demo/macros`, accept one string ID,
-and forward the unchanged item to generic `trace` with `demo-implements` or
-`demo-tests`. The project `tests` macro does not add `#[test]`. TOML registers
-both bare names and exact `reqif_coverage_demo_macros::` paths; no expansion or
-import resolution is used during collection. The macro package does not opt into
-source scanning. The demo has four objects, three typed relations, and seven source
-Rust locators: two requirements, one direct relation, and two generated object/relation
-pairs. Eight standalone TOML declaration locators bring the total to fifteen, at actual source
-spans; the generated header has none. Its
-standalone load generates a header without a fixture; the demo explicitly sets
-date defaults to `2026-09-08T00:00:00Z`. Query types and associations, not fixed
-generated IDs. `TYPE-DEMO-COVERAGE` owns only `kind`; relation `Source` and `Target`
-associations carry links. The custom policy in `tests/policy.rs` follows resolved
-relation `Type`, `Source`, and `Target`, requiring coverage-typed sources and
-requirement-typed targets. Other project object types can pass core but fail policy;
+`examples/coverage-demo` uses documented `reqif-spec` fences for three requirements
+and project `implements`/`tests` attributes for evidence. TOML maps them to distinct
+`TYPE-DEMO-IMPLEMENTATION` and `TYPE-DEMO-TEST` object types and typed relations.
+`id_prefix` produces `IMPL-FN-ADD` and `TST-ADDS_WITHOUT_OVERFLOW`; relations retain
+generated UUID IDs. The project `tests` macro adds `#[test]`. TOML registers both
+bare names and exact project macro paths; no expansion or import resolution is used.
+The demo has five objects, three typed relations, and fifteen source locators: seven
+from TOML and eight from Rust. The explicit header has none. The custom policy in
+`tests/policy.rs` follows resolved relation `Type`, `Source`, and `Target`, requiring
+the corresponding implementation/test source type and requirement-typed targets.
+Other project object types can pass core but fail policy;
 missing endpoint references fail core. Evidence proves neither execution nor
 requirement satisfaction. CLI `check` does not run
 the policy; run `cargo test -p reqif-coverage-demo` for it and the addition test.

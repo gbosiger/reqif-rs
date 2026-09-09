@@ -380,7 +380,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "reqif-macros",
- "reqif-syntax",
  "syn 2.0.119",
 ]
 

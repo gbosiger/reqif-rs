@@ -40,14 +40,15 @@ fn load(extra: &str) -> Result<Store, Vec<Diagnostic>> {
 fn coverage_policy(store: &Store) -> Vec<String> {
     let mut errors = Vec::new();
     for (_, relation) in store.of_kind(N::SpecRelation) {
-        if !["TYPE-DEMO-IMPLEMENTS", "TYPE-DEMO-TESTS"]
-            .iter()
-            .any(|kind| relation.reference(R::Type) == store.find(kind))
-        {
+        let expected_source = if relation.reference(R::Type) == store.find("TYPE-DEMO-IMPLEMENTS") {
+            "TYPE-DEMO-IMPLEMENTATION"
+        } else if relation.reference(R::Type) == store.find("TYPE-DEMO-TESTS") {
+            "TYPE-DEMO-TEST"
+        } else {
             continue;
-        }
+        };
         for (role, expected) in [
-            (R::Source, "TYPE-DEMO-COVERAGE"),
+            (R::Source, expected_source),
             (R::Target, "TYPE-DEMO-REQUIREMENT"),
         ] {
             let endpoint = store.node(relation.reference(role).unwrap()).unwrap();
@@ -65,9 +66,9 @@ fn coverage_policy(store: &Store) -> Vec<String> {
 fn assert_demo(store: &Store) {
     assert_eq!(store.of_kind(N::Header).count(), 1);
     assert_eq!(store.of_kind(N::SpecObject).count(), 5);
-    assert_eq!(store.of_kind(N::SpecRelation).count(), 5);
-    assert_eq!(store.nodes().count(), 44);
-    assert_eq!(store.of_kind(N::AlternativeId).count(), 18);
+    assert_eq!(store.of_kind(N::SpecRelation).count(), 3);
+    assert_eq!(store.nodes().count(), 36);
+    assert_eq!(store.of_kind(N::AlternativeId).count(), 15);
     let user_requirement_id = store.find("SWS-DEMO-USER-ADD").unwrap();
     let software_requirement_id = store.find("SWRS-DEMO-ADD").unwrap();
     let return_requirement_id = store.find("SWRS-DEMO-RETURN").unwrap();
@@ -136,12 +137,11 @@ fn assert_demo(store: &Store) {
     for (id, kind) in [
         ("DT-DEMO-TEXT", N::DatatypeDefinitionString),
         ("ATTR-DEMO-STATEMENT", N::AttributeDefinitionString),
-        ("ATTR-DEMO-KIND", N::AttributeDefinitionString),
         ("TYPE-DEMO-REQUIREMENT", N::SpecObjectType),
-        ("TYPE-DEMO-COVERAGE", N::SpecObjectType),
+        ("TYPE-DEMO-IMPLEMENTATION", N::SpecObjectType),
+        ("TYPE-DEMO-TEST", N::SpecObjectType),
         ("TYPE-DEMO-IMPLEMENTS", N::SpecRelationType),
         ("TYPE-DEMO-TESTS", N::SpecRelationType),
-        ("TYPE-DEMO-REFINES", N::SpecRelationType),
     ] {
         let node_id = store.find(id).unwrap();
         assert_eq!(store.node(node_id).unwrap().kind(), kind);
@@ -168,38 +168,28 @@ fn assert_demo(store: &Store) {
     }
     assert_eq!(
         alternative_id(user_requirement_id),
-        locator("#[specifies(", 0)
+        locator("```reqif-spec", 0)
     );
     assert_eq!(
         alternative_id(software_requirement_id),
-        locator("#[specifies(", 1)
+        locator("```reqif-spec", 1)
     );
     assert_eq!(
         alternative_id(return_requirement_id),
-        locator("#[specifies(", 2)
+        locator("```reqif-spec", 2)
     );
-    let refines_relations: Vec<_> = store
-        .of_kind(N::SpecRelation)
-        .filter(|(_, node)| node.reference(R::Type) == store.find("TYPE-DEMO-REFINES"))
-        .collect();
-    assert_eq!(refines_relations.len(), 2);
-    for (index, (relation_id, relation)) in refines_relations.iter().enumerate() {
-        assert_eq!(relation.reference(R::Target), Some(user_requirement_id));
-        assert_eq!(
-            alternative_id(*relation_id),
-            locator("#[specifies(", index + 1)
-        );
-    }
-    for (relation_type, kind, marker, targets) in [
+    for (relation_type, object_type, object_id, marker, targets) in [
         (
             "TYPE-DEMO-IMPLEMENTS",
-            "implementation",
+            "TYPE-DEMO-IMPLEMENTATION",
+            "IMPL-FN-ADD",
             "#[implements(\"",
             vec![software_requirement_id],
         ),
         (
             "TYPE-DEMO-TESTS",
-            "test",
+            "TYPE-DEMO-TEST",
+            "TST-ADDS_WITHOUT_OVERFLOW",
             "#[tests(\"",
             vec![software_requirement_id, return_requirement_id],
         ),
@@ -223,23 +213,17 @@ fn assert_demo(store: &Store) {
                 .all(|(_, relation)| relation.reference(R::Source) == Some(evidence_id))
         );
         let evidence = store.node(evidence_id).unwrap();
-        assert_eq!(
-            evidence.reference(R::Type),
-            store.find("TYPE-DEMO-COVERAGE")
-        );
-        let value = evidence
-            .children()
-            .iter()
-            .filter(|child| child.role == R::Values)
-            .filter_map(|child| store.node(child.node))
-            .find(|node| node.reference(R::Definition) == store.find("ATTR-DEMO-KIND"))
-            .unwrap();
-        assert_eq!(value.string(A::TheValue), Some(kind));
+        assert_eq!(evidence.reference(R::Type), store.find(object_type));
+        assert_eq!(evidence.string(A::Identifier), Some(object_id));
         for id in std::iter::once(evidence_id).chain(relations.iter().map(|(id, _)| *id)) {
             assert_eq!(alternative_id(id), locator(marker, 0));
             let identifier = store.node(id).unwrap().string(A::Identifier).unwrap();
+            if id == evidence_id {
+                assert_eq!(identifier, object_id);
+                continue;
+            }
             assert_eq!(identifier.len(), 38);
-            assert!(identifier.starts_with(if id == evidence_id { "C_" } else { "R_" }));
+            assert!(identifier.starts_with("R_"));
             let uuid = &identifier[2..];
             for (index, byte) in uuid.bytes().enumerate() {
                 if [8, 13, 18, 23].contains(&index) {
@@ -283,7 +267,7 @@ fn policy_rejects_wrong_project_endpoint_types() {
             "SWS-DEMO-USER-ADD",
             "SWRS-DEMO-ADD",
             "Source",
-            "TYPE-DEMO-COVERAGE",
+            "TYPE-DEMO-TEST",
         ),
         (
             "MANUAL-EVIDENCE",
@@ -293,7 +277,7 @@ fn policy_rejects_wrong_project_endpoint_types() {
         ),
     ] {
         let store = load(&format!(
-            "[reqif]\nspec-object = [{{id = 'MANUAL-EVIDENCE', type = 'TYPE-DEMO-COVERAGE', values = {{kind = 'test'}}}}]\n\
+            "[reqif]\nspec-object = [{{id = 'MANUAL-EVIDENCE', type = 'TYPE-DEMO-TEST'}}]\n\
              spec-relation = [{{id = 'MANUAL-REL', type = 'TYPE-DEMO-TESTS', source = '{source}', target = '{target}'}}]"
         )).unwrap();
         assert_eq!(

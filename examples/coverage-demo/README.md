@@ -1,29 +1,31 @@
 # Coverage Demo
 
-Compact TOML owns the project types and mappings; the project's small
-[`reqif-coverage-demo-macros`](macros/src/lib.rs) crate owns its `specifies`,
-`implements`, and `tests` vocabulary. No requirement constants, generated
-application structs, embedded TOML, or ReqIF type names in Rust are needed.
+Rustdoc fences declare requirements beside application items. Compact TOML owns
+the project types and trace mappings; the project's small
+[`reqif-coverage-demo-macros`](macros/src/lib.rs) crate owns only its `implements`
+and `tests` vocabulary. No requirement constants or generated application structs
+are needed.
 
 ```rust
-#[specifies(
-    id = "SWS-DEMO-USER-ADD",
-    values(text = "The crate shall provide users with addition of two u32 operands.")
-)]
+/// ```reqif-spec
+/// id = "SWS-DEMO-USER-ADD"
+/// type = "TYPE-DEMO-REQUIREMENT"
+/// values = { text = "The crate shall provide users with addition of two u32 operands." }
+/// ```
 pub mod addition {
-    #[specifies(
-        id = "SWRS-DEMO-ADD",
-        values(text = "Adder shall return the sum of two u32 operands as a u64 without overflow."),
-        refines = "SWS-DEMO-USER-ADD"
-    )]
+    /// ```reqif-spec
+    /// id = "SWRS-DEMO-ADD"
+    /// type = "TYPE-DEMO-REQUIREMENT"
+    /// values = { text = "Adder shall return the sum of two u32 operands as a u64 without overflow." }
+    /// ```
     pub struct Adder;
 
     impl Adder {
-        #[specifies(
-            id = "SWRS-DEMO-RETURN",
-            values(text = "Adder shall preserve the full u32 addition result in its u64 return value."),
-            refines = "SWS-DEMO-USER-ADD"
-        )]
+        /// ```reqif-spec
+        /// id = "SWRS-DEMO-RETURN"
+        /// type = "TYPE-DEMO-REQUIREMENT"
+        /// values = { text = "Adder shall preserve the full u32 addition result in its u64 return value." }
+        /// ```
         #[implements("SWRS-DEMO-ADD")]
         pub fn add(left: u32, right: u32) -> u64 {
             u64::from(left) + u64::from(right)
@@ -40,36 +42,29 @@ pub mod addition {
 pub use addition::Adder;
 ```
 
-The root re-export preserves the ergonomic `reqif_coverage_demo::Adder` API without
-acting as a synthetic requirement host. `tests` adds Rust's `#[test]` attribute;
-one multi-target test annotation creates one evidence object and a typed relation
-to every listed requirement.
+The root re-export preserves the ergonomic `reqif_coverage_demo::Adder` API.
+`implements` creates implementation object `IMPL-FN-ADD` and a typed relation to
+`SWRS-DEMO-ADD`. `tests` adds Rust's `#[test]`, creates test object
+`TST-ADDS_WITHOUT_OVERFLOW`, and creates a typed relation to each listed requirement.
 
 ## Project Configuration
 
-[`requirements.toml`](requirements.toml) declares a shared string datatype and
-two attribute definitions: the requirement type owns `text`, and the coverage
-type owns `kind`. It also declares ordinary relation types
-`TYPE-DEMO-IMPLEMENTS`, `TYPE-DEMO-TESTS`, and `TYPE-DEMO-REFINES`.
+[`requirements.toml`](requirements.toml) declares a requirement type owning `text`,
+separate implementation and test object types, and the implements/tests relation
+types.
 
 ```toml
-[reqif.declarations.specifies]
-macros = ["specifies", "reqif_coverage_demo_macros::specifies"]
-kind = "spec-object"
-object_type = "TYPE-DEMO-REQUIREMENT"
-relations = {refines = "TYPE-DEMO-REFINES"}
-
 [reqif.annotations.demo-implements]
 macros = ["implements", "reqif_coverage_demo_macros::implements"]
-type = "TYPE-DEMO-COVERAGE"
+type = "TYPE-DEMO-IMPLEMENTATION"
 relation_type = "TYPE-DEMO-IMPLEMENTS"
-values = {kind = "implementation"}
+id_prefix = "IMPL-FN"
 
 [reqif.annotations.demo-tests]
 macros = ["tests", "reqif_coverage_demo_macros::tests"]
-type = "TYPE-DEMO-COVERAGE"
+type = "TYPE-DEMO-TEST"
 relation_type = "TYPE-DEMO-TESTS"
-values = {kind = "test"}
+id_prefix = "TST"
 ```
 
 The project macros validate only their local syntax and preserve their annotated
@@ -83,37 +78,29 @@ does not resolve imports or aliases. Generic declarations use
 traces use `reqif_macros::trace(profile = "...", target = "...")`. Requirement
 types and implementation/test semantics are project-owned, not built-ins.
 
-Joining the standalone demo produces five `SpecObject`s and five `SpecRelation`s:
-three project requirements, two generated evidence objects, two configured refines
-relations, one implementation relation, and two test relations. Coverage objects store only their kind;
-resolved `Source` and `Target` associations carry the links, not string keys.
-Query types and associations rather than hard-coding generated identifiers.
-Standalone CLI loading reports two resources and 44 nodes, including source
-alternative IDs; workspace totals depend on the other configured resources.
+Joining the demo produces five `SpecObject`s and three `SpecRelation`s: three
+documented requirements, one implementation object, one test object, one
+implementation relation, and two test relations. Resolved `Source` and `Target`
+associations carry the links. Package loading reports four resources and 36 nodes.
 
 The collector/core automatically adds an `AlternativeId` to configured project
-requirements and relations, and to generated evidence objects and relations.
-Standalone TOML loading adds eight more, for eighteen locators total (eight TOML
-and ten Rust).
+requirements and to generated implementation/test objects and relations. The demo
+contains fifteen locators total (seven TOML and eight Rust).
 Each is a `reqif-source:<percent-encoded-path>#Lline:Ccolumn` locator at the actual
 original declaration span, with one-based lines and Unicode-character columns.
 Only URI-unreserved path bytes and `/` remain literal; an explicit alternative ID
 wins. With `cargo req`, metadata-discovered paths are workspace-relative and
 explicit paths under the current directory are current-directory-relative; other
 caller paths remain unchanged and are not portable across checkouts.
-XML export/import preserves all eighteen locators. The generated header has none;
+XML export/import preserves all fifteen locators. The header has none;
 root, content, and attribute-value nodes also receive none. Raw Rust TOML
 compatibility markers use emission only, without automatic locators, unlike
 standalone compact and legacy TOML loading.
 Shared date defaults remain `2026-09-08T00:00:00Z`; standalone loading generates
 a header, while an explicit workspace header takes precedence.
 
-Generated evidence and relation IDs use `C_<uuid>` and `R_<uuid>` (38 characters),
-not huge reversible UTF-8 hex strings. The UUIDv5 length-delimited hashing uses
-the fixed URL namespace and `cargo-reqif2 generated identity` domain, as described
-in the [root README](../../README.md#source-locators); hierarchy IDs use `H_<uuid>`.
-Previously exported experimental IDs change. Trace identity remains dependent on
-caller source path/item, profile, and target, but not line or column.
+`id_prefix` derives readable object IDs from the final Rust item name, uppercasing
+it while preserving underscores. Generated relation IDs remain `R_<uuid>` values.
 Opaque exported `SOURCE`/`TARGET` references still name actual object identifiers
 and are validated links. Repeated XML `ALTERNATIVE-ID` tags are the standard
 association wrapper containing its same-named record, not duplicate IDs on an owner.
@@ -121,14 +108,14 @@ association wrapper containing its same-named record, not duplicate IDs on an ow
 ## Validation Boundary
 
 Compilation checks syntax, not the ReqIF model, profile configuration, or
-requirement satisfaction. `#[tests]` does not add `#[test]`. The collector includes
+requirement satisfaction. `#[tests]` adds `#[test]`. The collector includes
 all parsed `cfg` branches, including disabled tests, without executing them.
 Loading and `Store::join` resolve types, keys, profiles, and endpoint references.
 
 [`tests/policy.rs`](tests/policy.rs) follows resolved relation `Type`, `Source`,
-and `Target` associations. Project policy requires coverage-typed sources and
-requirement-typed targets; the refines relation is deliberately outside that
-coverage policy. Core accepts other SpecObject project types, so the
+and `Target` associations. Project policy requires the corresponding implementation
+or test source type and requirement-typed targets. Core accepts other SpecObject
+project types, so the
 negative policy tests manually author such relations. Missing target references
 instead fail core validation. Recorded evidence proves neither test execution
 nor satisfaction. Tests also verify actual attribute locations and XML round-trip.

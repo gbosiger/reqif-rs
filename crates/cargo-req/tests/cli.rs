@@ -645,13 +645,6 @@ fn checks_and_exports_this_workspace_corpus() {
     assert!(store.find("REQ-RUST-SOURCE").is_none());
     assert!(store.find("SWS-DEMO-USER-ADD").is_some());
     assert!(store.find("SWRS-DEMO-ADD").is_some());
-    let coverage_type = store.find("TYPE-DEMO-COVERAGE").unwrap();
-    let coverage: Vec<_> = store
-        .of_kind(reqif_core::model::kinds::ReqIfNodeKind::SpecObject)
-        .filter(|(_, node)| {
-            node.reference(reqif_core::model::kinds::ReqIfAssociationRole::Type)
-                == Some(coverage_type)
-        })
-        .collect();
-    assert_eq!(coverage.len(), 2);
+    assert!(store.find("IMPL-FN-ADD").is_some());
+    assert!(store.find("TST-ADDS_WITHOUT_OVERFLOW").is_some());
 }

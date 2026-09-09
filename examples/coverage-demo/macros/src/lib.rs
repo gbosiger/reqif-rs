@@ -2,17 +2,7 @@
 
 use proc_macro::TokenStream;
 use quote::quote;
-use reqif_syntax::AttributeFields;
 use syn::{LitStr, Token, parse::Parser, punctuated::Punctuated};
-
-/// Declares a project requirement without exposing its shared type in Rust.
-#[proc_macro_attribute]
-pub fn specifies(args: TokenStream, item: TokenStream) -> TokenStream {
-    match syn::parse::<AttributeFields>(args).and_then(|fields| fields.id().map(|_| ())) {
-        Ok(()) => item,
-        Err(error) => error.into_compile_error().into(),
-    }
-}
 
 /// Marks implementation evidence without changing the annotated item.
 ///

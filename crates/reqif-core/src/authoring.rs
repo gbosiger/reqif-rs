@@ -563,7 +563,7 @@ impl Resolver {
 }
 
 // Hash domain, prefix, and components with u64 big-endian UTF-8 byte lengths.
-// Source path/item evidence remains part of identity, but line positions do not.
+// Default UUID identity includes source path/item evidence, but not line positions.
 fn stable_id(prefix: &str, parts: &[&str]) -> String {
     let mut name = Vec::new();
     for part in ["cargo-reqif2 generated identity", prefix]
@@ -577,6 +577,20 @@ fn stable_id(prefix: &str, parts: &[&str]) -> String {
         "{prefix}_{}",
         uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, &name)
     )
+}
+
+fn item_id(prefix: &str, item: &str) -> Option<String> {
+    let name = item.rsplit("::").next().filter(|name| !name.is_empty())?;
+    let mut suffix = String::new();
+    for character in name.chars() {
+        if character.is_alphanumeric() || character == '_' {
+            suffix.extend(character.to_uppercase());
+        } else if !suffix.ends_with('-') {
+            suffix.push('-');
+        }
+    }
+    let suffix = suffix.trim_matches('-');
+    (!suffix.is_empty()).then(|| format!("{prefix}-{suffix}"))
 }
 
 /// Resolve compact syntax only after the complete resource batch is available.
@@ -863,6 +877,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                     | "macros"
                     | "relation_type"
                     | "relation_values"
+                    | "id_prefix"
             ) {
                 return Err(error(
                     source,
@@ -909,6 +924,16 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                     source,
                     value,
                     "annotation relation_type must name a SpecRelationType",
+                ));
+            }
+        }
+        if let Some(value) = fields.get("id_prefix") {
+            let prefix = text(source, value)?;
+            if prefix.is_empty() {
+                return Err(error(
+                    source,
+                    value,
+                    "annotation id_prefix must not be empty",
                 ));
             }
         }
@@ -1355,10 +1380,20 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         let evidence = format!("{}::{}", source.path().display(), annotation.item);
         // Preserve the established one-target identity while allowing one evidence
         // object to relate to several targets.
-        let id = stable_id(
-            "C",
-            &[&annotation.profile, &evidence, targets.first().unwrap()],
-        );
+        let id = if let Some(prefix) = fields.get("id_prefix") {
+            item_id(text(ps, prefix)?, &annotation.item).ok_or_else(|| {
+                error(
+                    source,
+                    &at,
+                    "cannot derive annotation identifier from item name",
+                )
+            })?
+        } else {
+            stable_id(
+                "C",
+                &[&annotation.profile, &evidence, targets.first().unwrap()],
+            )
+        };
         if resolver.ids.contains_key(&id) {
             return Err(error(
                 source,
@@ -2785,6 +2820,15 @@ mod tests {
                 assert_eq!(uuid.get_variant(), uuid::Variant::RFC4122);
             }
         }
+        assert_eq!(
+            item_id("IMPL-FN", "addition::Adder::add"),
+            Some("IMPL-FN-ADD".into())
+        );
+        assert_eq!(
+            item_id("TST", "addition::adds_without_overflow"),
+            Some("TST-ADDS_WITHOUT_OVERFLOW".into())
+        );
+        assert_eq!(item_id("TST", ""), None);
     }
 
     #[test]

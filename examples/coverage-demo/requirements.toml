@@ -2,36 +2,29 @@
 datatype = [{id = "DT-DEMO-TEXT", kind = "string", max_length = 4096}]
 attribute-definition = [
     {id = "ATTR-DEMO-STATEMENT", key = "text", datatype = "DT-DEMO-TEXT"},
-    {id = "ATTR-DEMO-KIND", key = "kind", datatype = "DT-DEMO-TEXT"},
 ]
 spec-object-type = [
     {id = "TYPE-DEMO-REQUIREMENT", attributes = ["ATTR-DEMO-STATEMENT"]},
-    {id = "TYPE-DEMO-COVERAGE", attributes = ["ATTR-DEMO-KIND"]},
+    {id = "TYPE-DEMO-IMPLEMENTATION"},
+    {id = "TYPE-DEMO-TEST"},
 ]
 spec-relation-type = [
     {id = "TYPE-DEMO-IMPLEMENTS"},
     {id = "TYPE-DEMO-TESTS"},
-    {id = "TYPE-DEMO-REFINES"},
 ]
 
 [reqif.defaults]
 last_change = "2026-09-08T00:00:00Z"
 creation_time = "2026-09-08T00:00:00Z"
 
-[reqif.declarations.specifies]
-macros = ["specifies", "reqif_coverage_demo_macros::specifies"]
-kind = "spec-object"
-object_type = "TYPE-DEMO-REQUIREMENT"
-relations = {refines = "TYPE-DEMO-REFINES"}
-
 [reqif.annotations.demo-implements]
 macros = ["implements", "reqif_coverage_demo_macros::implements"]
-type = "TYPE-DEMO-COVERAGE"
+type = "TYPE-DEMO-IMPLEMENTATION"
 relation_type = "TYPE-DEMO-IMPLEMENTS"
-values = {kind = "implementation"}
+id_prefix = "IMPL-FN"
 
 [reqif.annotations.demo-tests]
 macros = ["tests", "reqif_coverage_demo_macros::tests"]
-type = "TYPE-DEMO-COVERAGE"
+type = "TYPE-DEMO-TEST"
 relation_type = "TYPE-DEMO-TESTS"
-values = {kind = "test"}
+id_prefix = "TST"

@@ -94,16 +94,13 @@ Their values use the
 `statement` and `verification` keys declared in the shared compact TOML.
 Compilation validates literal syntax; the source loader and join validate the
 authored document across resources.
-The coverage demo adds `requirements.toml`, `src/lib.rs`, and the marker-free
-`tests/policy.rs` through its package metadata and opt-in source scan. Its TOML
-defines project-owned requirement/coverage types and annotation profiles; its Rust
-source declares one requirement and generates two coverage objects and two typed
-relations from project annotations. The two tooling attributes add two source
-alternative-ID nodes; the demo adds twelve (seven TOML and five Rust). Standalone
-TOML loading also adds locators to the tooling requirements and shared declarations
-where the model supports `AlternativeId`, but not to the header.
-The workspace TOML supplies the single explicit header. Raw TOML markers remain
-supported for compatibility but are not used by the primary authoring examples.
+The coverage demo loads its document header and requirements TOML plus `src/lib.rs`
+and marker-free `tests/policy.rs` through opt-in source scanning. Rustdoc fences
+declare three requirements. Project `implements` and `tests` annotations generate
+separate typed implementation/test objects and three typed relations. The demo has
+fifteen source locators (seven TOML and eight Rust), with none on its explicit header.
+Raw TOML markers remain supported for compatibility but are not used by the primary
+authoring examples.
 
 The project integration test loads Rust objects before their TOML definitions,
 checks identical results with different worker counts, and runs a project policy
@@ -164,10 +161,8 @@ fn login() {}
 `reqif-relation` fences similarly declare `id`, `type`, `source`, and `target`.
 Only those exact fence tags are collected, with one fence per ordinary item or impl
 method; they cannot be combined with a direct `reqif_spec` or `reqif_relation` attribute.
-Put a fence inside a Rustdoc HTML comment to keep its declaration out of rendered
-prose, then add the relevant IDs as an ordinary final documentation line. Static
-collection still sees the source fence. See `examples/generic-demo` for the complete
-pattern.
+Static collection reads the source fence directly without another marker or
+documentation macro. See `examples/generic-demo` for the complete pattern.
 
 Depend on `reqif-macros` under that name. Generic attributes return the existing
 application item unchanged: no requirement constants, generated structs, runtime
@@ -259,8 +254,9 @@ Library callers control locator paths through their loaded source names. For
 `cargo req` metadata discovery, paths below the workspace root are made
 workspace-relative; explicit `--input` paths below the current directory are
 made current-directory-relative. Paths outside those roots remain unchanged,
-so cross-checkout portability is not guaranteed. Generated object
-`C_<uuid>`, relation `R_<uuid>`, and hierarchy `H_<uuid>` IDs are 38 characters.
+so cross-checkout portability is not guaranteed. By default, generated object
+`C_<uuid>`, relation `R_<uuid>`, and hierarchy `H_<uuid>` IDs are 38 characters;
+annotation profiles may instead configure a readable object `id_prefix`.
 They use UUIDv5 with the fixed URL namespace, hashing length-delimited UTF-8
 components (u64 big-endian byte lengths), the `cargo-reqif2 generated identity`
 domain, and the prefix. Trace components are profile, source-path/item evidence,
@@ -578,23 +574,21 @@ For now a custom check is just a Rust function taking `&Store` and returning
 policy rejecting an otherwise valid document. This keeps domain validation
 separate from an organization's requirement-writing rules.
 
-The [coverage demo](examples/coverage-demo/README.md) uses documented
-`#[reqif_macros::spec(...)]` and `#[reqif_macros::relation(...)]` attributes on its
-public `addition` module, a software-level `spec` on `Adder`, plus project-owned
-`#[reqif_coverage_demo_macros::implements("SWS-DEMO-ADD")]` and
-`#[reqif_coverage_demo_macros::tests("SWS-DEMO-ADD")]`. Its document has four
-objects, three relations, and fifteen source locators (eight TOML declarations
-and seven Rust records), with none on the generated header. Coverage objects store
-`kind`; resolved relation `Source` and `Target` associations carry the links. Query
-types and associations, not generated IDs.
+The [coverage demo](examples/coverage-demo/README.md) uses documented `reqif-spec`
+fences for three requirements plus project-owned `implements` and `tests`
+annotations. Its document has five objects, three relations, and fifteen source
+locators (seven TOML and eight Rust), with none on the explicit header. Generated
+objects have distinct implementation/test types and readable IDs; resolved relation
+`Source` and `Target` associations carry the links.
 Neither these records nor their locators prove execution or satisfaction.
 
 `examples/coverage-demo/tests/policy.rs` loads the actual demo sources and joins
 them without a header fixture (compact defaults generate one). Its read-only
 policy follows relation `Type`, `Source`, and `Target` associations and requires
-coverage-typed sources and requirement-typed targets. Other SpecObject project
-types can pass core validation but fail this policy; missing endpoint references
-fail core validation. Annotation resolution requires a declared `SpecObject` target.
+the corresponding implementation/test source type and requirement-typed targets.
+Other SpecObject project types can pass core validation but fail this policy;
+missing endpoint references fail core validation. Annotation resolution requires a
+declared `SpecObject` target.
 CLI `check`
 does not run it; run `cargo test -p reqif-coverage-demo` for the policy tests and
 the actual addition test.

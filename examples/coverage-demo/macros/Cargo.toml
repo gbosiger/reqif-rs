@@ -10,7 +10,6 @@ proc-macro = true
 [dependencies]
 proc-macro2 = "1"
 quote = "1"
-reqif-syntax = { path = "../../../crates/reqif-syntax" }
 syn = "2"
 
 [dev-dependencies]
