@@ -1,0 +1,58 @@
+# cargo-reqif2
+
+## Requirements That Can Travel
+
+Requirements are often distributed across documents, issue trackers, specialist
+tools, and source code. Moving them between products or teams can lose structure:
+identifiers become plain text, relationships disappear, and custom fields need to
+be recreated by hand.
+
+The Requirements Interchange Format (ReqIF) is an OMG standard for exchanging
+structured requirements. A ReqIF document can describe more than requirement text.
+It can carry stable identifiers, custom datatypes and attributes, requirement
+types, hierarchy, and typed relationships between objects. This allows a team to
+model the information its process needs and exchange that model with another tool,
+product, supplier, or organization.
+
+ReqIF is an interchange format rather than a prescribed requirements methodology.
+Teams define the types and fields that fit their domain. For example, one project
+might define requirement attributes for status, priority, verification method, and
+owner, while another uses different fields. The exchanged document preserves those
+definitions together with their values and relationships.
+
+## What cargo-reqif2 Offers
+
+`cargo-reqif2` is an early ReqIF 1.2 toolchain for Rust projects. It lets projects:
+
+- Define custom requirement datatypes, attributes, object types, and relation types.
+- Author shared model configuration and requirements in human-friendly TOML.
+- Declare requirements and relations beside relevant Rust items using Rustdoc.
+- Map project-owned attributes, such as implementation or test markers, into typed
+  ReqIF objects and relations.
+- Combine resources from multiple workspace packages into one validated document.
+- Preserve source locations so exchanged records can be traced back to their
+  authored TOML or Rust declarations.
+- Import and export ReqIF XML for exchange across tools, products, and teams.
+- Query the validated model and apply project-specific policy separately from core
+  format validation.
+
+The toolchain loads a deliberately limited, validated ReqIF profile from compact or
+structural TOML, declarations in Rust documentation, and ReqIF XML. Compact TOML is
+the recommended shorthand for authoring; structural TOML mirrors ReqIF containment
+more directly. Both produce the same core model and use the same validation path.
+
+## Workspace Components
+
+The workspace contains four main layers:
+
+- `reqif-core` owns the schema, resource builder, validation, and read-only store.
+- `reqif-toml`, `reqif-rust`, and `reqif-xml` translate source formats into core data.
+- `cargo-req` discovers project resources, validates them, and exports ReqIF XML.
+- The generic and coverage demos exercise the supported authoring workflows.
+
+The project does not claim complete ReqIF or XSD conformance. Unsupported content
+is rejected rather than silently discarded.
+
+Start with [Getting Started](getting-started.md), then choose either
+[Compact TOML](authoring/compact-toml.md) or
+[Rust Declarations](authoring/rust.md).

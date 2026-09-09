@@ -1,0 +1,54 @@
+# Compact TOML
+
+Compact TOML removes ReqIF's structural boilerplate while preserving explicit IDs
+and relationships:
+
+```toml
+[reqif]
+datatype = [{id = "DT-TEXT", kind = "string", max_length = 4096}]
+attribute-definition = [{id = "AD-TEXT", key = "text", datatype = "DT-TEXT"}]
+spec-object-type = [{id = "SOT-REQ", attributes = ["AD-TEXT"]}]
+spec-relation-type = [{id = "SRT-REFINES"}]
+spec-object = [
+  {id = "REQ-A", type = "SOT-REQ", values = {text = "User requirement"}},
+  {id = "REQ-B", type = "SOT-REQ", values = {text = "Software requirement"}},
+]
+spec-relation = [{id = "REL-B-A", type = "SRT-REFINES", source = "REQ-B", target = "REQ-A"}]
+specification = [{id = "SPEC", children = ["REQ-A", "REQ-B"]}]
+```
+
+Arrays of tables such as `[[reqif.datatype]]` are equivalent. Every attribute
+definition has exactly one owning type through `attributes`; its `key` selects the
+corresponding entry in an object's `values` table.
+
+Unknown fields, keys, duplicate IDs, missing references, ambiguous ownership, and
+wrong native value families are errors.
+
+## Defaults
+
+```toml
+[reqif.defaults]
+last_change = "2026-09-08T00:00:00Z"
+creation_time = "2026-09-08T00:00:00Z"
+identifier = "DOC-PROJECT"
+title = "Project requirements"
+max_length = 4096
+```
+
+These are the only supported default keys. Without overrides, compact declarations
+use `1970-01-01T00:00:00Z`; generated headers use ID `DOC-REQIF`, title
+`Requirements`, ReqIF version `1.2`, and tool/source tool `cargo-reqif2`.
+
+Omitted integer bounds are `i64::MIN` and `i64::MAX`. Real bounds use finite `f64`
+extremes and default to accuracy 16. Numeric constraints belong on datatypes.
+
+## Structural TOML
+
+The TOML adapter also accepts a verbose structural representation of ReqIF
+containment. Nested tables express ownership; sibling declaration order never does.
+Structural input requires all model-required fields, including `last_change` and
+header `creation_time`, and compact defaults do not fill omissions.
+
+The large first TOML block in `AGENTS.md` is retained as a structural-authoring
+fixture. It includes unsupported families and omits required timestamps, so it is
+not an executable production document.

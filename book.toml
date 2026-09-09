@@ -1,0 +1,14 @@
+[book]
+title = "cargo-reqif2"
+description = "Authoring, validating, and exchanging ReqIF requirements with Rust"
+authors = ["cargo-reqif2 contributors"]
+language = "en"
+multilingual = false
+src = "book/src"
+
+[build]
+build-dir = "target/book"
+
+[output.html]
+git-repository-url = "https://github.com/gbosiger/reqif-rs"
+edit-url-template = "https://github.com/gbosiger/reqif-rs/edit/master/{path}"
