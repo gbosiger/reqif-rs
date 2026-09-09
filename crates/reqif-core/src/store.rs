@@ -973,6 +973,41 @@ impl Store {
         }
 
         for node in &arena {
+            if node.class == NodeClass::Concrete(Kind::DatatypeDefinitionEnumeration) {
+                let mut keys = BTreeMap::new();
+                for literal in node
+                    .children
+                    .iter()
+                    .filter(|child| child.role == Role::SpecifiedValues)
+                    .map(|child| &arena[child.node.0])
+                {
+                    let Some(properties) = literal
+                        .children
+                        .iter()
+                        .find(|child| child.role == Role::Properties)
+                        .map(|child| &arena[child.node.0])
+                    else {
+                        continue;
+                    };
+                    let Some(key) = properties
+                        .attributes
+                        .iter()
+                        .find(|attribute| attribute.kind == AttributeKind::Key)
+                    else {
+                        continue;
+                    };
+                    let Value::Integer(key_value) = &key.value else {
+                        continue;
+                    };
+                    if let Some(first) = keys.insert(*key_value, &key.location) {
+                        errors.push(related(
+                            &key.location,
+                            first,
+                            format!("duplicate enumeration key {key_value}"),
+                        ));
+                    }
+                }
+            }
             if node.class.base().is_a(Kind::SpecElementWithAttributes) {
                 let mut definitions: BTreeMap<&str, &Location> = BTreeMap::new();
                 for child in node.children.iter().filter(|c| c.role == Role::Values) {
@@ -1019,7 +1054,17 @@ impl Store {
                     ));
                 }
                 if let Some(datatype) = arena[definition.0].reference(Role::Type) {
-                    validate_value(node, &arena[datatype.0], &mut errors);
+                    if node.class == NodeClass::Concrete(Kind::AttributeValueEnumeration) {
+                        validate_enumeration_value(
+                            node,
+                            &arena[definition.0],
+                            datatype,
+                            &arena,
+                            &mut errors,
+                        );
+                    } else {
+                        validate_value(node, &arena[datatype.0], &mut errors);
+                    }
                 }
             }
             if node.class == NodeClass::Concrete(Kind::SpecHierarchy)
@@ -1117,14 +1162,19 @@ fn supported(kind: Kind) -> bool {
             | Kind::DatatypeDefinitionInteger
             | Kind::DatatypeDefinitionReal
             | Kind::DatatypeDefinitionDate
+            | Kind::DatatypeDefinitionEnumeration
+            | Kind::EnumValue
+            | Kind::EmbeddedValue
             | Kind::AttributeDefinitionBoolean
             | Kind::AttributeDefinitionInteger
             | Kind::AttributeDefinitionReal
             | Kind::AttributeDefinitionDate
+            | Kind::AttributeDefinitionEnumeration
             | Kind::AttributeValueBoolean
             | Kind::AttributeValueInteger
             | Kind::AttributeValueReal
             | Kind::AttributeValueDate
+            | Kind::AttributeValueEnumeration
             | Kind::SpecificationType
             | Kind::Specification
             | Kind::SpecHierarchy
@@ -1350,6 +1400,52 @@ fn validate_value<C>(node: &Node<C>, datatype: &Node<C>, errors: &mut Vec<Diagno
             &datatype.location,
             "value is outside datatype bounds",
         ));
+    }
+}
+
+fn validate_enumeration_value(
+    node: &Node<NodeClass>,
+    definition: &Node<NodeClass>,
+    datatype: NodeId,
+    arena: &[Node<NodeClass>],
+    errors: &mut Vec<Diagnostic>,
+) {
+    let selections: Vec<_> = node
+        .references
+        .iter()
+        .filter(|reference| reference.role == Role::Values)
+        .collect();
+    if definition.attribute(AttributeKind::MultiValued) == Some(&Value::Boolean(false))
+        && selections.len() > 1
+    {
+        errors.push(related(
+            &selections[1].location,
+            &definition.location,
+            "single-valued enumeration selects more than one value",
+        ));
+    }
+
+    let mut selected = BTreeMap::new();
+    for selection in selections {
+        if let Some(first) = selected.insert(selection.identifier.as_str(), &selection.location) {
+            errors.push(related(
+                &selection.location,
+                first,
+                format!("duplicate enumeration value {:?}", selection.identifier),
+            ));
+        }
+        if let Some(literal) = selection.resolved
+            && arena[literal.0].parent != Some(datatype)
+        {
+            errors.push(related(
+                &selection.location,
+                &arena[literal.0].location,
+                format!(
+                    "enumeration value {:?} does not belong to the definition's datatype",
+                    selection.identifier
+                ),
+            ));
+        }
     }
 }
 
@@ -1924,10 +2020,6 @@ mod tests {
                 .iter()
                 .any(|e| e.message.contains("MultiValued") && e.message.contains("Required"))
         );
-        assert!(errors.iter().any(|e| {
-            e.message
-                .contains("unsupported semantic family AttributeDefinitionEnumeration")
-        }));
     }
 
     #[test]
@@ -2016,7 +2108,7 @@ mod tests {
         );
         end(&mut b);
         let errors = errors(vec![finish(b)]);
-        assert_eq!(errors.len(), 2);
+        assert_eq!(errors.len(), 1);
         assert!(
             errors
                 .iter()

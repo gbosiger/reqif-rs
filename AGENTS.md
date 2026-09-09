@@ -261,9 +261,10 @@ values = {kind = "implementation"}
 
 `type` selects the generated ordinary object type. `relation_type` selects a
 generated typed relation with `Source` pointing to that object and `Target` to
-the declared target `SpecObject`. Optional `values` supplies object native scalars;
-optional `relation_values` supplies relation native scalars through owned keys and
-requires `relation_type`. Optional legacy `target` and `evidence` select distinct
+the declared target `SpecObject`. Optional `values` supplies object native values;
+optional `relation_values` supplies relation native values through owned keys and
+requires `relation_type`; enumeration values use arrays of literal IDs. Optional
+legacy `target` and `evidence` select distinct
 object string keys for target ID and source-path/item evidence; without
 `relation_type`, both keys are required and only an object is generated. Validate
 even unused profiles. Unknown fields, wrong types/keys/values, and duplicate macro
@@ -330,10 +331,13 @@ validation, not full XSD validation or an arbitrary XML/browser-sanitizer guaran
 Malformed/unsupported markup, foreign namespaces, DTDs, and processing instructions
 are rejected. A markup-looking string remains text for a string datatype.
 
-The validated profile includes primitive string/boolean/integer/real/date/XHTML
-datatypes and definitions/values, objects, specifications/hierarchy, relations,
-and their types, including relation-group types. Enumeration, relation-group
-instances, and tool-extension payloads remain unsupported.
+The validated profile includes all ReqIF datatype families:
+string/boolean/integer/real/date/XHTML/enumeration and their definitions/values,
+objects, specifications/hierarchy, relations, and their types, including
+relation-group types. Relation-group instances and tool-extension payloads remain
+unsupported. Enumeration literals require explicit `key` and `other_content` in
+compact input; keys are unique per datatype, and selections enforce membership,
+duplicates, and `multi_valued` for ordinary and default values.
 
 ## Model and Compatibility
 
@@ -382,10 +386,10 @@ and const `SchemaEdge` declarations check class/role compatibility, not the
 contents of user-authored documents. Identifier resolution, occurrence counts,
 datatype bounds, and other instance constraints still require runtime validation.
 Legacy structural input requires explicit `last_change` and header
-`creation_time` as RFC3339 strings. This larger draft omits timestamps and is not
-accepted by the production loader. Enumeration `other_content` defaults remain
-undecided. `reqif-xml` maps authored/model version `1.2` to XML header version `1.0`
-on export and back on import.
+`creation_time` as RFC3339 strings. This larger draft omits timestamps and the
+enumeration literal's required `properties`/`other_content`, so it is not accepted
+by the production loader. `reqif-xml` maps authored/model version `1.2` to XML
+header version `1.0` on export and back on import.
 
 `examples/coverage-demo` uses documented `reqif-spec` fences for three requirements
 and project `implements`/`tests` attributes for evidence. TOML maps them to distinct
@@ -407,10 +411,10 @@ See `examples/coverage-demo/README.md` for the example's loading boundary.
 `write(&Store, impl Write)`. Its namespace-aware XML frontend emits the same core
 events with original UTF-8 byte positions; DTDs are disabled. It is an adapter,
 not a second structural schema, and loading still requires `Store::join`.
-XML exchange supports the validated primitive/XHTML profile, specifications/hierarchy,
-relations, supported defaults, and alternative IDs, not full ReqIF. Enumeration,
-relation-group instances, and tool-extension payloads remain unsupported. XHTML
-normalization and conservative checks are not full XSD validation.
+XML exchange supports all validated datatype families including enumeration,
+specifications/hierarchy, relations, supported defaults, and alternative IDs, not
+full ReqIF. Relation-group instances and tool-extension payloads remain unsupported.
+XHTML normalization and conservative checks are not full XSD validation.
 The writer preflights supported nodes, attributes, associations,
 payloads, and XML 1.0 characters before emitting escaped UTF-8 XML. It does not
 flush, and I/O failures can leave partial output. Neither CLI command runs XSD

@@ -200,6 +200,132 @@ fn aliases_infer_native_value_types() {
     }
 }
 
+const ENUMERATION: &str = r#"
+[[reqif.datatype]]
+id = 'DT-STATUS'
+kind = 'enumeration'
+specified_values = [
+  {id = 'ENUM-DRAFT', key = 1, other_content = '', long_name = 'Draft'},
+  {id = 'ENUM-DONE', key = 2, other_content = '', long_name = 'Done'},
+]
+[[reqif.attribute-definition]]
+id = 'AD-STATUS'
+key = 'status'
+datatype = 'DT-STATUS'
+multi_valued = true
+[[reqif.spec-object-type]]
+id = 'TYPE'
+attributes = ['AD-STATUS']
+[[reqif.spec-object]]
+id = 'REQ'
+type = 'TYPE'
+[reqif.spec-object.values]
+status = ['ENUM-DRAFT', 'ENUM-DONE']
+"#;
+
+#[test]
+fn enumeration_literals_and_selections_are_resolved() {
+    let store = Store::join(vec![load(source("enumeration.toml", ENUMERATION)).unwrap()]).unwrap();
+    assert_eq!(store.of_kind(N::DatatypeDefinitionEnumeration).count(), 1);
+    assert_eq!(store.of_kind(N::AttributeDefinitionEnumeration).count(), 1);
+    assert_eq!(store.of_kind(N::EnumValue).count(), 2);
+    assert_eq!(store.of_kind(N::EmbeddedValue).count(), 2);
+
+    let datatype = store.find("DT-STATUS").unwrap();
+    for (id, key) in [("ENUM-DRAFT", 1), ("ENUM-DONE", 2)] {
+        let literal = store.node(store.find(id).unwrap()).unwrap();
+        assert_eq!(literal.parent(), Some(datatype));
+        let properties = store
+            .node(
+                literal
+                    .children()
+                    .iter()
+                    .find(|child| child.role == R::Properties)
+                    .unwrap()
+                    .node,
+            )
+            .unwrap();
+        assert_eq!(properties.attribute(A::Key), Some(&Value::Integer(key)));
+        assert_eq!(properties.string(A::OtherContent), Some(""));
+        assert!(
+            literal
+                .children()
+                .iter()
+                .any(|child| child.role == R::AlternativeId)
+        );
+    }
+
+    let (_, value) = store.of_kind(N::AttributeValueEnumeration).next().unwrap();
+    assert_eq!(value.reference(R::Definition), store.find("AD-STATUS"));
+    assert_eq!(
+        value
+            .references()
+            .iter()
+            .filter(|reference| reference.role == R::Values)
+            .map(|reference| reference.resolved)
+            .collect::<Vec<_>>(),
+        vec![store.find("ENUM-DRAFT"), store.find("ENUM-DONE")]
+    );
+}
+
+#[test]
+fn enumeration_constraints_are_validated() {
+    for (text, message) in [
+        (
+            ENUMERATION.replace("multi_valued = true", "multi_valued = false"),
+            "single-valued enumeration",
+        ),
+        (
+            ENUMERATION.replace(
+                "['ENUM-DRAFT', 'ENUM-DONE']",
+                "['ENUM-DRAFT', 'ENUM-DRAFT']",
+            ),
+            "duplicate enumeration value",
+        ),
+        (
+            ENUMERATION.replace("{id = 'ENUM-DONE', key = 2", "{id = 'ENUM-DONE', key = 1"),
+            "duplicate enumeration key",
+        ),
+        (
+            ENUMERATION.replace(
+                ", other_content = '', long_name = 'Draft'",
+                ", long_name = 'Draft'",
+            ),
+            "missing authoring field \"other_content\"",
+        ),
+        (
+            ENUMERATION.replace("multi_valued = true\n", ""),
+            "MultiValued",
+        ),
+    ] {
+        let errors = Store::join(vec![load(source("invalid-enum.toml", &text)).unwrap()])
+            .err()
+            .expect("invalid enumeration accepted");
+        assert!(
+            errors.iter().any(|error| error.message.contains(message)),
+            "{errors:?}"
+        );
+    }
+
+    let wrong_datatype = ENUMERATION.replace(
+        "[[reqif.attribute-definition]]",
+        "[[reqif.datatype]]\nid = 'DT-OTHER'\nkind = 'enumeration'\nspecified_values = [{id = 'ENUM-OTHER', key = 3, other_content = ''}]\n[[reqif.attribute-definition]]",
+    ).replace(
+        "['ENUM-DRAFT', 'ENUM-DONE']",
+        "['ENUM-OTHER']",
+    );
+    let errors = Store::join(vec![
+        load(source("wrong-enum.toml", &wrong_datatype)).unwrap(),
+    ])
+    .err()
+    .expect("foreign enumeration literal accepted");
+    assert!(errors.iter().any(|error| {
+        error
+            .message
+            .contains("does not belong to the definition's datatype")
+    }));
+}
+
 #[test]
 fn defaults_and_annotation_configuration_are_generic_tables() {
     let text = format!(
@@ -279,11 +405,6 @@ fn semantic_errors_are_deferred_with_original_spans() {
             TYPES.replace("key = 'title'", "key = 'title'\ntypo = true"),
             "unknown authoring field",
             "true",
-        ),
-        (
-            TYPES.replace("'string'", "'enumeration'"),
-            "unsupported authoring datatype",
-            "'enumeration'",
         ),
     ] {
         let resource = load(source("invalid.toml", &text)).unwrap();

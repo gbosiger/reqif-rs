@@ -444,6 +444,48 @@ object = 'OTHER'
 }
 
 #[test]
+fn structural_enumerations_join_with_owned_literals_and_values() {
+    let text = format!(
+        r#"{HEADER}
+[[reqif.content.datatypes.enumeration]]
+identifier = 'DT-STATUS'
+last_change = '2026-07-31T12:00:00Z'
+[[reqif.content.datatypes.enumeration.specified_values]]
+identifier = 'ENUM-DRAFT'
+last_change = '2026-07-31T12:00:00Z'
+[reqif.content.datatypes.enumeration.specified_values.properties]
+key = 1
+other_content = ''
+
+[[reqif.content.spec_types.spec_object_types]]
+identifier = 'TYPE'
+last_change = '2026-07-31T12:00:00Z'
+[[reqif.content.spec_types.spec_object_types.attributes]]
+identifier = 'AD-STATUS'
+last_change = '2026-07-31T12:00:00Z'
+datatype = 'DT-STATUS'
+multi_valued = false
+
+[[reqif.content.spec_objects]]
+identifier = 'REQ'
+last_change = '2026-07-31T12:00:00Z'
+type = 'TYPE'
+[[reqif.content.spec_objects.values.enumeration]]
+definition = 'AD-STATUS'
+values = ['ENUM-DRAFT']
+"#
+    );
+    let store = Store::join(vec![fragment("enumeration.toml", &text)]).unwrap();
+    assert_eq!(store.of_kind(N::DatatypeDefinitionEnumeration).count(), 1);
+    assert_eq!(store.of_kind(N::AttributeDefinitionEnumeration).count(), 1);
+    assert_eq!(store.of_kind(N::AttributeValueEnumeration).count(), 1);
+    let literal = store.node(store.find("ENUM-DRAFT").unwrap()).unwrap();
+    assert_eq!(literal.parent(), store.find("DT-STATUS"));
+    let (_, value) = store.of_kind(N::AttributeValueEnumeration).next().unwrap();
+    assert_eq!(value.reference(R::Values), store.find("ENUM-DRAFT"));
+}
+
+#[test]
 fn unknown_fields_are_rejected_at_every_level() {
     for text in [
         "typo = true\n[reqif]\n".into(),

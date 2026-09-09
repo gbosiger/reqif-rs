@@ -45,6 +45,91 @@ text = '<p xml:lang="en">A &amp; <strong>B</strong><br/>tail</p>'
     Store::join(vec![reqif_toml::load(source(toml)).unwrap()]).unwrap()
 }
 
+fn enumeration_document() -> Store {
+    let toml = r#"
+[[reqif.datatype]]
+id = 'DT-STATUS'
+kind = 'enumeration'
+specified_values = [
+  {id = 'ENUM-DRAFT', key = 1, other_content = '', long_name = 'Draft'},
+  {id = 'ENUM-DONE', key = 2, other_content = 'completed', long_name = 'Done'},
+]
+[[reqif.attribute-definition]]
+id = 'AD-STATUS'
+key = 'status'
+datatype = 'DT-STATUS'
+multi_valued = true
+[[reqif.spec-object-type]]
+id = 'TYPE'
+attributes = ['AD-STATUS']
+[[reqif.spec-object]]
+id = 'REQ'
+type = 'TYPE'
+[reqif.spec-object.values]
+status = ['ENUM-DRAFT', 'ENUM-DONE']
+"#;
+    Store::join(vec![reqif_toml::load(source(toml)).unwrap()]).unwrap()
+}
+
+#[test]
+fn enumerations_and_defaults_roundtrip() {
+    let first = enumeration_document();
+    let xml = output(&first);
+    for spelling in [
+        "DATATYPE-DEFINITION-ENUMERATION",
+        "ENUM-VALUE",
+        "EMBEDDED-VALUE",
+        "ATTRIBUTE-DEFINITION-ENUMERATION",
+        "ATTRIBUTE-VALUE-ENUMERATION",
+        "SPECIFIED-VALUES",
+        "PROPERTIES",
+        "MULTI-VALUED=\"true\"",
+        "KEY=\"2\"",
+        "OTHER-CONTENT=\"completed\"",
+        "<ENUM-VALUE-REF>ENUM-DONE</ENUM-VALUE-REF>",
+    ] {
+        assert!(xml.contains(spelling), "missing {spelling}");
+    }
+    let second = store(&xml);
+    assert_eq!(output(&second), xml);
+    assert_eq!(second.of_kind(N::EnumValue).count(), 2);
+    let (_, value) = second.of_kind(N::AttributeValueEnumeration).next().unwrap();
+    assert_eq!(
+        value
+            .references()
+            .iter()
+            .filter(|reference| reference.role == R::Values)
+            .count(),
+        2
+    );
+
+    let definition = xml.find("<ATTRIBUTE-DEFINITION-ENUMERATION ").unwrap();
+    let insert = definition + xml[definition..].find('>').unwrap() + 1;
+    let default = "\n            <DEFAULT-VALUE><ATTRIBUTE-VALUE-ENUMERATION><DEFINITION><ATTRIBUTE-DEFINITION-ENUMERATION-REF>AD-STATUS</ATTRIBUTE-DEFINITION-ENUMERATION-REF></DEFINITION><VALUES><ENUM-VALUE-REF>ENUM-DRAFT</ENUM-VALUE-REF></VALUES></ATTRIBUTE-VALUE-ENUMERATION></DEFAULT-VALUE>";
+    let with_default = format!("{}{default}{}", &xml[..insert], &xml[insert..]);
+    let default_store = store(&with_default);
+    assert_eq!(
+        default_store.of_kind(N::AttributeValueEnumeration).count(),
+        2
+    );
+    let exported = output(&default_store);
+    assert_eq!(output(&store(&exported)), exported);
+
+    let duplicate_default = with_default.replacen(
+        "<VALUES><ENUM-VALUE-REF>ENUM-DRAFT</ENUM-VALUE-REF></VALUES>",
+        "<VALUES><ENUM-VALUE-REF>ENUM-DRAFT</ENUM-VALUE-REF><ENUM-VALUE-REF>ENUM-DRAFT</ENUM-VALUE-REF></VALUES>",
+        1,
+    );
+    let errors = Store::join(vec![load(source(&duplicate_default)).unwrap()])
+        .err()
+        .expect("duplicate enumeration default accepted");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("duplicate enumeration value"))
+    );
+}
+
 #[test]
 fn compact_xhtml_roundtrips_as_payload_not_escaped_markup() {
     let first = xhtml_document();
@@ -186,7 +271,12 @@ fn roundtrip_and_resolved_references() {
 
 #[test]
 fn every_exported_reference_resolves_to_a_unique_declaration_of_the_correct_kind() {
-    for first in [store(&fixture()), primitive_document(), xhtml_document()] {
+    for first in [
+        store(&fixture()),
+        primitive_document(),
+        xhtml_document(),
+        enumeration_document(),
+    ] {
         let xml = output(&first);
         let document = roxmltree::Document::parse(&xml).unwrap();
         let references: Vec<_> = document

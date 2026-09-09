@@ -1,9 +1,9 @@
-//! ReqIF 1.2 XML exchange for the core's validated primitive and hierarchy profile.
+//! ReqIF 1.2 XML exchange for the core's validated datatype and hierarchy profile.
 //! XML's fixed header version `1.0` maps to model version `1.2`.
 //! Loading builds a resource; `Store::join` remains the semantic boundary.
 //! Relation endpoints resolve within the joined batch, not external documents.
 //! XHTML uses a conservative block vocabulary, not full XHTML schema validation.
-//! Enumeration, relation-group instances, and tool extensions are unsupported.
+//! Relation-group instances and tool extensions are unsupported.
 //! Reference tags must match a concrete subclass of the model association target.
 //! For abstract targets, core events do not retain that concrete XML tag for join
 //! to cross-check against the resolved node's subtype.
@@ -39,6 +39,12 @@ const NAMES: &[(N, &str)] = &[
     (N::DatatypeDefinitionInteger, "DATATYPE-DEFINITION-INTEGER"),
     (N::DatatypeDefinitionReal, "DATATYPE-DEFINITION-REAL"),
     (N::DatatypeDefinitionDate, "DATATYPE-DEFINITION-DATE"),
+    (
+        N::DatatypeDefinitionEnumeration,
+        "DATATYPE-DEFINITION-ENUMERATION",
+    ),
+    (N::EnumValue, "ENUM-VALUE"),
+    (N::EmbeddedValue, "EMBEDDED-VALUE"),
     (N::SpecObjectType, "SPEC-OBJECT-TYPE"),
     (N::SpecRelationType, "SPEC-RELATION-TYPE"),
     (N::SpecificationType, "SPECIFICATION-TYPE"),
@@ -54,6 +60,10 @@ const NAMES: &[(N, &str)] = &[
     ),
     (N::AttributeDefinitionReal, "ATTRIBUTE-DEFINITION-REAL"),
     (N::AttributeDefinitionDate, "ATTRIBUTE-DEFINITION-DATE"),
+    (
+        N::AttributeDefinitionEnumeration,
+        "ATTRIBUTE-DEFINITION-ENUMERATION",
+    ),
     (N::SpecObject, "SPEC-OBJECT"),
     (N::SpecRelation, "SPEC-RELATION"),
     (N::Specification, "SPECIFICATION"),
@@ -63,6 +73,7 @@ const NAMES: &[(N, &str)] = &[
     (N::AttributeValueInteger, "ATTRIBUTE-VALUE-INTEGER"),
     (N::AttributeValueReal, "ATTRIBUTE-VALUE-REAL"),
     (N::AttributeValueDate, "ATTRIBUTE-VALUE-DATE"),
+    (N::AttributeValueEnumeration, "ATTRIBUTE-VALUE-ENUMERATION"),
     (N::AlternativeId, "ALTERNATIVE-ID"),
 ];
 const ATTRS: &[(A, &str)] = &[
@@ -75,6 +86,9 @@ const ATTRS: &[(A, &str)] = &[
     (A::Min, "MIN"),
     (A::Max, "MAX"),
     (A::Accuracy, "ACCURACY"),
+    (A::MultiValued, "MULTI-VALUED"),
+    (A::Key, "KEY"),
+    (A::OtherContent, "OTHER-CONTENT"),
     (A::IsEditable, "IS-EDITABLE"),
     (A::IsSimplified, "IS-SIMPLIFIED"),
     (A::IsTableInternal, "IS-TABLE-INTERNAL"),
@@ -91,6 +105,8 @@ const ROLES: &[(R, &str)] = &[
     (R::Header, "THE-HEADER"),
     (R::Content, "CORE-CONTENT"),
     (R::Datatypes, "DATATYPES"),
+    (R::SpecifiedValues, "SPECIFIED-VALUES"),
+    (R::Properties, "PROPERTIES"),
     (R::SpecTypes, "SPEC-TYPES"),
     (R::SpecObjects, "SPEC-OBJECTS"),
     (R::SpecRelations, "SPEC-RELATIONS"),

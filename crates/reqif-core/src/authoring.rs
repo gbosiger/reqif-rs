@@ -175,6 +175,7 @@ fn family(source: &LoadedSource, declaration: &Declaration) -> Result<K, Diagnos
                 "integer" => K::DatatypeDefinitionInteger,
                 "real" => K::DatatypeDefinitionReal,
                 "date" => K::DatatypeDefinitionDate,
+                "enumeration" => K::DatatypeDefinitionEnumeration,
                 other => {
                     return Err(error(
                         source,
@@ -347,9 +348,117 @@ impl Resolver {
                 },
             )?;
             self.emit(builder, r, value, Event::EndNode)?;
+        } else if kind == K::AttributeValueEnumeration {
+            for entry in array(&self.sources[r], value)? {
+                self.emit(
+                    builder,
+                    r,
+                    entry,
+                    Event::Reference {
+                        role: R::Values,
+                        identifier: text(&self.sources[r], entry)?,
+                    },
+                )?;
+            }
         } else {
             self.attribute(builder, r, value, kind, A::TheValue)?;
         }
+        self.emit(builder, r, value, Event::EndNode)
+    }
+
+    fn enumeration_literal(
+        &self,
+        builder: &mut ResourceBuilder,
+        r: usize,
+        value: &AuthoringValue,
+    ) -> Result<(), Diagnostic> {
+        let source = &self.sources[r];
+        let fields = table(source, value)?;
+        let id = required(source, value, &fields, "id")?;
+        text(source, id)?;
+        let key = required(source, value, &fields, "key")?;
+        let other_content = required(source, value, &fields, "other_content")?;
+
+        self.emit(
+            builder,
+            r,
+            value,
+            Event::BeginNode {
+                class: NodeClass::Concrete(K::EnumValue),
+                role: Some(R::SpecifiedValues),
+            },
+        )?;
+        for (name, field) in &fields {
+            if *name == "id" {
+                self.attribute(builder, r, field, K::EnumValue, A::Identifier)?;
+            } else if matches!(*name, "alternative_id" | "key" | "other_content") {
+            } else if let Some(attribute) = K::EnumValue
+                .attributes()
+                .find(|attribute| spelling(attribute.kind) == *name)
+            {
+                self.attribute(builder, r, field, K::EnumValue, attribute.kind)?;
+            } else {
+                return Err(error(
+                    source,
+                    field,
+                    format!("unknown enumeration literal field {name:?}"),
+                ));
+            }
+        }
+        if !fields.contains_key("last_change") {
+            self.default_attribute(
+                builder,
+                r,
+                value,
+                K::EnumValue,
+                A::LastChange,
+                Value::DateTime(EPOCH.into()),
+            )?;
+        }
+
+        let generated_alternative;
+        let alternative = if let Some(alternative) = fields.get("alternative_id") {
+            if matches!(alternative.kind, AuthoringValueKind::Table(_)) {
+                let alternative_fields = table(source, alternative)?;
+                if alternative_fields.keys().any(|key| *key != "identifier") {
+                    return Err(error(source, alternative, "unknown alternative_id field"));
+                }
+                required(source, alternative, &alternative_fields, "identifier")?
+            } else {
+                alternative
+            }
+        } else {
+            generated_alternative = string(
+                source_locator(source, value.span.clone())?,
+                value.span.clone(),
+            );
+            &generated_alternative
+        };
+        text(source, alternative)?;
+        self.emit(
+            builder,
+            r,
+            value,
+            Event::BeginNode {
+                class: NodeClass::Concrete(K::AlternativeId),
+                role: Some(R::AlternativeId),
+            },
+        )?;
+        self.attribute(builder, r, alternative, K::AlternativeId, A::Identifier)?;
+        self.emit(builder, r, value, Event::EndNode)?;
+
+        self.emit(
+            builder,
+            r,
+            value,
+            Event::BeginNode {
+                class: NodeClass::Concrete(K::EmbeddedValue),
+                role: Some(R::Properties),
+            },
+        )?;
+        self.attribute(builder, r, key, K::EmbeddedValue, A::Key)?;
+        self.attribute(builder, r, other_content, K::EmbeddedValue, A::OtherContent)?;
+        self.emit(builder, r, value, Event::EndNode)?;
         self.emit(builder, r, value, Event::EndNode)
     }
 
@@ -429,6 +538,12 @@ impl Resolver {
                     let def_id = text(source, entry)?;
                     let (def_r, def) = &self.declarations[self.indices[def_id]];
                     self.lower(builder, *def_r, def, R::SpecAttributes)?;
+                }
+                continue;
+            }
+            if *key == "specified_values" && kind == K::DatatypeDefinitionEnumeration {
+                for entry in array(source, value)? {
+                    self.enumeration_literal(builder, field_r, entry)?;
                 }
                 continue;
             }
@@ -775,6 +890,34 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             ),
         );
         resolver.indices.insert(id.into(), index);
+        if kind == K::DatatypeDefinitionEnumeration
+            && let Some(specified_values) = fields.get("specified_values")
+        {
+            for literal in array(source, specified_values)? {
+                let literal_fields = table(source, literal)?;
+                let literal_id_value = required(source, literal, &literal_fields, "id")?;
+                let literal_id = text(source, literal_id_value)?;
+                if let Some((_, first)) = resolver.ids.get(literal_id) {
+                    let mut e = error(
+                        source,
+                        literal_id_value,
+                        format!("duplicate identifier {literal_id:?}"),
+                    );
+                    e.related.push(first.clone());
+                    return Err(e);
+                }
+                resolver.ids.insert(
+                    literal_id.into(),
+                    (
+                        K::EnumValue,
+                        Location {
+                            path: source.path().into(),
+                            span: Some(literal_id_value.span.clone()),
+                        },
+                    ),
+                );
+            }
+        }
     }
     let mut owners = BTreeMap::new();
     for (r, declaration) in &resolver.declarations {
@@ -981,13 +1124,6 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                         source,
                         value,
                         format!("duplicate annotation attribute key {key:?}"),
-                    ));
-                }
-                if !matches!(value.kind, AuthoringValueKind::Scalar(_)) {
-                    return Err(error(
-                        source,
-                        value,
-                        "annotation values require native scalar literals",
                     ));
                 }
             }
@@ -1593,9 +1729,11 @@ mod tests {
             fragments("real", scalar(Value::Float(f64::NAN), 2..4)),
             "finite",
         );
-        for kind in ["enumeration", "unknown"] {
-            fails(fragments(kind, s("text")), "unsupported authoring datatype");
-        }
+        fails(fragments("enumeration", s("text")), "expected array");
+        fails(
+            fragments("unknown", s("text")),
+            "unsupported authoring datatype",
+        );
     }
 
     #[test]
@@ -1866,6 +2004,80 @@ mod tests {
         let annotation = resources[0].authoring.declarations[1].clone();
         resources[0].authoring.declarations.push(annotation);
         fails(resources, "duplicate generated identifier");
+    }
+
+    #[test]
+    fn annotation_profiles_accept_enumeration_values() {
+        let mut resources = annotated();
+        let declarations = &mut resources.last_mut().unwrap().authoring.declarations;
+        declarations.push(d(
+            "datatype",
+            vec![
+                ("id", s("STATUS-DT")),
+                ("kind", s("enumeration")),
+                (
+                    "specified_values",
+                    a(vec![t(vec![
+                        ("id", s("STATUS-ACTIVE")),
+                        ("key", scalar(Value::Integer(1), 2..4)),
+                        ("other_content", s("")),
+                    ])]),
+                ),
+            ],
+        ));
+        declarations.push(d(
+            "attribute-definition",
+            vec![
+                ("id", s("STATUS")),
+                ("key", s("status")),
+                ("datatype", s("STATUS-DT")),
+                ("multi_valued", scalar(Value::Boolean(false), 2..4)),
+            ],
+        ));
+        declarations[3] = d(
+            "spec-object-type",
+            vec![
+                ("id", s("COVERAGE")),
+                (
+                    "attributes",
+                    a(vec![s("TARGET"), s("EVIDENCE"), s("KIND"), s("STATUS")]),
+                ),
+            ],
+        );
+        declarations[4] = d(
+            "annotations",
+            vec![(
+                "implements",
+                t(vec![
+                    ("macros", a(vec![s("implements")])),
+                    ("type", s("COVERAGE")),
+                    ("target", s("target")),
+                    ("evidence", s("evidence")),
+                    (
+                        "values",
+                        t(vec![
+                            ("kind", s("implementation")),
+                            ("status", a(vec![s("STATUS-ACTIVE")])),
+                        ]),
+                    ),
+                ]),
+            )],
+        );
+
+        let store = Store::join(resources).unwrap();
+        let generated = store
+            .of_kind(K::SpecObject)
+            .find(|(_, node)| node.string(A::Identifier) != Some("REQ"))
+            .unwrap()
+            .1;
+        let value = generated
+            .children()
+            .iter()
+            .map(|child| store.node(child.node).unwrap())
+            .find(|value| value.kind() == K::AttributeValueEnumeration)
+            .unwrap();
+        assert_eq!(value.reference(R::Definition), store.find("STATUS"));
+        assert_eq!(value.reference(R::Values), store.find("STATUS-ACTIVE"));
     }
 
     fn candidate(path: &str) -> Declaration {

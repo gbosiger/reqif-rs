@@ -14,6 +14,9 @@ payloads, and XML 1.0 characters. It escapes text and preserves tabs and line
 endings with numeric character references. Unsupported model content causes an
 error instead of being silently omitted.
 
+All ReqIF datatype families, including enumeration literals, selections, and
+defaults, are imported and exported within the validated profile.
+
 Alternative IDs use the standard same-named association wrapper and record:
 
 ```xml

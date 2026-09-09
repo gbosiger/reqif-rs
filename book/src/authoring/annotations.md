@@ -22,7 +22,8 @@ Unregistered attributes and their argument errors are ignored.
 
 - `type` selects the generated evidence object's `SpecObjectType`.
 - `relation_type` creates a relation from that object to each declared target.
-- `values` and `relation_values` assign native scalars through owned keys.
+- `values` and `relation_values` assign native values through owned keys;
+  enumeration values use arrays of literal IDs.
 - `id_prefix` derives a readable object ID from the final Rust item name.
 - Without `id_prefix`, objects use stable `C_<uuid>` identifiers.
 - Generated relations use stable `R_<uuid>` identifiers.

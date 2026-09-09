@@ -24,6 +24,42 @@ corresponding entry in an object's `values` table.
 Unknown fields, keys, duplicate IDs, missing references, ambiguous ownership, and
 wrong native value families are errors.
 
+## Enumerations
+
+Enumeration datatypes own identifiable literals. Each literal requires a unique
+integer `key` and an explicit `other_content` string:
+
+```toml
+[[reqif.datatype]]
+id = "DT-STATUS"
+kind = "enumeration"
+specified_values = [
+  {id = "ENUM-DRAFT", key = 1, other_content = "", long_name = "Draft"},
+  {id = "ENUM-DONE", key = 2, other_content = "", long_name = "Done"},
+]
+
+[[reqif.attribute-definition]]
+id = "AD-STATUS"
+key = "status"
+datatype = "DT-STATUS"
+multi_valued = false
+
+[[reqif.spec-object-type]]
+id = "SOT-REQ"
+attributes = ["AD-STATUS"]
+
+[[reqif.spec-object]]
+id = "REQ-001"
+type = "SOT-REQ"
+values = {status = ["ENUM-DRAFT"]}
+```
+
+Selections are arrays of literal IDs, including for a single-valued definition.
+Every selected literal must belong to the definition's datatype. Duplicate
+selections, duplicate literal keys, and multiple selections when `multi_valued` is
+`false` are validation errors. Literals receive source locators like other compact
+identifiable declarations.
+
 ## Defaults
 
 ```toml
@@ -50,5 +86,6 @@ Structural input requires all model-required fields, including `last_change` and
 header `creation_time`, and compact defaults do not fill omissions.
 
 The large first TOML block in `AGENTS.md` is retained as a structural-authoring
-fixture. It includes unsupported families and omits required timestamps, so it is
-not an executable production document.
+fixture. It includes unsupported families, uses a deliberately incomplete literal
+shape, and omits required timestamps, so it is not an executable production
+document.
