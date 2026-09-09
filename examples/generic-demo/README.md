@@ -6,11 +6,9 @@ a software requirement, plus a `reqif-relation` fence for an explicit typed refi
 relation. Both relation endpoints are direct declarations.
 
 `document.toml` supplies the explicit document header; `requirements.toml` supplies
-the defaults, datatype,
-attribute definition, object type, and relation type. The package depends only on
-`reqif-macros`: it has no custom project macro crate and no `implements`, `tests`,
-or other project annotation vocabulary. Static collection reads the source fences
-directly without another marker or documentation macro.
+the defaults, datatype, attribute definition, object type, and relation type. The
+package has no application dependencies, custom project macro crate, or project
+annotation vocabulary. Static collection reads the source fences directly.
 
 From the workspace root, validate this standalone document by selecting its package
 root:

@@ -167,6 +167,7 @@ pub struct ResourceStore {
     pub source: LoadedSource,
     pub authoring: crate::authoring::AuthoringResource,
     arena: Vec<Node<NodeClass>>,
+    discard: bool,
 }
 
 impl ResourceStore {
@@ -180,6 +181,7 @@ impl ResourceStore {
             source,
             arena,
             authoring: Default::default(),
+            discard: false,
         }
     }
 
@@ -187,9 +189,6 @@ impl ResourceStore {
         self.authoring
             .declarations
             .append(&mut authoring.declarations);
-        self.authoring
-            .annotations
-            .append(&mut authoring.annotations);
     }
 
     pub(crate) fn declarations(&self) -> impl Iterator<Item = (&str, Kind, &Location)> {
@@ -210,6 +209,14 @@ impl ResourceStore {
         self.arena
             .iter()
             .any(|n| n.class == NodeClass::Concrete(Kind::Header))
+    }
+
+    pub(crate) fn discard(&mut self) {
+        self.discard = true;
+    }
+
+    pub(crate) fn is_discarded(&self) -> bool {
+        self.discard
     }
 
     fn declaration(&self, identifier: &str) -> Option<&Node<NodeClass>> {

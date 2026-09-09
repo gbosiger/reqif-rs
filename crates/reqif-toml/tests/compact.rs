@@ -61,13 +61,6 @@ id = 'GROUP-TYPE'
 "#
     );
     let resource = load(source("flat.toml", &text)).unwrap();
-    assert!(
-        resource
-            .authoring
-            .declarations
-            .iter()
-            .all(|d| d.symbol.is_none())
-    );
     let store = Store::join(vec![resource]).unwrap();
     assert_eq!(
         store.node(store.find("AD").unwrap()).unwrap().parent(),

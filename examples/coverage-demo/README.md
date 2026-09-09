@@ -73,15 +73,14 @@ ReqIF type names and relationship mappings live in TOML, not macro code.
 
 The static collector does not expand procedural macros. The profile's `macros`
 list explicitly registers bare and qualified project attribute spellings. It
-does not resolve imports or aliases. Generic declarations use
-`reqif_macros::spec_object(...)` and `reqif_macros::spec_relation(...)`; generic
-traces use `reqif_macros::trace(profile = "...", target = "...")`. Requirement
-types and implementation/test semantics are project-owned, not built-ins.
+does not resolve imports or aliases. Requirements use exact Rustdoc
+`reqif-spec` fences; implementation/test semantics remain project-owned.
 
 Joining the demo produces five `SpecObject`s and three `SpecRelation`s: three
 documented requirements, one implementation object, one test object, one
 implementation relation, and two test relations. Resolved `Source` and `Target`
-associations carry the links. Package loading reports four resources and 36 nodes.
+associations carry the links. Marker-free `tests/policy.rs` is parsed but omitted
+from the document, so package loading reports three resources and 36 nodes.
 
 The collector/core automatically adds an `AlternativeId` to configured project
 requirements and to generated implementation/test objects and relations. The demo
@@ -135,7 +134,8 @@ that application items remain usable, including method signatures and test-evide
 annotations that add `#[test]`.
 
 `[package.metadata.req]` enables scanning for the demo and explicitly lists
-`document.toml` and `requirements.toml`. Discovery includes marker-free `tests/policy.rs`; the separate
-macro package does not opt into scanning. Scanning does not expand macros, resolve
+`document.toml` and `requirements.toml`. Discovery parses marker-free
+`tests/policy.rs` but omits it from ReqIF resources; the separate macro package does
+not opt into scanning. Scanning does not expand macros, resolve
 modules, or follow `include!`. `--package reqif-coverage-demo` selects this root;
 `--input` bypasses metadata discovery entirely.

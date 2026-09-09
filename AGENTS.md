@@ -231,31 +231,25 @@ is not a magic built-in relation type.
 Alternatively remove the TOML object entry and load this Rust with its shared types:
 
 ```rust
-#[reqif_macros::reqif_spec(
-    id = "REQ-001", type = "SOT-REQ",
-    values(text = "Users shall be able to log in.")
-)]
+/// ```reqif-spec
+/// id = "REQ-001"
+/// type = "SOT-REQ"
+/// values = { text = "Users shall be able to log in." }
+/// ```
 fn login() {}
 ```
 
-Generic attributes return the existing application item unchanged. No requirement
-constants, generated structs, runtime code, or application dependency on `reqif-core`
-are required; depend on `reqif-macros` under that name. Compilation validates literal
-syntax, not the ReqIF model, profiles, references, or satisfaction. A generic
-`#[reqif_macros::reqif_relation(id = "REL", type = "SRT", source = "A", target = "B")]`
-requires explicitly declared endpoint objects and a declared relation type at join.
-
-No macro is required for a direct documented declaration: one exact Rustdoc
+One exact Rustdoc
 `reqif-spec` or `reqif-relation` fenced block on a supported ordinary item or impl
 method declares that item. Its body uses TOML fields (`id = "REQ-001"`, `type = ...`,
 `values = { text = "..." }`); relation fences also use `source` and `target`.
 Ignore other fences and docs, fields, trait methods, and opaque macro templates.
-Do not combine a documentation fence with `reqif_spec` or `reqif_relation` on one item.
-No documentation aggregation macro or generated requirements module is used.
+No application ReqIF dependency, documentation aggregation macro, generated
+requirements module, requirement constant, or generated struct is used.
 
-Traces use `#[reqif_macros::trace(profile = "implementation", target = "REQ-001")]`.
-With a declared `SOT-COVERAGE` owning string key `kind` and declared relation type
-`SRT-IMPLEMENTS`, configure:
+Projects may own syntax-only attributes such as `#[implements("REQ-001")]`. With a
+declared `SOT-COVERAGE` owning string key `kind` and declared relation type
+`SRT-IMPLEMENTS`, bind exact project macro paths through compact TOML:
 
 ```toml
 [reqif.annotations.implementation]
@@ -277,39 +271,21 @@ registrations fail. Generated annotation objects cannot become annotation target
 Optional `id_prefix` derives the generated object ID from the prefix and final Rust
 item name, uppercasing the item while preserving underscores; omitted prefixes retain
 stable `C_<uuid>` IDs. Collisions fail.
-See root `README.md` for a complete usable shared-definition and trace example.
+See root `README.md` for a complete usable shared-definition and annotation example.
 
-The collector reserves bare `reqif_spec`, `reqif_relation`, and `trace`, and exact
-`reqif_macros::` paths with optional leading `::`. There are no `spec_object` or
-`spec_relation` attribute aliases; TOML role keys are unchanged. Project `macros` entries match
-exact paths or explicitly registered bare names; list paths without leading `::`.
+Project `macros` entries match exact paths or explicitly registered bare names;
+list qualified paths without leading `::`, though uses may include it.
 Collect all attributes at supported sites as pending candidates, ignoring
-unregistered candidates including their argument-parse errors at join. Reserved
-generic syntax errors fail immediately. Do not expand arbitrary macros or resolve
+unregistered candidates including their argument-parse errors at join. Registered
+annotations require one or more unsuffixed string IDs. Do not expand macros or resolve
 imports, aliases, reexports, or shadowing. Ordinary item attributes and impl methods
 are sites, not fields, variants, parameters, expressions, trait methods, foreign
 items inside extern blocks, or associated const/type attributes. See `compact.rs`
-and `crates/reqif-rust/README.md` for the exact item boundary. Native values are
-unsuffixed strings, booleans, `i64` integers, finite `f64` numbers, maps, and arrays,
-not calls or interpolation. Attribute fields use equals and nested parentheses;
-braced maps use colons. Generic declarations do not register application symbols.
+and `crates/reqif-rust/README.md` for the exact item boundary.
 
-`reqif!` / `reqif_core::Requirement` consts and library `reqif_macros::implements`
-and `reqif_macros::tests` are deprecated compatibility, not primary (no Rust
-deprecation warnings). The expression macro needs a const initializer at module
-scope, never a standalone invocation. Bare `reqif!` remains reserved. Exact library
-annotation paths retain legacy behavior; bare `implements`/`tests` first use project
-registrations, then fall back to same-named profiles, otherwise they are ignored.
-Only direct item-const initializers register names prefixed by inline modules.
-Bare annotation symbols are module-relative; multi-segment paths are exact names
-with leading `::` removed. There is no parent lookup or interpretation of `crate`,
-`self`, or `super`. Function-local constants use module prefixes, not block scope;
-duplicate symbols across files fail. Parenthesized/block initializers, associated
-constants, and other expression placements are collected without symbols.
-
-Direct generic objects/relations and generated trace objects/relations receive
+Documented objects/relations and generated annotation objects/relations receive
 `AlternativeId` locators `reqif-source:<percent-encoded-path>#Lline:Ccolumn` at the
-original attribute start, with one-based lines and Unicode-character columns.
+original fence or attribute start, with one-based lines and Unicode-character columns.
 Only URI-unreserved path bytes and `/` remain literal. An explicit `alternative_id`
 on a direct declaration wins the one model slot. External identifiers are not
 globally indexed by `find`, need not be globally unique, and survive XML exchange.
@@ -321,9 +297,7 @@ not promise cross-checkout portability. Standalone TOML `load`/`TomlLoader` also
 locators to all model-applicable compact and legacy authored declarations at their
 actual original spans; explicit alternative IDs win. Root, content, header, and
 attribute-value nodes receive none. Public TOML `emit`/`emit_at` do not inject
-provenance because extracted buffers lack original source lines. Raw Rust TOML
-compatibility markers/wrappers use emission only and receive no automatic locators;
-legacy `reqif!` declarations also receive none.
+provenance because extracted buffers lack original source lines.
 
 Default generated object `C_<uuid>`, relation `R_<uuid>`, and hierarchy `H_<uuid>` IDs are
 38-character UUIDv5-based identifiers, not huge reversible UTF-8 hex encodings.
@@ -372,7 +346,7 @@ scalar types, required properties, cardinalities, and association shape come fro
 the core model. Compact TOML and native Rust retain generic spanned syntax in
 `reqif-core::authoring`, not ReqIF-shaped DTOs or a duplicate structural schema.
 At join the resolver works across the whole resource batch, resolves defaults,
-ownership, keys, symbols, and profiles, and emits the same model events. Native
+ownership, keys, references, and profiles, and emits the same model events. Native
 Rust tokens are not converted through TOML.
 
 Adapters emit `BeginNode`, `Attribute`, `Reference`, `Payload`, and `EndNode`
@@ -412,30 +386,6 @@ Legacy structural input requires explicit `last_change` and header
 accepted by the production loader. Enumeration `other_content` defaults remain
 undecided. `reqif-xml` maps authored/model version `1.2` to XML header version `1.0`
 on export and back on import.
-
-Raw TOML markers and wrappers are retained compatibility, not primary ergonomics.
-`reqif-macros` also supplies syntax-only Rust markers. The direct
-`reqif_macros::requirements!` accepts exactly one unsuffixed raw string literal,
-an optional trailing comma, and any macro delimiter, then expands to nothing.
-Compilation does not validate TOML or prove domain correctness; use the loader
-and `Store::join`. The Rust collector recognizes that exact qualified path and
-the retained `reqif_core::requirements!`, optionally prefixed by `::`, not aliases.
-
-`#[reqif_macros::wrapper(covers)]` on a `macro_rules!` definition registers the
-static envelope `name! { covers = RAW_STRING; ITEMS... }`. The literal is a TOML
-fragment, not shorthand coverage IDs; `covers = ["REQ-001"]` is not supported.
-The attribute takes one identifier naming the envelope field, checks that the
-item is a macro definition, and returns it unchanged without inspecting rules.
-The macro author must implement this grammar and may forward or discard the
-literal. The collector accepts zero or more trailing Rust items and visits them
-recursively, including function bodies.
-
-Registrations are unique and file-wide, not lexical scope resolution. Definitions
-must be in the parsed file outside macro bodies; only unqualified wrapper calls
-are recognized. Do not resolve aliases, imports, or shadowing. Duplicate
-registrations are errors. Macro templates and unregistered opaque bodies are not
-scanned, macro expansion is not run, and modules and `include!` are not resolved.
-Collect all parsed `cfg` branches, including disabled branches and `#[cfg(test)]`.
 
 `examples/coverage-demo` uses documented `reqif-spec` fences for three requirements
 and project `implements`/`tests` attributes for evidence. TOML maps them to distinct
@@ -508,7 +458,8 @@ scripts. Missing standard directories are allowed. Do not scan custom target
 parents or siblings or traverse `target`, `.git`, or symlink directories.
 Symlink files participate in canonical deduplication. Sort discovered paths
 lexically and append them after all configured workspace/member files.
-Marker-free files count as resources and must parse as Rust. This is not module
+Marker-free files must parse as Rust but are omitted from the joined resources and
+reported count. This is not module
 resolution: unreferenced files and all parsed `cfg` branches participate; build
 scripts and macros are not executed. Do not follow `include!`, generated sources,
 or `#[path]` modules. Outside modules must be listed in `files` unless they are
@@ -522,9 +473,9 @@ Options work before or after the subcommand, including repeated `--input` across
 it. `--jobs` must be nonzero and defaults to available parallelism. Stdin input
 is not supported; `--input -` is not a stdin selector.
 
-The coverage demo root loads `document.toml`, its requirements TOML, scanned
-`src/lib.rs`, and marker-free `tests/policy.rs`; it has five `SpecObject`s and 44
-nodes. The generic demo root loads its document header, requirements TOML, and
+The coverage demo root loads `document.toml`, its requirements TOML, and scanned
+`src/lib.rs`; marker-free `tests/policy.rs` is parsed but omitted. It has five
+`SpecObject`s and 36 nodes. The generic demo root loads its document header, requirements TOML, and
 scanned source; it has two `SpecObject`s. The CLI's "requirement object(s)" count
 includes all `SpecObject`s.
 
@@ -543,12 +494,12 @@ mutating a shared store. Join remaps local `NodeId`s, merges root/content shells
 into canonical document nodes, and indexes declarations before inference and
 reference resolution. It never exposes a partial validated `Store`.
 Exactly one header is required after compact header generation. Maintain deterministic caller
-resource order and retain original source byte positions, including when TOML is
-embedded in Rust. Scalar properties and reference strings retain fine-grained
+resource order and retain original source byte positions. Scalar properties and
+reference strings retain fine-grained
 value spans, including individual reference-array entries; node/table spans are
 used for missing properties. `emit_at` shifts events through `OffsetSink` and
-forwards sink diagnostics without shifting them twice. The Rust loader sends all
-extracted TOML fragments into one builder retaining the original Rust source.
+forwards sink diagnostics without shifting them twice. The Rust loader retains
+documentation-fence and project-annotation spans in the original Rust source.
 
 Use the read-only generic query API: `of_kind` selects an exact concrete kind,
 `find` returns an identifier's handle, `node` retrieves its record, `reference`

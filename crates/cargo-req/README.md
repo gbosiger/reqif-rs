@@ -60,7 +60,8 @@ not scan a custom target's parent or siblings. Missing standard directories are
 allowed. Directories named `target` or `.git` and symlink directories are not
 traversed; symlink files participate in canonical deduplication. Discovered paths
 are sorted lexically and appended after **all** configured workspace/member files.
-Files without requirement markers still count as resources and must parse as Rust.
+Rust files without collected ReqIF data must parse but are omitted from the joined
+document and resource count.
 
 This is a physical scan, not Rust module resolution: even unreferenced files and
 disabled `cfg` branches are parsed. No build scripts or macros are executed, and
@@ -90,10 +91,10 @@ requirements.
 `check` does not run project-specific policy or tests.
 
 Standalone compact and legacy TOML loading adds `AlternativeId` locators to every
-model-applicable authored declaration; explicit alternative IDs win. Generic Rust
-`reqif_spec`/`reqif_relation` attributes and traces also receive locators. Root,
-content, header, and attribute-value nodes do not. Public TOML `emit`/`emit_at` and
-raw Rust TOML compatibility markers do not automatically inject provenance.
+model-applicable authored declaration; explicit alternative IDs win. Rustdoc
+declarations and generated project-annotation records also receive locators. Root,
+content, header, and attribute-value nodes do not. Public TOML `emit`/`emit_at` do
+not automatically inject provenance.
 Locators use `reqif-source:<percent-encoded-path>#Lline:Ccolumn` at original spans,
 with one-based lines and Unicode-character columns. Only URI-unreserved path bytes
 and `/` remain literal. Metadata-discovered paths below the workspace root are

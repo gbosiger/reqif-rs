@@ -42,7 +42,7 @@ struct Cli {
     /// Export format.
     #[arg(long, global = true, value_enum, default_value = "xml")]
     format: Format,
-    /// Export destination; '-' writes XML to stdout.
+    /// Export destination; '-' writes to stdout.
     #[arg(long, global = true, default_value = "-", value_name = "PATH")]
     output: PathBuf,
 }
@@ -516,16 +516,32 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             };
             Ok(LoadRequest { path: path.clone(), locator_path: path.strip_prefix(&inputs.locator_root).ok().map(Path::to_path_buf), loader })
         }).collect::<Result<Vec<_>, String>>()?;
-        Ok::<_, Box<dyn Error>>((load_resources(&requests, jobs).map_err(diagnostics).and_then(|resources| Store::join(resources).map_err(diagnostics))?, document))
+        let resources = load_resources(&requests, jobs).map_err(diagnostics)?;
+        let resources: Vec<_> = resources
+            .into_iter()
+            .zip(&document.paths)
+            .filter_map(|(resource, path)| {
+                let empty_rust = path.extension().and_then(|ext| ext.to_str()) == Some("rs")
+                    && resource.authoring.declarations.is_empty();
+                (!empty_rust).then_some(resource)
+            })
+            .collect();
+        let store = Store::join(resources).map_err(diagnostics)?;
+        let resource_count = store.sources().len();
+        Ok::<_, Box<dyn Error>>((
+            store,
+            document,
+            resource_count,
+        ))
     }).collect::<Result<Vec<_>, _>>()?;
     match cli.command {
         Command::Check => {
-            for (store, document) in stores {
+            for (store, document, resource_count) in stores {
                 if inputs.documents.len() == 1 {
                     writeln!(
                         io::stdout().lock(),
                         "Checked {} resource(s): {} requirement object(s), {} node(s).",
-                        document.paths.len(),
+                        resource_count,
                         store.of_kind(ReqIfNodeKind::SpecObject).count(),
                         store.nodes().count()
                     )?;
@@ -534,7 +550,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                         io::stdout().lock(),
                         "Checked {} ({} resource(s)): {} requirement object(s), {} node(s).",
                         document.name,
-                        document.paths.len(),
+                        resource_count,
                         store.of_kind(ReqIfNodeKind::SpecObject).count(),
                         store.nodes().count()
                     )?;
@@ -547,7 +563,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             stdout.flush()?;
         }
         Command::Export => {
-            for (store, document) in stores {
+            for (store, document, _) in stores {
                 let output = if inputs.documents.len() > 1 {
                     cli.output.join(format!("{}.reqif", document.name))
                 } else {

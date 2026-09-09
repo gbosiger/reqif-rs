@@ -203,11 +203,11 @@ fn datatype(id: &str) -> String {
 }
 
 #[test]
-fn source_discovery_is_opt_in_per_package_or_workspace() {
+fn marker_free_sources_are_parsed_but_not_counted_as_resources() {
     for (metadata, count) in [
         ("", 1),
-        ("[package.metadata.req]\nsources = true", 2),
-        ("[workspace.metadata.req]\nsources = true", 3),
+        ("[package.metadata.req]\nsources = true", 1),
+        ("[workspace.metadata.req]\nsources = true", 1),
     ] {
         let dir = project("");
         fs::create_dir(dir.path().join("member")).unwrap();
@@ -265,7 +265,7 @@ spec-object-type = [{id = "SOT-REQ", attributes = ["AD-TEXT"]}]
     .unwrap();
     fs::write(
         dir.path().join("member/src/lib.rs"),
-        "#[reqif_macros::reqif_spec(id = \"REQ-MEMBER\", type = \"SOT-REQ\", values(text = \"member requirement\"))]\nfn member() {}\n",
+        "/// ```reqif-spec\n/// id = \"REQ-MEMBER\"\n/// type = \"SOT-REQ\"\n/// values = { text = \"member requirement\" }\n/// ```\nfn member() {}\n",
     )
     .unwrap();
 
@@ -337,6 +337,14 @@ path = "custom/bench.rs"
     for name in ["workspace", "package"] {
         fs::write(dir.path().join(format!("{name}.toml")), datatype(name)).unwrap();
     }
+    fs::write(
+        dir.path().join("workspace.toml"),
+        format!(
+            "{}\n[[reqif.content.spec_types.spec_object_types]]\nidentifier = \"SOT-SCAN\"\nlast_change = \"2026-09-07T00:00:00Z\"\n",
+            datatype("workspace")
+        ),
+    )
+    .unwrap();
     let files = [
         "benches/bench.rs",
         "custom/bench.rs",
@@ -353,8 +361,8 @@ path = "custom/bench.rs"
         fs::write(
             dir.path().join(file),
             format!(
-                "#[cfg(any())]\nmod disabled {{ reqif_core::requirements!(r#\"{}\"#); }}",
-                datatype(&file.replace('/', "-"))
+                "#[cfg(any())]\nmod disabled {{\n    /// ```reqif-spec\n    /// id = \"{}\"\n    /// type = \"SOT-SCAN\"\n    /// ```\n    struct Requirement;\n}}",
+                file.replace('/', "-")
             ),
         )
         .unwrap();
@@ -378,7 +386,10 @@ path = "custom/bench.rs"
     }
     assert!(success(&cli(dir.path(), &["check"])).contains("13 resource(s)"));
     let xml = success(&cli(dir.path(), &["export"]));
-    let mut names = vec!["workspace", "src/z.rs", "package"];
+    assert!(
+        xml.find("IDENTIFIER=\"workspace\"").unwrap() < xml.find("IDENTIFIER=\"package\"").unwrap()
+    );
+    let mut names = vec!["src/z.rs"];
     names.extend(files.into_iter().filter(|file| *file != "src/z.rs"));
     let positions: Vec<_> = names
         .iter()

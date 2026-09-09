@@ -59,7 +59,8 @@ build scripts. Missing standard directories are allowed. Custom target parents
 and siblings are not scanned; `target`, `.git`, and symlink directories are not
 traversed. Discovered paths are sorted lexically and appended after all configured
 workspace/member files. Canonical paths, including symlink files, are deduplicated
-in first-seen order. Marker-free files still count as resources and must parse.
+in first-seen order. Marker-free Rust files must parse but are omitted from the
+joined document and resource count.
 
 This is not module resolution: unreferenced files and all parsed `cfg` branches
 participate. No build scripts or macros run; `include!`, generated sources, and
@@ -76,9 +77,9 @@ including repeated inputs across it. `--jobs` limits concurrent resource loaders
 must be nonzero, and defaults to available parallelism.
 
 `check` loads and joins the batch, then prints resource, `SpecObject`, and
-node counts (the CLI labels all `SpecObject`s "requirement objects"). It does not
-run project-specific policy checks. `export` validates
-before calling `reqif_xml::write`; XML is the only format and is the default.
+node counts (the CLI labels all `SpecObject`s "requirement objects"). Marker-free
+Rust files are parsed but omitted from the resource count. It does not run
+project-specific policy checks. `export` validates before writing ReqIF XML.
 Output defaults to stdout (`--output -`); diagnostics go to stderr. File output
 uses a temporary file in the destination's existing parent directory, writes and
 flushes it, then atomically persists it. Existing output is preserved on validation
@@ -89,7 +90,7 @@ hard-link identity check.
 
 `requirements/project.toml` defines the document header, shared types, and five
 requirements. `crates/reqif-rust/src/lib.rs` contributes two more requirements
-using `#[reqif_macros::reqif_spec(...)]` on its existing loader struct and function.
+using exact `reqif-spec` Rustdoc fences on its existing loader struct and function.
 Their values use the
 `statement` and `verification` keys declared in the shared compact TOML.
 Compilation validates literal syntax; the source loader and join validate the
@@ -99,8 +100,6 @@ and marker-free `tests/policy.rs` through opt-in source scanning. Rustdoc fences
 declare three requirements. Project `implements` and `tests` annotations generate
 separate typed implementation/test objects and three typed relations. The demo has
 fifteen source locators (seven TOML and eight Rust), with none on its explicit header.
-Raw TOML markers remain supported for compatibility but are not used by the primary
-authoring examples.
 
 The project integration test loads Rust objects before their TOML definitions,
 checks identical results with different worker counts, and runs a project policy
@@ -136,18 +135,8 @@ inference from declaration order. Relations use `reqif.spec-relation` with `id`,
 `reqif.spec-relation-type`. There is no magic built-in `refines` type.
 
 To declare the example object in Rust instead, remove its TOML `spec-object`
-entry and load this source together with the shared TOML types:
-
-```rust
-#[reqif_macros::reqif_spec(
-    id = "REQ-001", type = "SOT-REQ",
-    values(text = "Users shall be able to log in.")
-)]
-fn login() {}
-```
-
-No macro is required for a documented declaration. An exact Rustdoc fence on the
-same supported item is equivalent and uses TOML-style fields:
+entry and load this source together with the shared TOML types. Use an exact
+Rustdoc fence with TOML-style fields:
 
 ```rust
 /// ```reqif-spec
@@ -160,14 +149,8 @@ fn login() {}
 
 `reqif-relation` fences similarly declare `id`, `type`, `source`, and `target`.
 Only those exact fence tags are collected, with one fence per ordinary item or impl
-method; they cannot be combined with a direct `reqif_spec` or `reqif_relation` attribute.
-Static collection reads the source fence directly without another marker or
-documentation macro. See `examples/generic-demo` for the complete pattern.
-
-Depend on `reqif-macros` under that name. Generic attributes return the existing
-application item unchanged: no requirement constants, generated structs, runtime
-code, or application dependency on `reqif-core` are needed. Compilation checks
-literal syntax, not the model, profiles, references, or requirement satisfaction.
+method. Static collection reads the source fence directly; application code needs
+no ReqIF dependency. See `examples/generic-demo` for the complete pattern.
 
 For a complete trace example, load the following TOML and Rust together instead
 of the examples above. Every datatype, definition, and type used here is included:
@@ -187,6 +170,7 @@ spec-object-type = [
 spec-relation-type = [{id = "SRT-IMPLEMENTS", attributes = ["AD-NOTE"]}]
 
 [reqif.annotations.implementation]
+macros = ["implements", "project_macros::implements"]
 type = "SOT-COVERAGE"
 relation_type = "SRT-IMPLEMENTS"
 values = {kind = "implementation"}
@@ -194,48 +178,38 @@ relation_values = {note = "Static implementation evidence"}
 ```
 
 ```rust
-#[reqif_macros::reqif_spec(
-    id = "REQ-001", type = "SOT-REQ",
-    values(text = "Users shall be able to log in.")
-)]
-#[reqif_macros::trace(profile = "implementation", target = "REQ-001")]
+/// ```reqif-spec
+/// id = "REQ-001"
+/// type = "SOT-REQ"
+/// values = { text = "Users shall be able to log in." }
+/// ```
+#[implements("REQ-001")]
 fn login() {}
-
-#[reqif_macros::reqif_spec(id = "CODE-LOGIN", type = "SOT-COVERAGE",
-    values(kind = "manual evidence"))]
-#[reqif_macros::reqif_relation(
-    id = "REL-LOGIN", type = "SRT-IMPLEMENTS",
-    source = "CODE-LOGIN", target = "REQ-001",
-    values(note = "Explicit endpoints")
-)]
-fn login_evidence() {}
 ```
 
-`trace` creates an ordinary object of profile `type` and a relation of
+The configured project annotation creates an ordinary object of profile `type` and a relation of
 `relation_type` whose `Source` is that generated object and `Target` is the
 declared target `SpecObject`. `values` supplies object scalar values;
 `relation_values` supplies relation scalar values and requires `relation_type`.
 Profiles are validated even when unused. Optional legacy `target` and `evidence`
 select distinct string keys on the object for the target ID and source-path/item
 text; object-only legacy profiles require both keys when `relation_type` is absent.
-Direct `reqif_relation` declarations always specify `id`, `type`, `source`, and
-`target`, with an explicitly declared relation type.
+Direct `reqif-relation` fences always specify `id`, `type`, `source`, and `target`,
+with an explicitly declared relation type.
 
-Project proc macros can forward to generic `trace`. The
-[coverage demo](examples/coverage-demo/README.md) owns `implements` and `tests` in
+The [coverage demo](examples/coverage-demo/README.md) owns `implements` and `tests` in
 `examples/coverage-demo/macros`, not in the generic library. Its TOML registers
 `macros = ["implements", "reqif_coverage_demo_macros::implements"]` under
 `[reqif.annotations.demo-implements]` (and corresponding `tests` spellings under
 `demo-tests`). Registration matches exact paths or explicitly listed bare names,
 not imports or aliases. These demo macros take one string ID, preserve the item,
-and forward to their named trace profile. The project `tests` macro does not add
-`#[test]` or run anything.
+and preserve their annotated items. The project `tests` macro also adds `#[test]`.
 
 ### Source Locators
 
 Standalone TOML loading adds an `AlternativeId` to every compact or legacy authored
-declaration whose model class supports it. Direct generic Rust objects and relations,
-and both records generated by a trace, also receive an `AlternativeId` containing
+declaration whose model class supports it. Rustdoc declarations and records generated
+by configured project annotations also receive an `AlternativeId` containing
 `reqif-source:<percent-encoded-path>#Lline:Ccolumn`. Line and Unicode-character
 column are one-based at the original declaration span (the attribute start for Rust,
 including project annotations); source byte spans retain UTF-8, CRLF, BOM, and shebang positions.
@@ -245,10 +219,8 @@ identifier is not globally indexed by `Store::find` and need not be globally uni
 XML export/import preserves these locators.
 
 Root, content, header, and attribute-value nodes do not support this slot and receive
-no automatic locator. Public TOML `emit`/`emit_at` do not inject provenance: an
-extracted buffer lacks the original source lines. Raw Rust TOML compatibility
-markers and wrappers use this emission-only path and receive no automatic locators;
-legacy `reqif!` declarations also receive none.
+no automatic locator. Public TOML `emit`/`emit_at` do not inject provenance because
+an extracted buffer lacks the original source lines.
 
 Library callers control locator paths through their loaded source names. For
 `cargo req` metadata discovery, paths below the workspace root are made
@@ -401,68 +373,19 @@ conservative validation rejecting malformed/unsafe or unsupported markup, foreig
 namespaces, DTDs, and processing instructions. It is not full XHTML/ReqIF XSD
 validation, a browser sanitizer guarantee, or support for arbitrary XML payloads.
 
-Rust accepts literal maps/arrays and unsuffixed strings, booleans, `i64` integers,
-and finite `f64` numbers, not arbitrary expressions, calls, interpolation, or
-evaluation. Bare `reqif_spec`, `reqif_relation`, and `trace`, and their exact
-`reqif_macros::` paths (optionally leading `::`), are reserved collector names.
-There are no `spec_object` or `spec_relation` attribute aliases; TOML role keys are unchanged.
-Ordinary item attributes and impl methods are collected, not fields, variants,
-parameters, expressions, trait methods, or associated constants. Other attributes
-are retained as pending candidates until batch profile registration is known;
-unregistered candidates are ignored, including their argument-parse errors.
-Reserved generic syntax errors are immediate. Imports, aliases, reexports,
-shadowing, and arbitrary macro expansion are not resolved. See
-[Rust authoring](crates/reqif-rust/README.md) for full boundaries.
-
-### Compatibility Markers
-
-`reqif!` constants of type `reqif_core::Requirement` and the library's
-`reqif_macros::implements` / `reqif_macros::tests` are deprecated compatibility,
-not the primary API (no Rust deprecation warnings are emitted). `reqif!` expands
-to an ID-bearing expression; at module scope it needs a const initializer, not a
-standalone invocation. Only direct item-const initializers register authoring
-symbols. Bare legacy annotation names fall back to same-named profiles when not
-explicitly registered by a project; exact library paths retain legacy behavior.
-Generic item attributes do not register the application's item name as a symbol;
-use string IDs. See the Rust README for compatibility symbol resolution rules.
-
-Rust collection selects the exact qualified paths `reqif_macros::requirements!`
-and the retained `reqif_core::requirements!`, optionally prefixed by `::`.
-Direct markers accept one unsuffixed raw string literal, an optional trailing
-comma, and any Rust macro delimiter. The new `reqif-macros` marker checks only
-that macro argument syntax and expands to nothing: compilation is not TOML
-validation or domain proof. Loading and `Store::join` remain necessary.
-
-A `macro_rules!` definition annotated with `#[reqif_macros::wrapper(covers)]`
-registers an envelope `name! { covers = RAW_STRING; ITEMS... }`, where the literal
-contains a TOML fragment and the remainder is zero or more Rust items. The field
-name is chosen by the attribute, not a built-in coverage keyword. This does not
-support arbitrary shorthand such as `covers = ["REQ-001"]`. The attribute checks
-one identifier and a `macro_rules!` definition, returning the definition unchanged;
-it does not inspect or rewrite its rules. The author must implement the envelope
-grammar and may forward the literal to the direct marker or discard it.
-
-Registrations must be visible outside macro bodies in the same parsed file;
-invocations must be unqualified. Registration is file-wide, not lexical scope
-resolution: aliases, imports, and shadowing are not resolved, and duplicate names
-are rejected. The collector visits envelope items recursively, including function
-bodies, but never reads macro templates or expands macros. Unregistered opaque
-macro bodies remain unvisited. No code is executed, modules or `include!` resolved,
-or `cfg` evaluated; all parsed branches, including `#[cfg(test)]`, are collected.
-Source positions are
-translated back into the original Rust bytes, including UTF-8, CRLF, BOM, and
-shebang handling. Node spans come from the syntax tree's table ranges, starting
-at headers for explicit tables. Scalar attributes and reference strings have
-their own fine-grained value spans, including individual reference-array entries;
-unknown-field diagnostics use key spans. Missing-property diagnostics use the
-node location rather than inventing a field location. `emit_at` uses `OffsetSink`
-to shift all event spans uniformly and forwards sink diagnostics unchanged. The
-Rust loader emits every extracted fragment into one builder for the original file.
+Rustdoc fence bodies accept TOML native values. Configured project annotations
+accept one or more unsuffixed string target IDs. Ordinary item attributes and impl
+methods are candidate sites, not fields, variants, parameters, expressions, trait
+methods, or associated constants. Unregistered attributes and their parse errors
+are ignored at join. Imports, aliases, reexports, shadowing, arbitrary macro
+expansion, external modules, and `include!` are not resolved. Every parsed `cfg`
+branch participates. Source positions retain original UTF-8, CRLF, BOM, and shebang
+offsets. See [Rust authoring](crates/reqif-rust/README.md) for full boundaries.
 
 The first draft in [AGENTS.md](AGENTS.md) is retained as a legacy TOML containment
 fixture, not an executable document. It includes unsupported families and omits
-required legacy timestamps. Raw markers and registered wrappers remain compatible,
-but compact TOML and native Rust are the primary authoring forms.
+required legacy timestamps. Compact TOML and documented Rust declarations are the
+primary authoring forms.
 
 ## Compile-Time Model
 

@@ -367,7 +367,6 @@ version = "0.1.0"
 dependencies = [
  "reqif-core",
  "reqif-coverage-demo-macros",
- "reqif-macros",
  "reqif-rust",
  "reqif-toml",
  "reqif-xml",
@@ -379,26 +378,12 @@ version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
- "reqif-macros",
  "syn 2.0.119",
 ]
 
 [[package]]
 name = "reqif-generic-demo"
 version = "0.1.0"
-dependencies = [
- "reqif-macros",
-]
-
-[[package]]
-name = "reqif-macros"
-version = "0.1.0"
-dependencies = [
- "quote",
- "reqif-core",
- "reqif-syntax",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "reqif-rust"
@@ -407,19 +392,9 @@ dependencies = [
  "proc-macro2",
  "quote",
  "reqif-core",
- "reqif-macros",
- "reqif-syntax",
  "reqif-toml",
  "syn 2.0.119",
  "toml_edit 0.22.27",
-]
-
-[[package]]
-name = "reqif-syntax"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "syn 2.0.119",
 ]
 
 [[package]]

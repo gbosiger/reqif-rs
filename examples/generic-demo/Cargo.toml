@@ -4,9 +4,6 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-[dependencies]
-reqif-macros = { path = "../../crates/reqif-macros" }
-
 [package.metadata.req]
 root = true
 files = ["document.toml", "requirements.toml"]

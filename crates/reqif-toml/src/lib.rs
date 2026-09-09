@@ -115,7 +115,7 @@ fn emit_inner(
                 ));
             };
             let value = authoring_item(item, field_span.clone());
-            let values = if matches!(key, "defaults" | "annotations" | "declarations") {
+            let values = if matches!(key, "defaults" | "annotations") {
                 if !matches!(value.kind, AuthoringValueKind::Table(_)) {
                     return Err(frontend.error(field_span, "expected a singleton TOML table"));
                 }
@@ -136,7 +136,6 @@ fn emit_inner(
                 let mut declaration = Declaration {
                     family: key.into(),
                     value,
-                    symbol: None,
                 };
                 // Invalid or unsupported families remain the join resolver's concern.
                 if declaration_kind(source, &declaration)
@@ -179,7 +178,6 @@ fn compact_family(key: &str) -> bool {
             | "spec-relation"
             | "defaults"
             | "annotations"
-            | "declarations"
     )
 }
 

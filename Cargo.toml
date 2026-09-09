@@ -6,8 +6,6 @@ members = [
     "crates/reqif-rust",
     "crates/reqif-xml",
     "crates/cargo-req",
-    "crates/reqif-macros",
-    "crates/reqif-syntax",
     "examples/coverage-demo",
     "examples/coverage-demo/macros",
     "examples/generic-demo",

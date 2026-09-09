@@ -6,7 +6,6 @@ publish = false
 
 [dependencies]
 reqif-coverage-demo-macros = { path = "macros" }
-reqif-macros = { path = "../../crates/reqif-macros" }
 
 [dev-dependencies]
 reqif-core = { path = "../../crates/reqif-core" }
