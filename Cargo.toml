@@ -9,6 +9,9 @@ members = [
     "examples/coverage-demo",
     "examples/coverage-demo/macros",
     "examples/generic-demo",
+    "examples/s-core-demo",
+    "examples/s-core-demo/macros",
+    "examples/s-core-demo/profile-gen",
 ]
 
 [workspace.metadata.req]

@@ -21,7 +21,7 @@ Alternative IDs use the standard same-named association wrapper and record:
 
 ```xml
 <ALTERNATIVE-ID>
-  <ALTERNATIVE-ID IDENTIFIER="reqif-source:src/lib.rs#L14:C1"/>
+  <ALTERNATIVE-ID IDENTIFIER="reqif-rust:module::item"/>
 </ALTERNATIVE-ID>
 ```
 

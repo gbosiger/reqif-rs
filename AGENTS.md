@@ -284,11 +284,23 @@ are sites, not fields, variants, parameters, expressions, trait methods, foreign
 items inside extern blocks, or associated const/type attributes. See `compact.rs`
 and `crates/reqif-rust/README.md` for the exact item boundary.
 
+Named declaration profiles use `[reqif.declarations.NAME]` with `macros` and
+`type`. Registered Rust attributes require named fields and an `id`; model
+properties use `long_name`, `description`, and `last_change`, while remaining
+fields resolve through keys owned by the selected object type. An optional nested
+`links` table maps named string or string-array fields to relation types and emits
+typed relations from the declared object. Unknown fields and wrong native values
+fail at join; unregistered attributes remain ignored.
+
 Documented objects/relations and generated annotation objects/relations receive
-`AlternativeId` locators `reqif-source:<percent-encoded-path>#Lline:Ccolumn` at the
-original fence or attribute start, with one-based lines and Unicode-character columns.
-Only URI-unreserved path bytes and `/` remain literal. An explicit `alternative_id`
-on a direct declaration wins the one model slot. External identifiers are not
+stable `AlternativeId` locators
+`reqif-rust:module::Type::item` from the lexical Rust item context. They change when
+the item context changes, not when source paths or line positions move. These are
+navigation hints and need not be globally unique. The namespace is syntactic; do not
+resolve modules, imports, aliases, or macros. TOML-authored declarations retain precise
+`reqif-source:<percent-encoded-path>#Lline:Ccolumn` locators with one-based lines and
+Unicode-character columns. Only URI-unreserved path bytes and `/` remain literal.
+An explicit `alternative_id` on a direct declaration wins the one model slot. External identifiers are not
 globally indexed by `find`, need not be globally unique, and survive XML exchange.
 Library callers control locator paths through their loaded source names. For
 `cargo req` metadata discovery, paths under the workspace root are
@@ -306,7 +318,7 @@ Hash the fixed `cargo-reqif2 generated identity` domain, prefix, and components
 with u64 big-endian UTF-8 byte lengths in the fixed UUID URL namespace. Trace
 components are profile, source-path/item evidence, and target; hierarchy components
 are specification ID, child index, and object ID. Source line/column changes affect
-locators, not generated identity; trace IDs remain caller-source-path dependent.
+TOML locators, not Rust locators or generated identity; trace IDs remain caller-source-path dependent.
 Previously exported experimental generated IDs change with this algorithm.
 
 Compact defaults are deterministic: omitted `last_change` and generated header

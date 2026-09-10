@@ -101,22 +101,7 @@ fn assert_demo(store: &Store) {
         assert_eq!(value.string(A::TheValue), Some(text));
     }
 
-    let source = include_str!("../src/lib.rs");
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs");
-    let locator = |marker: &str, occurrence: usize| {
-        let (line, text) = source
-            .lines()
-            .enumerate()
-            .filter(|(_, text)| text.contains(marker))
-            .nth(occurrence)
-            .unwrap();
-        format!(
-            "reqif-source:{}#L{}:C{}",
-            path.display(),
-            line + 1,
-            text.find(marker).unwrap() + 1
-        )
-    };
+    let locator = |item: &str| format!("reqif-rust:{item}");
     let alternative_id = |id| {
         let node = store.node(id).unwrap();
         let children: Vec<_> = node
@@ -166,31 +151,28 @@ fn assert_demo(store: &Store) {
             );
         }
     }
-    assert_eq!(
-        alternative_id(user_requirement_id),
-        locator("```reqif-spec", 0)
-    );
+    assert_eq!(alternative_id(user_requirement_id), locator("addition"));
     assert_eq!(
         alternative_id(software_requirement_id),
-        locator("```reqif-spec", 1)
+        locator("addition::Adder")
     );
     assert_eq!(
         alternative_id(return_requirement_id),
-        locator("```reqif-spec", 2)
+        locator("addition::Adder::add")
     );
-    for (relation_type, object_type, object_id, marker, targets) in [
+    for (relation_type, object_type, object_id, item, targets) in [
         (
             "TYPE-DEMO-IMPLEMENTS",
             "TYPE-DEMO-IMPLEMENTATION",
             "IMPL-FN-ADD",
-            "#[implements(\"",
+            "addition::Adder::add",
             vec![software_requirement_id],
         ),
         (
             "TYPE-DEMO-TESTS",
             "TYPE-DEMO-TEST",
             "TST-ADDS_WITHOUT_OVERFLOW",
-            "#[tests(\"",
+            "addition::adds_without_overflow",
             vec![software_requirement_id, return_requirement_id],
         ),
     ] {
@@ -216,7 +198,7 @@ fn assert_demo(store: &Store) {
         assert_eq!(evidence.reference(R::Type), store.find(object_type));
         assert_eq!(evidence.string(A::Identifier), Some(object_id));
         for id in std::iter::once(evidence_id).chain(relations.iter().map(|(id, _)| *id)) {
-            assert_eq!(alternative_id(id), locator(marker, 0));
+            assert_eq!(alternative_id(id), locator(item));
             let identifier = store.node(id).unwrap().string(A::Identifier).unwrap();
             if id == evidence_id {
                 assert_eq!(identifier, object_id);

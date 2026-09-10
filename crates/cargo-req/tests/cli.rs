@@ -271,7 +271,7 @@ spec-object-type = [{id = "SOT-REQ", attributes = ["AD-TEXT"]}]
 
     let xml = success(&cli(dir.path(), &["export"]));
     assert!(xml.contains("reqif-source:header.toml#"));
-    assert!(xml.contains("reqif-source:member/src/lib.rs#"));
+    assert!(xml.contains("reqif-rust:member"));
     assert!(!xml.contains(&format!("reqif-source:{}", dir.path().display())));
 
     let explicit = success(&cli(
@@ -285,7 +285,7 @@ spec-object-type = [{id = "SOT-REQ", attributes = ["AD-TEXT"]}]
         ],
     ));
     assert!(explicit.contains("reqif-source:header.toml#"));
-    assert!(explicit.contains("reqif-source:member/src/lib.rs#"));
+    assert!(explicit.contains("reqif-rust:member"));
     assert!(!explicit.contains(&format!("reqif-source:{}", dir.path().display())));
 }
 

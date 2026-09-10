@@ -1,0 +1,1171 @@
+{
+  "needs_types_base_options": {
+    "mandatory_options": {
+      "version": "^[0-9]+$"
+    },
+    "optional_options": {
+      "source_code_link": "^https://github.com/.*",
+      "testlink": "^https://github.com/.*"
+    }
+  },
+  "needs_types": {
+    "aou_req": {
+      "title": "Assumption of Use Requirement",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "reqtype": "^(Functional|Interface|Process|Non-Functional)$",
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {
+        "hash": "^.*$",
+        "testcovered": "^(YES|NO)$"
+      },
+      "mandatory_links": {},
+      "optional_links": {},
+      "color": "#FCFCFC",
+      "parts": 3,
+      "tags": [
+        "requirement",
+        "requirement_excl_process"
+      ]
+    },
+    "assertion": {
+      "title": "Assertion",
+      "mandatory_options": {
+        "id": "^assertion__[0-9a-zA-Z_-]*$",
+        "status": "^(draft|valid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "links": "ANY"
+      },
+      "color": "#E1D5E7",
+      "parts": 3
+    },
+    "comp": {
+      "title": "Component",
+      "mandatory_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {
+        "belongs_to": "feat"
+      },
+      "optional_links": {
+        "consists_of": "comp",
+        "fulfils": "aou_req",
+        "implements": "logic_arc_int, real_arc_int_op",
+        "uses": "logic_arc_int, real_arc_int_op"
+      },
+      "color": "#D5E8D4",
+      "parts": 2,
+      "style": "card",
+      "tags": [
+        "architecture_element"
+      ]
+    },
+    "comp_arc_dyn": {
+      "title": "Component Sequence Diagram",
+      "mandatory_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {
+        "belongs_to": "comp"
+      },
+      "optional_links": {
+        "fulfils": "comp_req"
+      },
+      "color": "#D5E8D4",
+      "parts": 3,
+      "style": "card",
+      "tags": [
+        "architecture_view"
+      ]
+    },
+    "comp_arc_sta": {
+      "title": "Component Package Diagram",
+      "mandatory_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {
+        "belongs_to": "comp"
+      },
+      "optional_links": {
+        "fulfils": "comp_req",
+        "uses": "logic_arc_int, real_arc_int_op"
+      },
+      "color": "#D5E8D4",
+      "parts": 3,
+      "style": "card",
+      "tags": [
+        "architecture_view"
+      ]
+    },
+    "comp_req": {
+      "title": "Component Requirement",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "reqtype": "^(Functional|Interface|Process|Non-Functional)$",
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {
+        "hash": "^.*$",
+        "testcovered": "^(YES|NO)$"
+      },
+      "mandatory_links": {
+        "satisfied_by": "comp"
+      },
+      "optional_links": {
+        "covers": "aou_req",
+        "derived_from": "feat_req"
+      },
+      "color": "#D5E8D4",
+      "parts": 3,
+      "tags": [
+        "requirement",
+        "requirement_excl_process"
+      ]
+    },
+    "comp_saf_dfa": {
+      "title": "Component DFA (Dependent Failure Analysis)",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "failure_effect": "^.+$",
+        "failure_id": "^.+$",
+        "status": "^(valid|invalid)$",
+        "sufficient": "^(yes|no)$"
+      },
+      "optional_options": {
+        "mitigation_issue": "^https://github\\.com/[^/]+/[^/]+/issues/\\d+$",
+        "safety_relevant": "^(yes|no)$"
+      },
+      "mandatory_links": {
+        "violates": "comp_arc_sta"
+      },
+      "optional_links": {
+        "mitigated_by": "comp_req, aou_req"
+      },
+      "color": "#D5E8D4",
+      "parts": 3,
+      "tags": [
+        "dependent_failure_analysis",
+        "safety_analysis"
+      ]
+    },
+    "comp_saf_fmea": {
+      "title": "Component FMEA (Failure Mode and Effects Analysis)",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "failure_effect": "^.+$",
+        "fault_id": "^.+$",
+        "status": "^(valid|invalid)$",
+        "sufficient": "^(yes|no)$"
+      },
+      "optional_options": {
+        "mitigation_issue": "^https://github\\.com/[^/]+/[^/]+/issues/\\d+$",
+        "root_cause": "^[\\s\\S]+$",
+        "safety_relevant": "^(yes|no)$"
+      },
+      "mandatory_links": {
+        "violates": "comp_arc_dyn, comp_arc_sta"
+      },
+      "optional_links": {
+        "mitigated_by": "comp_req, aou_req"
+      },
+      "color": "#D5E8D4",
+      "parts": 3,
+      "tags": [
+        "failure_mode_effects_analysis",
+        "safety_analysis"
+      ]
+    },
+    "comp_sec_ana": {
+      "title": "Component Security Analysis (Threat Scenario)",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "status": "^(valid|invalid)$",
+        "sufficient": "^(yes|no)$",
+        "threat_effect": "^.+$",
+        "threat_scenario_id": "^(AS_01_(01|02|04|05|06|07|09|10)|CO_01_0[1-7]|SC_01_0[2-5]|SI_01_0[2-5]|UI_01_(0[1-9]|1[0-2]))$"
+      },
+      "optional_options": {
+        "mitigation_issue": "^https://github\\.com/[^/]+/[^/]+/issues/\\d+$"
+      },
+      "mandatory_links": {},
+      "optional_links": {
+        "mitigated_by": "comp_req, aou_req"
+      },
+      "color": "#D5E8D4",
+      "parts": 3,
+      "tags": [
+        "threat_scenario",
+        "security_analysis"
+      ]
+    },
+    "comp_sec_threat": {
+      "title": "Component Security Analysis Threat (STRIDE)",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "status": "^(valid|invalid)$",
+        "threat_id": "^(AU_01_0[1-3]|AZ_01_0[1-3]|CT_01_0[1-2]|DS_01_0[1-3]|EX_01_0[1-6]|LA_01_0[1-3]|MT_01_0[1-7])$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {},
+      "color": "#D5E8D4",
+      "parts": 3,
+      "tags": [
+        "stride_threat",
+        "security_analysis"
+      ]
+    },
+    "dec_rec": {
+      "title": "Decision Record",
+      "mandatory_options": {
+        "context": "^.+$",
+        "decision": "^.+$",
+        "status": "^(proposed|accepted|deprecated|rejected|superseded)$"
+      },
+      "optional_options": {
+        "consequences": "^.*$",
+        "tracking": "^https://github\\.com/[^/]+/[^/]+/issues/\\d+$"
+      },
+      "mandatory_links": {},
+      "optional_links": {
+        "affects": "ANY"
+      }
+    },
+    "doc_concept": {
+      "title": "Concept Definition",
+      "mandatory_options": {
+        "status": "^(valid|draft)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {},
+      "parts": 2
+    },
+    "doc_getstrt": {
+      "title": "Getting Started",
+      "mandatory_options": {
+        "status": "^(valid|draft)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {},
+      "parts": 2
+    },
+    "doc_tool": {
+      "title": "Tool Verification Report",
+      "mandatory_options": {
+        "safety_affected": "^(YES|NO)$",
+        "security_affected": "^(YES|NO)$",
+        "status": "^(draft|evaluated|qualified|released|rejected)$",
+        "tcl": "^(LOW|HIGH)$"
+      },
+      "optional_options": {
+        "approver": "^.*$",
+        "author": "^.*$",
+        "reviewer": "^.*$",
+        "tool_version": "^.*$"
+      },
+      "mandatory_links": {},
+      "optional_links": {
+        "realizes": "workproduct"
+      },
+      "parts": 2
+    },
+    "document": {
+      "title": "Generic Document",
+      "mandatory_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|draft|invalid)$"
+      },
+      "optional_options": {
+        "approver": "^.*$",
+        "author": "^.*$",
+        "reviewer": "^.*$"
+      },
+      "mandatory_links": {
+        "realizes": "workproduct"
+      },
+      "optional_links": {},
+      "parts": 2,
+      "prefix": "doc__"
+    },
+    "feat": {
+      "title": "Feature",
+      "mandatory_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "includes": "logic_arc_int, logic_arc_int_op",
+        "provides": "logic_arc_int, logic_arc_int_op",
+        "uses": "logic_arc_int, logic_arc_int_op"
+      },
+      "color": "#FFF2CC",
+      "parts": 2,
+      "style": "card",
+      "tags": [
+        "architecture_element"
+      ]
+    },
+    "feat_arc_dyn": {
+      "title": "Feature Sequence Diagram",
+      "mandatory_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {
+        "belongs_to": "feat"
+      },
+      "optional_links": {
+        "fulfils": "feat_req"
+      },
+      "color": "#FFF2CC",
+      "parts": 3,
+      "style": "card",
+      "tags": [
+        "architecture_view",
+        "architecture_element"
+      ]
+    },
+    "feat_arc_sta": {
+      "title": "Feature & Feature Package Diagram",
+      "mandatory_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {
+        "belongs_to": "feat",
+        "includes": "logic_arc_int, logic_arc_int_op"
+      },
+      "optional_links": {
+        "fulfils": "feat_req, aou_req"
+      },
+      "color": "#FFF2CC",
+      "parts": 3,
+      "style": "card",
+      "tags": [
+        "architecture_element",
+        "architecture_view"
+      ]
+    },
+    "feat_req": {
+      "title": "Feature Requirement",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "reqtype": "^(Functional|Interface|Process|Non-Functional)$",
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$",
+        "valid_from": "^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(\\.(0|[1-9]\\d*))?$"
+      },
+      "optional_options": {
+        "hash": "^.*$",
+        "testcovered": "^(YES|NO)$",
+        "valid_until": "^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(\\.(0|[1-9]\\d*))?$"
+      },
+      "mandatory_links": {
+        "satisfied_by": "feat"
+      },
+      "optional_links": {
+        "covers": "aou_req",
+        "derived_from": "stkh_req"
+      },
+      "color": "#FFF2CC",
+      "parts": 3,
+      "style": "node",
+      "tags": [
+        "requirement",
+        "requirement_excl_process"
+      ]
+    },
+    "feat_saf_dfa": {
+      "title": "Feature DFA (Dependent Failure Analysis)",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "failure_effect": "^.+$",
+        "failure_id": "^.+$",
+        "status": "^(valid|invalid)$",
+        "sufficient": "^(yes|no)$"
+      },
+      "optional_options": {
+        "mitigation_issue": "^https://github\\.com/[^/]+/[^/]+/issues/\\d+$",
+        "safety_relevant": "^(yes|no)$"
+      },
+      "mandatory_links": {
+        "violates": "feat_arc_sta"
+      },
+      "optional_links": {
+        "mitigated_by": "feat_req, aou_req"
+      },
+      "color": "#FFF2CC",
+      "parts": 3,
+      "tags": [
+        "dependent_failure_analysis",
+        "safety_analysis"
+      ]
+    },
+    "feat_saf_fmea": {
+      "title": "Feature FMEA (Failure Mode and Effects Analysis)",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "failure_effect": "^.+$",
+        "fault_id": "^.+$",
+        "status": "^(valid|invalid)$",
+        "sufficient": "^(yes|no)$"
+      },
+      "optional_options": {
+        "mitigation_issue": "^https://github\\.com/[^/]+/[^/]+/issues/\\d+$",
+        "root_cause": "^[\\s\\S]+$",
+        "safety_relevant": "^(yes|no)$"
+      },
+      "mandatory_links": {
+        "violates": "feat_arc_dyn, feat_arc_sta"
+      },
+      "optional_links": {
+        "mitigated_by": "feat_req, aou_req"
+      },
+      "color": "#FFF2CC",
+      "parts": 3,
+      "tags": [
+        "failure_mode_effects_analysis",
+        "safety_analysis"
+      ]
+    },
+    "feat_sec_ana": {
+      "title": "Feature Security Analysis (Threat Scenario)",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "status": "^(valid|invalid)$",
+        "sufficient": "^(yes|no)$",
+        "threat_effect": "^.+$",
+        "threat_scenario_id": "^(AS_01_(01|02|04|05|06|07|09|10)|CO_01_0[1-7]|SC_01_0[2-5]|SI_01_0[2-5]|UI_01_(0[1-9]|1[0-2]))$"
+      },
+      "optional_options": {
+        "mitigation_issue": "^https://github\\.com/[^/]+/[^/]+/issues/\\d+$"
+      },
+      "mandatory_links": {},
+      "optional_links": {
+        "mitigated_by": "feat_req, aou_req"
+      },
+      "color": "#FFF2CC",
+      "parts": 3,
+      "tags": [
+        "threat_scenario",
+        "security_analysis"
+      ]
+    },
+    "feat_sec_threat": {
+      "title": "Feature Security Analysis Threat (STRIDE)",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "status": "^(valid|invalid)$",
+        "threat_id": "^(AU_01_0[1-3]|AZ_01_0[1-3]|CT_01_0[1-2]|DS_01_0[1-3]|EX_01_0[1-6]|LA_01_0[1-3]|MT_01_0[1-7])$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {},
+      "color": "#FFF2CC",
+      "parts": 3,
+      "tags": [
+        "stride_threat",
+        "security_analysis"
+      ]
+    },
+    "gd_chklst": {
+      "title": "Process Checklist",
+      "mandatory_options": {
+        "status": "^(valid|draft)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "complies": "std_req"
+      },
+      "color": "#E1D5E7",
+      "parts": 2
+    },
+    "gd_guidl": {
+      "title": "Process Guideline",
+      "mandatory_options": {
+        "status": "^(valid|draft)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "complies": "std_req"
+      },
+      "color": "#E1D5E7",
+      "parts": 2
+    },
+    "gd_method": {
+      "title": "Process Method",
+      "mandatory_options": {
+        "status": "^(valid|draft)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "complies": "std_req"
+      },
+      "color": "#E1D5E7",
+      "parts": 2,
+      "prefix": "gd_meth__"
+    },
+    "gd_req": {
+      "title": "Process Requirements",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "complies": "std_req",
+        "satisfies": "workflow"
+      },
+      "color": "#E1D5E7",
+      "parts": 2,
+      "tags": [
+        "requirement"
+      ]
+    },
+    "gd_temp": {
+      "title": "Process Template",
+      "mandatory_options": {
+        "status": "^(valid|draft)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "complies": "std_req"
+      },
+      "color": "#E1D5E7",
+      "parts": 2
+    },
+    "logic_arc_int": {
+      "title": "Logical Interface & Feature Interface View",
+      "mandatory_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "fulfils": "feat_req",
+        "included_by": "feat"
+      },
+      "color": "#FFF2CC",
+      "parts": 3,
+      "style": "card",
+      "tags": [
+        "architecture_element",
+        "architecture_view"
+      ]
+    },
+    "logic_arc_int_op": {
+      "title": "Logical Interface Operation",
+      "mandatory_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {
+        "included_by": "logic_arc_int"
+      },
+      "optional_links": {},
+      "color": "#FFF2CC",
+      "parts": 3,
+      "style": "card",
+      "tags": [
+        "architecture_element"
+      ]
+    },
+    "mod": {
+      "title": "Module",
+      "mandatory_options": {},
+      "optional_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "mandatory_links": {
+        "includes": "comp"
+      },
+      "optional_links": {},
+      "color": "#D5E8D4",
+      "parts": 2,
+      "style": "card",
+      "tags": [
+        "architecture_element"
+      ]
+    },
+    "mod_ver_report": {
+      "title": "Module Verification Report",
+      "mandatory_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$",
+        "verification_method": "^.+$"
+      },
+      "optional_options": {
+        "applies_to_module_version": "^.*$",
+        "branch_coverage_percent": "^(100|[1-9]?[0-9])$",
+        "line_coverage_percent": "^(100|[1-9]?[0-9])$",
+        "requirements_tests_completely_passed_percent": "^(100|[1-9]?[0-9])$"
+      },
+      "mandatory_links": {
+        "belongs_to": "mod"
+      },
+      "optional_links": {
+        "contains": "ANY",
+        "covers": "ANY",
+        "evidence": "ANY",
+        "realizes": "workproduct"
+      },
+      "parts": 3,
+      "prefix": "mod_vrep__",
+      "tags": [
+        "verification_report"
+      ]
+    },
+    "mod_view_dyn": {
+      "title": "Module Architecture Dynamic View",
+      "mandatory_options": {},
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "belongs_to": "mod"
+      },
+      "color": "#D5E8D4",
+      "parts": 3,
+      "style": "card"
+    },
+    "mod_view_sta": {
+      "title": "Module Architecture Static View",
+      "mandatory_options": {},
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "belongs_to": "mod",
+        "includes": "comp"
+      },
+      "color": "#D5E8D4",
+      "parts": 3,
+      "style": "card",
+      "tags": [
+        "architecture_view"
+      ]
+    },
+    "plat_saf_dfa": {
+      "title": "Platform Dependent Failure Analysis",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "failure_effect": "^.+$",
+        "failure_id": "^.+$",
+        "status": "^(valid|invalid)$",
+        "sufficient": "^(yes|no)$"
+      },
+      "optional_options": {
+        "mitigation_issue": "^https://github\\.com/[^/]+/[^/]+/issues/\\d+$",
+        "safety_relevant": "^(yes|no)$"
+      },
+      "mandatory_links": {
+        "violates": "feat_arc_sta"
+      },
+      "optional_links": {
+        "mitigated_by": "stkh_req, aou_req"
+      },
+      "color": "#DAE8FC",
+      "parts": 3
+    },
+    "plat_sec_ana": {
+      "title": "Platform Security Analysis (Threat Scenario)",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "status": "^(valid|invalid)$",
+        "sufficient": "^(yes|no)$",
+        "threat_effect": "^.+$",
+        "threat_scenario_id": "^(AS_01_(01|02|04|05|06|07|09|10)|CO_01_0[1-7]|SC_01_0[2-5]|SI_01_0[2-5]|UI_01_(0[1-9]|1[0-2]))$"
+      },
+      "optional_options": {
+        "mitigation_issue": "^https://github\\.com/[^/]+/[^/]+/issues/\\d+$"
+      },
+      "mandatory_links": {},
+      "optional_links": {
+        "mitigated_by": "feat_req, aou_req"
+      },
+      "color": "#DAE8FC",
+      "parts": 3,
+      "tags": [
+        "threat_scenario",
+        "security_analysis"
+      ]
+    },
+    "plat_sec_threat": {
+      "title": "Platform Security Analysis Threat (STRIDE)",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$",
+        "status": "^(valid|invalid)$",
+        "threat_id": "^(AU_01_0[1-3]|AZ_01_0[1-3]|CT_01_0[1-2]|DS_01_0[1-3]|EX_01_0[1-6]|LA_01_0[1-3]|MT_01_0[1-7])$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {},
+      "color": "#DAE8FC",
+      "parts": 3,
+      "tags": [
+        "stride_threat",
+        "security_analysis"
+      ]
+    },
+    "real_arc_int": {
+      "title": "Interface & Component Interface",
+      "mandatory_options": {
+        "language": "^(cpp|rust)$",
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "fulfils": "comp_req"
+      },
+      "color": "#D5E8D4",
+      "parts": 3,
+      "style": "card",
+      "tags": [
+        "architecture_element",
+        "architecture_view"
+      ]
+    },
+    "real_arc_int_op": {
+      "title": "Interface Operation",
+      "mandatory_options": {
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {
+        "included_by": "real_arc_int"
+      },
+      "optional_links": {
+        "implements": "logic_arc_int_op"
+      },
+      "color": "#D5E8D4",
+      "parts": 3,
+      "style": "card",
+      "tags": [
+        "architecture_element"
+      ]
+    },
+    "review_header": {
+      "title": "Review Header",
+      "mandatory_options": {
+        "approvers": "^.+$",
+        "hash": "^.+$",
+        "reviewers": "^.+$",
+        "template": "^.+$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {},
+      "parts": 3
+    },
+    "role": {
+      "title": "Role",
+      "mandatory_options": {},
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "contains": "role"
+      },
+      "color": "#E1D5E7",
+      "parts": 2,
+      "prefix": "rl__"
+    },
+    "std_req": {
+      "title": "Standard Requirement",
+      "mandatory_options": {
+        "id": "^std_req__(iso26262|isosae21434|isopas8926|aspice_40)__[0-9a-zA-Z_-]*$",
+        "status": "^(valid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "links": "ANY"
+      },
+      "color": "#E1D5E7",
+      "parts": 3
+    },
+    "std_wp": {
+      "title": "Standard Work Product",
+      "mandatory_options": {
+        "id": "^std_wp__(iso26262|isosae21434|isopas8926|aspice_40)__[0-9a-z_]*$",
+        "status": "^(valid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {},
+      "color": "#E1D5E7",
+      "parts": 3
+    },
+    "stkh_req": {
+      "title": "Stakeholder Requirement",
+      "mandatory_options": {
+        "rationale": "^.+$",
+        "reqtype": "^(Functional|Interface|Process|Non-Functional)$",
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "status": "^(valid|invalid)$",
+        "valid_from": "^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(\\.(0|[1-9]\\d*))?$"
+      },
+      "optional_options": {
+        "hash": "^.*$",
+        "testcovered": "^(YES|NO)$",
+        "valid_until": "^v(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(\\.(0|[1-9]\\d*))?$"
+      },
+      "mandatory_links": {},
+      "optional_links": {},
+      "color": "#DAE8FC",
+      "parts": 3,
+      "tags": [
+        "requirement",
+        "requirement_excl_process"
+      ]
+    },
+    "tenet": {
+      "title": "Tenet",
+      "mandatory_options": {
+        "id": "^tenet__[0-9a-zA-Z_-]*$",
+        "status": "^(draft|valid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "links": "ANY"
+      },
+      "color": "#E1D5E7",
+      "parts": 3
+    },
+    "testcase": {
+      "title": "Testcase Needs parsed from test.xml files",
+      "mandatory_options": {},
+      "optional_options": {
+        "derivation_technique": "^.*$",
+        "file": "^.*$",
+        "line": "^.*$",
+        "name": "^.*$",
+        "result": "^.*$",
+        "result_text": "^.*$",
+        "test_type": "^.*$"
+      },
+      "mandatory_links": {},
+      "optional_links": {
+        "fully_verifies": "ANY",
+        "partially_verifies": "ANY"
+      }
+    },
+    "tool_req": {
+      "title": "Tool Requirement",
+      "mandatory_options": {
+        "content": "^[\\s\\S]+$"
+      },
+      "optional_options": {
+        "hash": "^.*$",
+        "implemented": "^(YES|PARTIAL|NO)$",
+        "parent_covered": "^.*$",
+        "parent_has_problem": "^.*$",
+        "safety": "^(QM|ASIL_B)$",
+        "security": "^(YES|NO)$",
+        "tags": "^.*$",
+        "testcovered": "^(YES|NO)$"
+      },
+      "mandatory_links": {},
+      "optional_links": {
+        "satisfies": "gd_req, stkh_req, feat_req, comp_req"
+      },
+      "color": "#F5F5F5",
+      "parts": 2,
+      "tags": [
+        "requirement",
+        "requirement_excl_process"
+      ]
+    },
+    "tsf": {
+      "title": "TSF",
+      "mandatory_options": {
+        "id": "^tsf__[0-9a-zA-Z_-]*$",
+        "status": "^(draft|valid)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "links": "ANY"
+      },
+      "color": "#E1D5E7",
+      "parts": 3
+    },
+    "workflow": {
+      "title": "Workflow",
+      "mandatory_options": {
+        "status": "^(valid|draft)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {
+        "approved_by": "role",
+        "input": "workproduct",
+        "output": "workproduct",
+        "responsible": "role"
+      },
+      "optional_links": {
+        "contains": "gd_req, gd_temp, gd_chklst, gd_guidl, gd_method",
+        "has": "doc_getstrt, doc_concept",
+        "supported_by": "role"
+      },
+      "color": "#E1D5E7",
+      "parts": 2,
+      "prefix": "wf__"
+    },
+    "workproduct": {
+      "title": "Workproduct",
+      "mandatory_options": {
+        "status": "^(valid|draft)$"
+      },
+      "optional_options": {},
+      "mandatory_links": {},
+      "optional_links": {
+        "complies": "std_wp, std_req"
+      },
+      "color": "#E1D5E7",
+      "parts": 2,
+      "prefix": "wp__"
+    }
+  },
+  "graph_checks": {
+    "tool_req__docs_common_attr_safety_link_check": {
+      "needs": {
+        "include": "stkh_req, feat_req, comp_req, aou_req, gd_req, tool_req",
+        "condition": "safety == QM"
+      },
+      "check": {
+        "derived_from": "safety == QM"
+      },
+      "explanation": "QM requirements cannot be derived from ASIL requirements."
+    },
+    "tool_req__docs_arch_link_qm_to_safety_req": {
+      "needs": {
+        "include": "feat_arc_sta, logic_arc_int, logic_arc_int_op, comp_arc_sta, real_arc_int, real_arc_int_op",
+        "condition": "safety == QM"
+      },
+      "check": {
+        "fulfils": "safety != QM"
+      },
+      "explanation": "An QM architecture element cannot implement ASIL requirements."
+    },
+    "tool_req__docs_req_arch_link_safety_to_arch": {
+      "needs": {
+        "include": "feat_arc_sta, logic_arc_int, logic_arc_int_op, comp_arc_sta, real_arc_int, real_arc_int_op",
+        "condition": {
+          "and": [
+            "safety != QM",
+            "status == valid"
+          ]
+        }
+      },
+      "check": {
+        "implements": {
+          "and": [
+            "safety != QM",
+            "status == valid"
+          ]
+        }
+      },
+      "explanation": "An safety architecture element can only link other safety architecture elements."
+    },
+    "tool_req__docs_arch_link_security": {
+      "needs": {
+        "include": "feat_arc_sta, logic_arc_int, logic_arc_int_op, comp_arc_sta, real_arc_int, real_arc_int_op",
+        "condition": "security == YES"
+      },
+      "check": {
+        "implements": "security == YES"
+      },
+      "explanation": "An security architecture element can only link other security architecture elements."
+    },
+    "workproduct_aspice_40": {
+      "needs": {
+        "include": "workproduct",
+        "condition": "complies != []"
+      },
+      "check": {
+        "complies": {
+          "or": [
+            "id contains aspice_40__iic",
+            "id contains std_wp"
+          ]
+        }
+      },
+      "explanation": "Workproducts may only link to ASPICE 40 IIC stakeholder requirements. Please ensure that the linked requirement is an ASPICE 40 IIC stakeholder requirement."
+    }
+  },
+  "needs_extra_links": {
+    "contains": {
+      "incoming": "contained by",
+      "outgoing": "contains"
+    },
+    "has": {
+      "incoming": "relates to",
+      "outgoing": "has"
+    },
+    "input": {
+      "incoming": "is input to",
+      "outgoing": "needs input"
+    },
+    "output": {
+      "incoming": "is output from",
+      "outgoing": "outputs"
+    },
+    "responsible": {
+      "incoming": "is responsible for",
+      "outgoing": "responsible"
+    },
+    "approved_by": {
+      "incoming": "approves",
+      "outgoing": "approved by"
+    },
+    "supported_by": {
+      "incoming": "supports",
+      "outgoing": "supported by"
+    },
+    "complies": {
+      "incoming": "complies to",
+      "outgoing": "complies"
+    },
+    "realizes": {
+      "incoming": "realized by",
+      "outgoing": "realizes"
+    },
+    "affects": {
+      "incoming": "affected by",
+      "outgoing": "affects"
+    },
+    "derived_from": {
+      "incoming": "derives",
+      "outgoing": "derived from"
+    },
+    "covers": {
+      "incoming": "covered by",
+      "outgoing": "covers"
+    },
+    "consists_of": {
+      "incoming": "forms part of",
+      "outgoing": "consists of"
+    },
+    "belongs_to": {
+      "incoming": "has",
+      "outgoing": "belongs to"
+    },
+    "satisfied_by": {
+      "incoming": "satisfies",
+      "outgoing": "satisfied by"
+    },
+    "satisfies": {
+      "incoming": "satisfied by",
+      "outgoing": "satisfies"
+    },
+    "fulfils": {
+      "incoming": "fulfilled by",
+      "outgoing": "fulfils"
+    },
+    "implements": {
+      "incoming": "implemented by",
+      "outgoing": "implements"
+    },
+    "uses": {
+      "incoming": "used by",
+      "outgoing": "uses"
+    },
+    "provides": {
+      "incoming": "provided by",
+      "outgoing": "provides"
+    },
+    "includes": {
+      "incoming": "included by",
+      "outgoing": "includes"
+    },
+    "included_by": {
+      "incoming": "includes",
+      "outgoing": "included by"
+    },
+    "mitigated_by": {
+      "incoming": "mitigates",
+      "outgoing": "mitigated_by"
+    },
+    "violates": {
+      "incoming": "violated_by",
+      "outgoing": "violates"
+    },
+    "fully_verifies": {
+      "incoming": "fully_verified_by",
+      "outgoing": "fully_verifies"
+    },
+    "partially_verifies": {
+      "incoming": "partially_verified_by",
+      "outgoing": "partially_verifies"
+    },
+    "evidence": {
+      "incoming": "evidence_for",
+      "outgoing": "evidence"
+    }
+  },
+  "prohibited_words_checks": {
+    "title_check": {
+      "title": [
+        "shall",
+        "must",
+        "will"
+      ]
+    },
+    "content_check": {
+      "types": [
+        "requirement_excl_process"
+      ],
+      "content": [
+        "just",
+        "about",
+        "really",
+        "some",
+        "thing",
+        "absolutely"
+      ]
+    }
+  }
+}

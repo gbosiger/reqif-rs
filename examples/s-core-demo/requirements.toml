@@ -1,0 +1,7 @@
+[reqif]
+specification-type = [{id = "ST-S-CORE-DEMO"}]
+specification = [{
+  id = "SPEC-S-CORE-DEMO",
+  type = "ST-S-CORE-DEMO",
+  children = ["tool_req__resource_loader", "testcase__resource_loader__loads_toml"]
+}]

@@ -1,0 +1,7 @@
+[reqif.header]
+identifier = "DOC-S-CORE-DEMO"
+creation_time = "2026-09-10T00:00:00Z"
+reqif_tool_id = "cargo-reqif2"
+reqif_version = "1.2"
+source_tool_id = "cargo-reqif2"
+title = "Eclipse S-Core metamodel demo"

@@ -4,6 +4,10 @@
 `reqif-relation` fences. It also collects syntax-only project attributes whose exact
 paths and model mappings are configured in compact TOML.
 
+Named declaration profiles also support attributes such as
+`#[tool_req(id = "tool_req__login", content = "Users shall log in.", version = 1)]`.
+Optional profile link fields create typed relations from that declared object.
+
 ````rust
 /// ```reqif-spec
 /// id = "REQ-001"

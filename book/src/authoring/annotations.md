@@ -31,3 +31,33 @@ Unregistered attributes and their argument errors are ignored.
 Profiles are validated even when unused. Generated annotation objects cannot become
 annotation targets. Static evidence does not prove execution or satisfaction;
 project policy remains a separate check.
+
+## Named Declarations
+
+Declaration profiles map named Rust attribute fields directly to an ordinary
+`SpecObjectType`:
+
+```toml
+[reqif.declarations.tool_req]
+macros = ["tool_req", "project_macros::tool_req"]
+type = "SOT-TOOL-REQ"
+
+[reqif.declarations.tool_req.links]
+verifies = "SRT-VERIFIES"
+```
+
+```rust
+#[tool_req(
+    id = "tool_req__loader",
+    content = "The loader shall accept TOML.",
+    version = 1,
+    verifies = ["tool_req__parser"],
+)]
+fn loader() {}
+```
+
+`id` is required. `long_name`, `description`, and `last_change` map to model
+properties. Other fields resolve through keys owned by the selected type. Link
+fields accept one target string or an array and create typed `SpecRelation`s.
+Unknown fields and invalid native values fail at join. As with evidence annotations,
+only exact registered macro paths are selected.

@@ -12,7 +12,7 @@
 //! trait methods, foreign items, and opaque macro bodies are not annotation sites.
 //!
 //! Collected declarations and generated annotation records receive source
-//! `AlternativeId`s in the form `reqif-source:<percent-path>#Lline:Ccolumn`.
+//! stable `AlternativeId`s in the form `reqif-rust:module::item`.
 
 use std::borrow::Cow;
 

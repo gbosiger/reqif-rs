@@ -16,6 +16,7 @@
 - [Examples](examples/README.md)
     - [Generic Demo](examples/generic-demo.md)
     - [Coverage Demo](examples/coverage-demo.md)
+    - [Eclipse S-Core Demo](examples/s-core-demo.md)
 - [Internals](internals/README.md)
     - [Loading and Validation](internals/loading.md)
     - [Parser Adapters](internals/adapters.md)

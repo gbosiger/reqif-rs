@@ -65,15 +65,32 @@ pub fn source_locator(source: &LoadedSource, span: Range<usize>) -> Result<Strin
     let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
     let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
     let mut locator = String::from("reqif-source:");
-    for byte in source.locator_path().as_os_str().as_encoded_bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~/".contains(byte) {
+    encode_locator_component(
+        &mut locator,
+        source.locator_path().as_os_str().as_encoded_bytes(),
+        b"/",
+    );
+    write!(locator, "#L{line}:C{column}").unwrap();
+    Ok(locator)
+}
+
+/// Locate a Rust item by its lexical item path. Unlike source spans and paths,
+/// this remains stable when unrelated lines are edited or the file moves.
+pub fn rust_item_locator(item: &str) -> String {
+    let mut locator = String::from("reqif-rust:");
+    encode_locator_component(&mut locator, item.as_bytes(), b":");
+    locator
+}
+
+fn encode_locator_component(locator: &mut String, bytes: &[u8], extra: &[u8]) {
+    use std::fmt::Write;
+    for byte in bytes {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(byte) || extra.contains(byte) {
             locator.push(char::from(*byte));
         } else {
             write!(locator, "%{byte:02X}").unwrap();
         }
     }
-    write!(locator, "#L{line}:C{column}").unwrap();
-    Ok(locator)
 }
 
 fn error(source: &LoadedSource, value: &AuthoringValue, message: impl Into<String>) -> Diagnostic {
@@ -703,6 +720,15 @@ fn item_id(prefix: &str, item: &str) -> Option<String> {
     (!suffix.is_empty()).then(|| format!("{prefix}-{suffix}"))
 }
 
+fn valid_macro_path(path: &str) -> bool {
+    path.split("::").all(|part| {
+        let mut chars = part.chars();
+        chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
+            && chars.all(|c| c == '_' || c.is_alphanumeric())
+            && part != "_"
+    })
+}
+
 /// Resolve compact syntax only after the complete resource batch is available.
 /// Returned resources preserve caller order. Candidate-only resources with no
 /// registered annotation are omitted because they contribute no ReqIF data.
@@ -729,8 +755,10 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         origins: BTreeMap::new(),
     };
     let mut profiles = BTreeMap::<String, (usize, AuthoringValue)>::new();
+    let mut declaration_profiles = BTreeMap::<String, (usize, AuthoringValue)>::new();
     let mut annotations = Vec::new();
     let mut candidates = Vec::new();
+    let mut declaration_candidates = Vec::new();
     let mut candidate_only = vec![false; resources.len()];
     let mut selected_candidates = vec![false; resources.len()];
     let mut first_compact = None;
@@ -748,19 +776,28 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         }
         let authoring = std::mem::take(&mut resource.authoring);
         candidate_only[r] = !authoring.declarations.is_empty()
-            && authoring
-                .declarations
-                .iter()
-                .all(|declaration| declaration.family == "annotation-use");
+            && authoring.declarations.iter().all(|declaration| {
+                matches!(
+                    declaration.family.as_str(),
+                    "annotation-use" | "declaration-use"
+                )
+            });
         for declaration in authoring.declarations {
             if declaration.family == "annotation-use" {
                 candidates.push((r, declaration));
                 continue;
             }
+            if declaration.family == "declaration-use" {
+                declaration_candidates.push((r, declaration));
+                continue;
+            }
             first_compact.get_or_insert(r);
             let source = &resolver.sources[r];
             let fields = table(source, &declaration.value)?;
-            if matches!(declaration.family.as_str(), "defaults" | "annotations") {
+            if matches!(
+                declaration.family.as_str(),
+                "defaults" | "annotations" | "declarations"
+            ) {
                 for (key, value) in fields {
                     let map = if declaration.family == "defaults" {
                         if !matches!(
@@ -810,8 +847,10 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                             }
                         }
                         &mut resolver.defaults
-                    } else {
+                    } else if declaration.family == "annotations" {
                         &mut profiles
+                    } else {
+                        &mut declaration_profiles
                     };
                     if let Some((first_r, first)) = map.get(key) {
                         if !same_value(first, value) {
@@ -983,6 +1022,66 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
     }
     // Validate even unused profiles; configuration is never silently ignored.
     let mut macros = BTreeMap::new();
+    let mut declaration_macros = BTreeMap::new();
+    for (profile, (r, config)) in &declaration_profiles {
+        let source = &resolver.sources[*r];
+        let fields = table(source, config)?;
+        for (key, value) in &fields {
+            if !matches!(*key, "type" | "macros" | "links") {
+                return Err(error(
+                    source,
+                    value,
+                    format!("unknown declaration configuration field {key:?}"),
+                ));
+            }
+        }
+        let type_value = required(source, config, &fields, "type")?;
+        let type_id = text(source, type_value)?;
+        if !resolver
+            .ids
+            .get(type_id)
+            .is_some_and(|(kind, _)| *kind == K::SpecObjectType)
+        {
+            return Err(error(
+                source,
+                type_value,
+                format!("declaration type {type_id:?} must name a SpecObjectType"),
+            ));
+        }
+        let paths = required(source, config, &fields, "macros")?;
+        for value in array(source, paths)? {
+            let path = text(source, value)?;
+            if !valid_macro_path(path) {
+                return Err(error(source, value, "invalid declaration macro path"));
+            }
+            if declaration_macros
+                .insert(path.to_owned(), profile.clone())
+                .is_some()
+            {
+                return Err(error(
+                    source,
+                    value,
+                    format!("duplicate declaration macro registration {path:?}"),
+                ));
+            }
+        }
+        if let Some(links) = fields.get("links") {
+            for (link, relation_type) in table(source, links)? {
+                let relation_type_id = text(source, relation_type)?;
+                if !resolver
+                    .ids
+                    .get(relation_type_id)
+                    .is_some_and(|(kind, _)| *kind == K::SpecRelationType)
+                {
+                    return Err(error(
+                        source,
+                        relation_type,
+                        format!("declaration link {link:?} must name a SpecRelationType"),
+                    ));
+                }
+            }
+        }
+    }
     for (profile, (r, config)) in &profiles {
         let source = &resolver.sources[*r];
         let fields = table(source, config)?;
@@ -1008,15 +1107,12 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         if let Some(paths) = fields.get("macros") {
             for value in array(source, paths)? {
                 let path = text(source, value)?;
-                if !path.split("::").all(|part| {
-                    let mut chars = part.chars();
-                    chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
-                        && chars.all(|c| c == '_' || c.is_alphanumeric())
-                        && part != "_"
-                }) {
+                if !valid_macro_path(path) {
                     return Err(error(source, value, "invalid annotation macro path"));
                 }
-                if macros.insert(path.to_owned(), profile.clone()).is_some() {
+                if declaration_macros.contains_key(path)
+                    || macros.insert(path.to_owned(), profile.clone()).is_some()
+                {
                     return Err(error(
                         source,
                         value,
@@ -1129,6 +1225,167 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             }
         }
     }
+    for (r, candidate) in declaration_candidates {
+        let source = &resolver.sources[r];
+        let fields = table(source, &candidate.value)?;
+        let path = text(source, required(source, &candidate.value, &fields, "path")?)?;
+        let Some(profile) = declaration_macros.get(path) else {
+            continue;
+        };
+        selected_candidates[r] = true;
+        for (key, value) in &fields {
+            if !matches!(*key, "path" | "item" | "fields" | "error") {
+                return Err(error(
+                    source,
+                    value,
+                    format!("unknown declaration-use field {key:?}"),
+                ));
+            }
+        }
+        if let Some(value) = fields.get("error") {
+            return Err(error(source, &candidate.value, text(source, value)?));
+        }
+        let item = text(source, required(source, &candidate.value, &fields, "item")?)?;
+        let locator = rust_item_locator(item);
+        let declared = required(source, &candidate.value, &fields, "fields")?;
+        let declared_fields = table(source, declared)?;
+        let id_value = required(source, declared, &declared_fields, "id")?;
+        let id = text(source, id_value)?;
+        if let Some((_, first)) = resolver.ids.get(id) {
+            let mut diagnostic = error(source, id_value, format!("duplicate identifier {id:?}"));
+            diagnostic.related.push(first.clone());
+            return Err(diagnostic);
+        }
+        let (profile_resource, config) = &declaration_profiles[profile];
+        let profile_source = &resolver.sources[*profile_resource];
+        let profile_fields = table(profile_source, config)?;
+        let type_value = required(profile_source, config, &profile_fields, "type")?;
+        let type_id = text(profile_source, type_value)?;
+        let links = profile_fields
+            .get("links")
+            .map(|links| table(profile_source, links))
+            .transpose()?
+            .unwrap_or_default();
+        let mut values = Vec::new();
+        let mut object_fields = vec![
+            ("id".into(), id_value.clone()),
+            ("type".into(), string(type_id, candidate.value.span.clone())),
+            (
+                "alternative_id".into(),
+                string(&locator, candidate.value.span.clone()),
+            ),
+        ];
+        for (&key, &value) in &declared_fields {
+            if key == "id" {
+                continue;
+            }
+            if matches!(key, "long_name" | "description" | "last_change") {
+                object_fields.push((key.to_owned(), value.clone()));
+            } else if links.contains_key(key) {
+            } else {
+                values.push((key.to_owned(), value.clone()));
+            }
+        }
+        object_fields.push((
+            "values".into(),
+            AuthoringValue {
+                kind: AuthoringValueKind::Table(values),
+                span: declared.span.clone(),
+            },
+        ));
+        resolver.origins.insert(
+            (id.to_owned(), "type".into()),
+            (*profile_resource, type_value.clone()),
+        );
+        resolver.ids.insert(
+            id.to_owned(),
+            (
+                K::SpecObject,
+                Location {
+                    path: source.path().into(),
+                    span: Some(id_value.span.clone()),
+                },
+            ),
+        );
+        resolver.declarations.push((
+            r,
+            Declaration {
+                family: "spec-object".into(),
+                value: AuthoringValue {
+                    kind: AuthoringValueKind::Table(object_fields),
+                    span: candidate.value.span.clone(),
+                },
+            },
+        ));
+        for (link, relation_type) in links {
+            let Some(targets) = declared_fields.get(link).copied() else {
+                continue;
+            };
+            let targets: Vec<&AuthoringValue> = match &targets.kind {
+                AuthoringValueKind::Scalar(Value::String(_)) => vec![targets],
+                AuthoringValueKind::Array(targets) => targets.iter().collect(),
+                _ => {
+                    return Err(error(
+                        source,
+                        targets,
+                        format!("declaration link {link:?} requires string target IDs"),
+                    ));
+                }
+            };
+            for target in targets {
+                let target_id = text(source, target)?;
+                let relation_id = stable_id("R", &[profile, id, link, target_id]);
+                if resolver.ids.contains_key(&relation_id) {
+                    return Err(error(
+                        source,
+                        target,
+                        format!("duplicate generated identifier {relation_id:?}"),
+                    ));
+                }
+                let relation_type_id = text(profile_source, relation_type)?;
+                resolver.origins.insert(
+                    (relation_id.clone(), "type".into()),
+                    (*profile_resource, relation_type.clone()),
+                );
+                resolver.ids.insert(
+                    relation_id.clone(),
+                    (
+                        K::SpecRelation,
+                        Location {
+                            path: source.path().into(),
+                            span: Some(target.span.clone()),
+                        },
+                    ),
+                );
+                resolver.declarations.push((
+                    r,
+                    Declaration {
+                        family: "spec-relation".into(),
+                        value: AuthoringValue {
+                            kind: AuthoringValueKind::Table(vec![
+                                (
+                                    "id".into(),
+                                    string(&relation_id, candidate.value.span.clone()),
+                                ),
+                                (
+                                    "type".into(),
+                                    string(relation_type_id, candidate.value.span.clone()),
+                                ),
+                                ("source".into(), string(id, candidate.value.span.clone())),
+                                ("target".into(), target.clone()),
+                                (
+                                    "alternative_id".into(),
+                                    string(&locator, candidate.value.span.clone()),
+                                ),
+                            ]),
+                            span: candidate.value.span.clone(),
+                        },
+                    },
+                ));
+            }
+        }
+        first_compact.get_or_insert(r);
+    }
     for (r, candidate) in candidates {
         let source = &resolver.sources[r];
         let fields = table(source, &candidate.value)?;
@@ -1239,7 +1496,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 format!("duplicate generated identifier {id:?}"),
             ));
         }
-        let locator = source_locator(source, annotation.span.clone())?;
+        let locator = rust_item_locator(&annotation.item);
         for (target_index, target) in targets.into_iter().enumerate() {
             if !declared_objects.contains(target) {
                 return Err(error(
@@ -2290,14 +2547,11 @@ mod tests {
                     .find(|c| c.role == R::AlternativeId)
                     .unwrap();
                 let alt = store.node(alt.node).unwrap();
-                let locator = format!(
-                    "reqif-source:src/a%20b%23%25%C3%A9.rs#L{}:C2",
-                    if newline { 2 } else { 1 }
-                );
-                assert_eq!(alt.string(A::Identifier), Some(locator.as_str()));
+                let locator = "reqif-rust:module::function";
+                assert_eq!(alt.string(A::Identifier), Some(locator));
                 assert_eq!(alt.parent(), Some(id));
                 assert_eq!(alt.location(), node.location());
-                assert!(store.find(&locator).is_none());
+                assert!(store.find(locator).is_none());
             }
             let value = relation
                 .children()
@@ -2355,6 +2609,14 @@ mod tests {
         assert_eq!(
             source_locator(&source, 0..0).unwrap(),
             "reqif-source:member/src/lib.rs#L1:C1"
+        );
+    }
+
+    #[test]
+    fn rust_item_locators_encode_only_lexical_context() {
+        assert_eq!(
+            rust_item_locator("module::Type<T>::méthod"),
+            "reqif-rust:module::Type%3CT%3E::m%C3%A9thod"
         );
     }
 

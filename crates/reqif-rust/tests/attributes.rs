@@ -8,13 +8,24 @@ use reqif_core::{
 
 const TYPES: &str = r#"
 [reqif]
-datatype = [{id = 'DT', kind = 'string'}]
+datatype = [{id = 'DT', kind = 'string'}, {id = 'DT-INT', kind = 'integer'}]
 attribute-definition = [
  {id = 'TEXT', key = 'text', datatype = 'DT'},
- {id = 'EVIDENCE', key = 'evidence', datatype = 'DT'}
+ {id = 'EVIDENCE', key = 'evidence', datatype = 'DT'},
+ {id = 'CONTENT', key = 'content', datatype = 'DT'},
+ {id = 'VERSION', key = 'version', datatype = 'DT-INT'}
 ]
-spec-object-type = [{id = 'REQ', attributes = ['TEXT']}, {id = 'CODE', attributes = ['EVIDENCE']}]
+spec-object-type = [
+ {id = 'REQ', attributes = ['TEXT']},
+ {id = 'CODE', attributes = ['EVIDENCE']},
+ {id = 'TOOL-REQ', attributes = ['CONTENT', 'VERSION']}
+]
 spec-relation-type = [{id = 'TRACE'}]
+[reqif.declarations.tool-requirement]
+macros = ['tool_req', 'project::tool_req']
+type = 'TOOL-REQ'
+[reqif.declarations.tool-requirement.links]
+fully_verifies = 'TRACE'
 [reqif.annotations.implementation]
 macros = ['implements', 'project::covers']
 type = 'CODE'
@@ -55,7 +66,7 @@ fn documentation_fences_lower_to_declarations_with_locators() {
             &resource.authoring.declarations[0].value,
             "alternative_id"
         )),
-        "reqif-source:src/my%20file.rs#L2:C5"
+        "reqif-rust:A"
     );
     assert_eq!(resource.authoring.declarations[1].family, "spec-relation");
     assert_eq!(
@@ -120,6 +131,94 @@ fn configured_project_annotations_generate_typed_evidence() {
         .filter(|value| value.starts_with("project.rs::"))
         .collect();
     assert_eq!(evidence, ["project.rs::Service", "project.rs::work"]);
+}
+
+#[test]
+fn configured_declaration_attributes_generate_typed_objects() {
+    let text = r#"
+        #[tool_req(
+            id = "tool_req__loader",
+            long_name = "Resource loading",
+            content = "The tool shall load requirement resources.",
+            version = 1,
+            fully_verifies = ["tool_req__target"],
+        )]
+        struct Loader;
+        #[::project::tool_req(id = "tool_req__target", content = "Target", version = 1)]
+        struct Target;
+        #[unregistered(not = valid::syntax)] struct Ignored;
+    "#;
+    let store = Store::join(vec![
+        reqif_rust::load(source("declarations.rs", text)).unwrap(),
+        reqif_toml::load(source("types.toml", TYPES)).unwrap(),
+    ])
+    .unwrap();
+    let object = store.node(store.find("tool_req__loader").unwrap()).unwrap();
+    assert_eq!(object.reference(R::Type), store.find("TOOL-REQ"));
+    assert_eq!(object.string(A::LongName), Some("Resource loading"));
+    let values: Vec<_> = object
+        .children()
+        .iter()
+        .map(|child| store.node(child.node).unwrap())
+        .collect();
+    assert!(values.iter().any(|value| {
+        value.reference(R::Definition) == store.find("CONTENT")
+            && value.string(A::TheValue) == Some("The tool shall load requirement resources.")
+    }));
+    assert!(values.iter().any(|value| {
+        value.reference(R::Definition) == store.find("VERSION")
+            && value.attribute(A::TheValue) == Some(&Value::Integer(1))
+    }));
+    let alternative = object
+        .children()
+        .iter()
+        .find(|child| child.role == R::AlternativeId)
+        .unwrap();
+    assert_eq!(
+        store.node(alternative.node).unwrap().string(A::Identifier),
+        Some("reqif-rust:Loader")
+    );
+    let relation = store.of_kind(K::SpecRelation).next().unwrap().1;
+    assert_eq!(
+        relation.reference(R::Source),
+        store.find("tool_req__loader")
+    );
+    assert_eq!(
+        relation.reference(R::Target),
+        store.find("tool_req__target")
+    );
+    assert_eq!(relation.reference(R::Type), store.find("TRACE"));
+}
+
+#[test]
+fn selected_declaration_errors_are_deferred_until_join() {
+    for (rust, expected) in [
+        (
+            "#[tool_req(content = \"missing id\", version = 1)] struct Missing;",
+            "missing authoring field \"id\"",
+        ),
+        (
+            "#[tool_req(id = \"bad\", unknown = true)] struct Unknown;",
+            "unknown attribute key \"unknown\"",
+        ),
+        (
+            "#[tool_req(id = \"bad\", fully_verifies = 1)] struct Link;",
+            "requires string target IDs",
+        ),
+    ] {
+        let resource = reqif_rust::load(source("bad-declaration.rs", rust)).unwrap();
+        let Err(errors) = Store::join(vec![
+            resource,
+            reqif_toml::load(source("types.toml", TYPES)).unwrap(),
+        ]) else {
+            panic!("expected declaration error")
+        };
+        assert!(
+            errors[0].message.contains(expected),
+            "expected {expected:?}, got {:?}",
+            errors[0].message
+        );
+    }
 }
 
 #[test]

@@ -1,12 +1,15 @@
 use quote::ToTokens;
 use reqif_core::{
     authoring::{
-        AuthoringResource, AuthoringValue, AuthoringValueKind, Declaration, source_locator,
+        AuthoringResource, AuthoringValue, AuthoringValueKind, Declaration, rust_item_locator,
     },
     events::Value,
     source::LoadedSource,
 };
-use syn::{Token, parse::Parse, parse::ParseStream, spanned::Spanned, visit::Visit};
+use syn::{
+    Expr, ExprLit, Lit, Meta, Token, parse::Parse, parse::ParseStream, punctuated::Punctuated,
+    spanned::Spanned, visit::Visit,
+};
 use toml_edit::{ImDocument, Item};
 
 pub(crate) struct Collector<'a> {
@@ -17,6 +20,8 @@ pub(crate) struct Collector<'a> {
 }
 
 struct Targets(Vec<syn::LitStr>);
+
+struct NamedFields(Vec<(String, AuthoringValue)>);
 
 impl Parse for Targets {
     fn parse(input: ParseStream) -> syn::Result<Self> {
@@ -36,6 +41,79 @@ impl Parse for Targets {
             }
         }
         Ok(Self(values.into_iter().collect()))
+    }
+}
+
+fn expression_value(expression: &Expr) -> syn::Result<AuthoringValue> {
+    let span = expression.span().byte_range();
+    let kind = match expression {
+        Expr::Lit(ExprLit {
+            lit: Lit::Str(value),
+            ..
+        }) if value.suffix().is_empty() => {
+            AuthoringValueKind::Scalar(Value::String(value.value().into()))
+        }
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(value),
+            ..
+        }) if value.suffix().is_empty() => {
+            AuthoringValueKind::Scalar(Value::Integer(value.base10_parse()?))
+        }
+        Expr::Lit(ExprLit {
+            lit: Lit::Float(value),
+            ..
+        }) if value.suffix().is_empty() => {
+            AuthoringValueKind::Scalar(Value::Float(value.base10_parse()?))
+        }
+        Expr::Lit(ExprLit {
+            lit: Lit::Bool(value),
+            ..
+        }) => AuthoringValueKind::Scalar(Value::Boolean(value.value)),
+        Expr::Array(values) => AuthoringValueKind::Array(
+            values
+                .elems
+                .iter()
+                .map(expression_value)
+                .collect::<syn::Result<_>>()?,
+        ),
+        _ => {
+            return Err(syn::Error::new(
+                expression.span(),
+                "declaration values must be unsuffixed strings, numbers, booleans, or arrays",
+            ));
+        }
+    };
+    Ok(AuthoringValue { kind, span })
+}
+
+impl Parse for NamedFields {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let fields = Punctuated::<Meta, Token![,]>::parse_terminated(input)?;
+        if fields.is_empty() {
+            return Err(syn::Error::new(
+                input.span(),
+                "declaration field list cannot be empty",
+            ));
+        }
+        fields
+            .into_iter()
+            .map(|field| {
+                let Meta::NameValue(field) = field else {
+                    return Err(syn::Error::new(
+                        field.span(),
+                        "declaration fields must use name = value",
+                    ));
+                };
+                let Some(name) = field.path.get_ident() else {
+                    return Err(syn::Error::new(
+                        field.path.span(),
+                        "declaration field names must be identifiers",
+                    ));
+                };
+                Ok((name.to_string(), expression_value(&field.value)?))
+            })
+            .collect::<syn::Result<_>>()
+            .map(Self)
     }
 }
 
@@ -232,12 +310,8 @@ impl<'a> Collector<'a> {
                                 "ReqIF documentation fence requires an id string",
                             ));
                         } else {
-                            if !entries.iter().any(|(key, _)| key == "alternative_id")
-                                && let Ok(locator) = source_locator(
-                                    self.source,
-                                    fence.source_start..fence.source_start,
-                                )
-                            {
+                            if !entries.iter().any(|(key, _)| key == "alternative_id") {
+                                let locator = rust_item_locator(&self.context.join("::"));
                                 entries.push((
                                     "alternative_id".into(),
                                     AuthoringValue {
@@ -327,6 +401,45 @@ impl<'a> Collector<'a> {
             }
             self.authoring.declarations.push(Declaration {
                 family: "annotation-use".into(),
+                value: AuthoringValue {
+                    kind: AuthoringValueKind::Table(entries),
+                    span: span.clone(),
+                },
+            });
+
+            let mut entries = vec![
+                (
+                    "path".into(),
+                    scalar(Value::String(
+                        attr.path()
+                            .segments
+                            .iter()
+                            .map(|segment| segment.ident.to_string())
+                            .collect::<Vec<_>>()
+                            .join("::")
+                            .into(),
+                    )),
+                ),
+                (
+                    "item".into(),
+                    scalar(Value::String(self.context.join("::").into())),
+                ),
+            ];
+            match attr.parse_args::<NamedFields>() {
+                Ok(NamedFields(fields)) => entries.push((
+                    "fields".into(),
+                    AuthoringValue {
+                        kind: AuthoringValueKind::Table(fields),
+                        span: span.clone(),
+                    },
+                )),
+                Err(error) => entries.push((
+                    "error".into(),
+                    scalar(Value::String(error.to_string().into())),
+                )),
+            }
+            self.authoring.declarations.push(Declaration {
+                family: "declaration-use".into(),
                 value: AuthoringValue {
                     kind: AuthoringValueKind::Table(entries),
                     span,

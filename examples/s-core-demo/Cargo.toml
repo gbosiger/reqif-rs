@@ -1,0 +1,18 @@
+[package]
+name = "reqif-s-core-demo"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+score-demo-macros = { path = "macros" }
+
+[dev-dependencies]
+reqif-core = { path = "../../crates/reqif-core" }
+reqif-rust = { path = "../../crates/reqif-rust" }
+reqif-toml = { path = "../../crates/reqif-toml" }
+
+[package.metadata.req]
+root = true
+files = ["document.toml", "generated/profile.toml", "requirements.toml"]
+sources = true
