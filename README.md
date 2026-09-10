@@ -36,8 +36,9 @@ mdbook serve --open
 - `reqif-core`: schema metadata, resource construction, validation, and queries
 - `reqif-toml`: compact and structural TOML input
 - `reqif-rust`: Rustdoc declarations and configured project annotations
+- `reqif-lua`: sandboxed read-only policy and query scripts
 - `reqif-xml`: ReqIF XML input and output
-- `cargo-req`: Cargo discovery, validation, and XML export
+- `cargo-req`: Cargo discovery, validation, Lua policy, and XML export
 
 ## Development
 

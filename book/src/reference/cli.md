@@ -1,7 +1,7 @@
 # Command Line
 
 ```text
-cargo req [OPTIONS] <check|export>
+cargo req [OPTIONS] <check|export|lua>
 ```
 
 Important options can appear before or after the subcommand:
@@ -17,13 +17,19 @@ Important options can appear before or after the subcommand:
 Supported inputs are `.toml`, `.rs`, `.reqif`, and `.xml`. Stdin input is not
 supported.
 
-`check` reports joined resources, `SpecObject`s, and total nodes. It does not run
-project-specific tests or policies.
+`check` reports joined resources, `SpecObject`s, total nodes, and configured Lua
+policy count. It runs metadata policies after every selected document has joined;
+project-specific Rust tests remain separate.
 
 `export` validates before serialization. File output is written and flushed through
 a temporary file in the destination directory before atomic persistence. Existing
 output survives validation or serialization failure. Canonical output paths that
 alias inputs, including symlinks, are rejected.
+
+Both `check` and `export` run metadata-configured Lua policies. Policy errors and Lua
+execution failures stop the command; warnings do not. Policies run before any XML is
+written. Use `cargo req --package NAME lua SCRIPT` to load and join a document, skip
+metadata policies, and run one explicit script with `print` enabled.
 
 Multi-root export requires an existing output directory and writes one
 `<package>.reqif` file per root. Multiple roots cannot be exported to stdout.

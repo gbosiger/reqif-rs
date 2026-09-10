@@ -1,0 +1,24 @@
+[reqif]
+datatype = [{id = "DT-TEXT", kind = "string"}]
+attribute-definition = [{id = "AD-STATUS", key = "status", datatype = "DT-TEXT"}]
+spec-object-type = [
+  {id = "SOT-REQUIREMENT", attributes = ["AD-STATUS"]},
+  {id = "SOT-TEST"}
+]
+spec-relation-type = [{id = "SRT-VERIFIES"}]
+specification-type = [{id = "ST-DOCUMENT"}]
+spec-object = [
+  {id = "REQ-LUA-001", type = "SOT-REQUIREMENT", values = {status = "valid"}},
+  {id = "TEST-LUA-001", type = "SOT-TEST"}
+]
+spec-relation = [{
+  id = "REL-LUA-001",
+  type = "SRT-VERIFIES",
+  source = "TEST-LUA-001",
+  target = "REQ-LUA-001"
+}]
+specification = [{
+  id = "SPEC-LUA",
+  type = "ST-DOCUMENT",
+  children = ["REQ-LUA-001", "TEST-LUA-001"]
+}]

@@ -1,5 +1,5 @@
 [package]
-name = "score-profile-gen"
+name = "s-core-xtask"
 version.workspace = true
 edition.workspace = true
 publish = false

@@ -429,7 +429,7 @@ full ReqIF. Relation-group instances and tool-extension payloads remain unsuppor
 XHTML normalization and conservative checks are not full XSD validation.
 The writer preflights supported nodes, attributes, associations,
 payloads, and XML 1.0 characters before emitting escaped UTF-8 XML. It does not
-flush, and I/O failures can leave partial output. Neither CLI command runs XSD
+flush, and I/O failures can leave partial output. No CLI command runs XSD
 validation or an external XML verifier; do not equate core validation or export
 with full ReqIF conformance.
 
@@ -450,10 +450,12 @@ cargo run -p cargo-req -- --package reqif-coverage-demo export --format xml --ou
 cargo install --path crates/cargo-req
 cargo req --package reqif-coverage-demo check
 cargo req --package reqif-coverage-demo export --format xml --output target/coverage-demo.reqif
+cargo req --package reqif-lua-policy-demo lua examples/lua-policy-demo/report.lua
 ```
 
 Without explicit inputs, `cargo metadata --no-deps` selects package document roots.
-`[package.metadata.req]` accepts `root`, `files`, `sources`, and ordered `includes`.
+`[package.metadata.req]` accepts `root`, `files`, `sources`, ordered `includes`, and
+ordered Lua `policies`.
 A selected root loads its files/sources, then each explicitly included workspace
 package's files/sources. The ReqIF header is ordinary authored input and the
 assembled document must contain exactly one; included packages are headerless
@@ -465,8 +467,8 @@ root is marked, legacy workspace aggregate discovery remains available.
 Rust source scanning is opt-in: package `sources = true` enables that member
 (including a root package); workspace `sources = true` enables all members.
 Package `sources = false` does not override workspace enablement. Without either
-flag, load configured files only. A `req` table may omit `files` only with
-`sources = true`.
+flag, load configured files only. A policy-only included package may omit `files`,
+but each assembled document must still contain requirement resources.
 
 For enabled members, recursively scan physical `.rs` files under `src`, `tests`,
 `examples`, and `benches`, and add Cargo target `.rs` entry files except build
@@ -493,13 +495,26 @@ The coverage demo root loads `document.toml`, its requirements TOML, and scanned
 `src/lib.rs`; marker-free `tests/policy.rs` is parsed but omitted. It has five
 `SpecObject`s and 36 nodes. The generic demo root loads its document header, requirements TOML, and
 scanned source; it has two `SpecObject`s. The CLI's "requirement object(s)" count
-includes all `SpecObject`s.
+includes all `SpecObject`s. The Lua policy demo loads two TOML resources, has two
+`SpecObject`s, and runs one metadata policy; its explicit report script is not an
+automatic policy.
 
-`check` prints resource/object/node counts after validation, not project-specific
-policy results. `export` defaults to XML on stdout (`--output -`); diagnostics go
+Metadata-configured Lua policies run in deterministic workspace/root/include order
+after every selected document has joined successfully and before `check` output or
+XML serialization. Policy files are package-relative, are not resources, and do not
+affect resource counts. Policy errors and script failures stop check and export;
+warnings do not. `cargo req ... lua SCRIPT` skips metadata policies, runs one
+current-directory-relative script against each joined store, and permits `print`.
+Explicit `--input` bypasses metadata policies. Each script receives a fresh vendored
+Lua 5.4 VM with API version 1, detached identifier-based snapshots, no mutable Store
+access, no filesystem/process/package/debug/dynamic-code facilities, and memory and
+instruction limits. See `reqif-lua` for the query/report API.
+
+`check` prints resource/object/node/policy counts after validation. `export` defaults
+to XML on stdout (`--output -`); diagnostics go
 to stderr. File export writes and flushes a temporary file in the existing output
 parent directory before atomic persistence, preserving existing output on
-validation or serialization failure. Reject canonical output paths aliasing inputs,
+validation, policy, or serialization failure. Reject canonical output paths aliasing inputs or policies,
 including symlinks. This guard is not a general hard-link identity check, protection
 against concurrent filesystem changes, or a crash-durability guarantee.
 See `crates/cargo-req/README.md` for CLI examples.
@@ -521,8 +536,9 @@ Use the read-only generic query API: `of_kind` selects an exact concrete kind,
 `find` returns an identifier's handle, `node` retrieves its record, `reference`
 follows a resolved role, and `string` reads a textual scalar. Traverse containment
 through `children`; handles are arena-local. See `README.md` for a query example.
-Keep custom checks and output adapters separate from loading. SQL/SQLite and Lua
-adapters remain deferred. Measure concurrency and memory
+Keep custom checks and output adapters separate from loading. SQL/SQLite remains
+deferred; Lua policy is a post-join read-only layer, not a loader or mutable adapter.
+Measure concurrency and memory
 costs before adding interning or alternative storage; bounded workers do not bound
 total document memory. Compact resolution retains syntax and clones owned
 sources/values during lowering; do not promise zero-copy or bounded-memory

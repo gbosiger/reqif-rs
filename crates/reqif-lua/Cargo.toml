@@ -1,0 +1,12 @@
+[package]
+name = "reqif-lua"
+version = "0.1.0"
+edition = "2024"
+description = "Sandboxed Lua policy evaluation for reqif-core documents"
+
+[dependencies]
+mlua = { version = "0.11", features = ["lua54", "vendored"] }
+reqif-core = { path = "../reqif-core" }
+
+[dev-dependencies]
+reqif-toml = { path = "../reqif-toml" }

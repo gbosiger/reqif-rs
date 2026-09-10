@@ -1,0 +1,10 @@
+[package]
+name = "reqif-lua-policy-demo"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[package.metadata.req]
+root = true
+files = ["document.toml", "requirements.toml"]
+policies = ["policy.lua"]

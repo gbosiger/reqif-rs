@@ -19,7 +19,7 @@ use reqif_core::{
 #[command(
     name = "cargo req",
     version,
-    about = "Check project requirements and export ReqIF XML"
+    about = "Check project requirements, run Lua policy, and export ReqIF XML"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -53,6 +53,11 @@ enum Command {
     Check,
     /// Load, validate, and export the merged document.
     Export,
+    /// Load the document and run one Lua script without metadata policies.
+    Lua {
+        #[arg(value_name = "SCRIPT")]
+        script: PathBuf,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -102,6 +107,7 @@ fn main() -> ExitCode {
 #[derive(Default)]
 struct ReqMetadata {
     files: Vec<String>,
+    policies: Vec<String>,
     sources: bool,
     root: bool,
     includes: Vec<String>,
@@ -116,7 +122,7 @@ fn metadata_req(metadata: &serde_json::Value, owner: &str) -> Result<ReqMetadata
         .ok_or_else(|| format!("{owner}: metadata.req must be a table"))?;
     if req
         .keys()
-        .any(|key| !["files", "sources", "root", "includes"].contains(&key.as_str()))
+        .any(|key| !["files", "policies", "sources", "root", "includes"].contains(&key.as_str()))
     {
         return Err(format!("{owner}: unknown metadata.req field").into());
     }
@@ -126,21 +132,35 @@ fn metadata_req(metadata: &serde_json::Value, owner: &str) -> Result<ReqMetadata
             .as_bool()
             .ok_or_else(|| format!("{owner}: metadata.req.sources must be a boolean"))?,
     };
-    let mut files = Vec::new();
-    if let Some(values) = req.get("files") {
+    let strings = |name: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let Some(values) = req.get(name) else {
+            return Ok(Vec::new());
+        };
         let values = values
             .as_array()
-            .ok_or_else(|| format!("{owner}: metadata.req.files must be an array of strings"))?;
-        for file in values {
-            let file = file
-                .as_str()
-                .filter(|file| !file.is_empty())
-                .ok_or_else(|| {
-                    format!("{owner}: metadata.req.files entries must be nonempty strings")
-                })?;
-            files.push(file.to_owned());
-        }
-    } else if !sources && req.get("root").is_none() && req.get("includes").is_none() {
+            .ok_or_else(|| format!("{owner}: metadata.req.{name} must be an array of strings"))?;
+        values
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(|| {
+                        format!("{owner}: metadata.req.{name} entries must be nonempty strings")
+                            .into()
+                    })
+            })
+            .collect()
+    };
+    let files = strings("files")?;
+    let policies = strings("policies")?;
+    if req.get("files").is_none()
+        && !sources
+        && req.get("root").is_none()
+        && req.get("includes").is_none()
+        && req.get("policies").is_none()
+    {
         return Err(format!("{owner}: metadata.req.files must be an array of strings").into());
     }
     let boolean = |name: &str| -> Result<bool, Box<dyn Error>> {
@@ -151,25 +171,10 @@ fn metadata_req(metadata: &serde_json::Value, owner: &str) -> Result<ReqMetadata
                 .ok_or_else(|| format!("{owner}: metadata.req.{name} must be a boolean").into()),
         }
     };
-    let includes = match req.get("includes") {
-        None => Vec::new(),
-        Some(value) => value
-            .as_array()
-            .ok_or_else(|| format!("{owner}: metadata.req.includes must be an array of strings"))?
-            .iter()
-            .map(|value| {
-                value
-                    .as_str()
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_owned)
-                    .ok_or_else(|| {
-                        format!("{owner}: metadata.req.includes entries must be nonempty strings")
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-    };
+    let includes = strings("includes")?;
     Ok(ReqMetadata {
         files,
+        policies,
         sources,
         root: boolean("root")?,
         includes,
@@ -219,6 +224,7 @@ fn source_files(base: &Path, paths: &mut Vec<PathBuf>) -> Result<(), Box<dyn Err
 
 struct DocumentInputs {
     paths: Vec<PathBuf>,
+    policies: Vec<PathBuf>,
     name: String,
 }
 
@@ -231,6 +237,7 @@ fn add_package_files(
     package: &Package,
     req: &ReqMetadata,
     paths: &mut Vec<PathBuf>,
+    policies: &mut Vec<PathBuf>,
 ) -> Result<(), Box<dyn Error>> {
     let base = package
         .manifest_path
@@ -238,6 +245,7 @@ fn add_package_files(
         .expect("manifest parent")
         .as_std_path();
     paths.extend(req.files.iter().map(|file| base.join(file)));
+    policies.extend(req.policies.iter().map(|policy| base.join(policy)));
     if req.sources {
         let mut discovered = Vec::new();
         source_files(base, &mut discovered)?;
@@ -270,6 +278,7 @@ fn root_document(
     root: &Package,
     configs: &std::collections::HashMap<String, ReqMetadata>,
     packages: &std::collections::HashMap<String, &Package>,
+    workspace_policies: &[PathBuf],
 ) -> Result<DocumentInputs, Box<dyn Error>> {
     fn visit(
         name: &str,
@@ -278,6 +287,7 @@ fn root_document(
         stack: &mut Vec<String>,
         visited: &mut HashSet<String>,
         paths: &mut Vec<PathBuf>,
+        policies: &mut Vec<PathBuf>,
     ) -> Result<(), Box<dyn Error>> {
         if stack.iter().any(|item| item == name) {
             return Err(format!(
@@ -296,7 +306,7 @@ fn root_document(
         }
         let package = packages.get(name).expect("validated package name");
         let config = configs.get(name).expect("validated package config");
-        add_package_files(package, config, paths)?;
+        add_package_files(package, config, paths, policies)?;
         stack.push(name.to_owned());
         let mut includes = HashSet::new();
         for include in &config.includes {
@@ -311,12 +321,13 @@ fn root_document(
                 )
                 .into());
             }
-            visit(include, configs, packages, stack, visited, paths)?;
+            visit(include, configs, packages, stack, visited, paths, policies)?;
         }
         stack.pop();
         Ok(())
     }
     let mut paths = Vec::new();
+    let mut policies = workspace_policies.to_vec();
     visit(
         root.name.as_str(),
         configs,
@@ -324,9 +335,11 @@ fn root_document(
         &mut Vec::new(),
         &mut HashSet::new(),
         &mut paths,
+        &mut policies,
     )?;
     Ok(DocumentInputs {
         paths: unique_paths(paths)?,
+        policies,
         name: root.name.to_string(),
     })
 }
@@ -336,6 +349,7 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
         return Ok(Inputs {
             documents: vec![DocumentInputs {
                 paths: unique_paths(cli.input.clone())?,
+                policies: Vec::new(),
                 name: "input".to_owned(),
             }],
             locator_root: std::env::current_dir()?,
@@ -351,6 +365,11 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
         let metadata = command.exec()?;
         locator_root = metadata.workspace_root.into_std_path_buf();
         let workspace_req = metadata_req(&metadata.workspace_metadata, "workspace")?;
+        let workspace_policies: Vec<_> = workspace_req
+            .policies
+            .iter()
+            .map(|policy| locator_root.join(policy))
+            .collect();
         let mut members: Vec<_> = metadata
             .packages
             .iter()
@@ -399,7 +418,7 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
         if !roots.is_empty() {
             let documents = roots
                 .into_iter()
-                .map(|root| root_document(root, &configs, &packages))
+                .map(|root| root_document(root, &configs, &packages, &workspace_policies))
                 .collect::<Result<Vec<_>, _>>()?;
             if documents.iter().any(|document| document.paths.is_empty()) {
                 return Err("no requirement resources configured for selected package".into());
@@ -416,6 +435,7 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
             .map(|file| locator_root.join(file))
             .collect();
         let mut discovered = Vec::new();
+        let mut policies = workspace_policies;
         for member in members {
             let config = &configs[member.name.as_str()];
             let base = member
@@ -424,6 +444,7 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
                 .expect("manifest parent")
                 .as_std_path();
             paths.extend(config.files.iter().map(|file| base.join(file)));
+            policies.extend(config.policies.iter().map(|policy| base.join(policy)));
             if workspace_req.sources || config.sources {
                 source_files(base, &mut discovered)?;
                 for target in &member.targets {
@@ -442,6 +463,7 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
         Ok(Inputs {
             documents: vec![DocumentInputs {
                 paths,
+                policies,
                 name: "workspace".to_owned(),
             }],
             locator_root,
@@ -466,10 +488,55 @@ fn diagnostics(errors: Vec<Diagnostic>) -> String {
         .join("\n")
 }
 
+fn run_lua_policy(store: &Store, path: &Path, allow_print: bool) -> Result<bool, Box<dyn Error>> {
+    let script =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let policy =
+        reqif_lua::LuaPolicy::new(path.display().to_string(), script).with_print(allow_print);
+    let diagnostics = policy.run(store)?;
+    let mut failed = false;
+    for diagnostic in diagnostics {
+        let severity = match diagnostic.severity {
+            reqif_lua::Severity::Error => {
+                failed = true;
+                "error"
+            }
+            reqif_lua::Severity::Warning => "warning",
+        };
+        let mut at = String::new();
+        if let Some(location) = diagnostic.location {
+            at.push_str(&format!("{}", location.path.display()));
+            if let Some(span) = location.span {
+                at.push_str(&format!(":{}..{}", span.start, span.end));
+            }
+            at.push_str(": ");
+        }
+        eprintln!(
+            "{}: {at}{severity}[{}]{}: {}",
+            path.display(),
+            diagnostic.rule,
+            diagnostic
+                .subject
+                .as_deref()
+                .map(|subject| format!(" {subject}"))
+                .unwrap_or_default(),
+            diagnostic.message
+        );
+        for related in diagnostic.related {
+            let span = related
+                .span
+                .map(|span| format!(":{}..{}", span.start, span.end))
+                .unwrap_or_default();
+            eprintln!("  related: {}{span}", related.path.display());
+        }
+    }
+    Ok(failed)
+}
+
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let inputs = inputs(&cli)?;
-    let destination = matches!(cli.command, Command::Export) && cli.output != Path::new("-");
-    if matches!(cli.command, Command::Export) && inputs.documents.len() > 1 && !destination {
+    let destination = matches!(&cli.command, Command::Export) && cli.output != Path::new("-");
+    if matches!(&cli.command, Command::Export) && inputs.documents.len() > 1 && !destination {
         return Err(
             "cannot export multiple document roots to stdout; specify an output directory".into(),
         );
@@ -484,7 +551,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let all_paths: Vec<_> = inputs
         .documents
         .iter()
-        .flat_map(|document| document.paths.iter())
+        .flat_map(|document| document.paths.iter().chain(&document.policies))
         .collect();
     if destination && inputs.documents.len() == 1 {
         match cli.output.canonicalize() {
@@ -534,25 +601,54 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             resource_count,
         ))
     }).collect::<Result<Vec<_>, _>>()?;
+    let mut policy_counts = vec![0; stores.len()];
+    let mut policy_failed = false;
+    match &cli.command {
+        Command::Lua { script } => {
+            for (store, _, _) in &stores {
+                policy_failed |= run_lua_policy(store, script, true)?;
+            }
+        }
+        Command::Check | Command::Export => {
+            for (index, (store, document, _)) in stores.iter().enumerate() {
+                policy_counts[index] = document.policies.len();
+                for policy in &document.policies {
+                    policy_failed |= run_lua_policy(store, policy, false)?;
+                }
+            }
+        }
+    }
+    if policy_failed {
+        return Err("Lua policy validation failed".into());
+    }
+
     match cli.command {
         Command::Check => {
-            for (store, document, resource_count) in stores {
+            for (index, (store, document, resource_count)) in stores.into_iter().enumerate() {
+                let policy_count = policy_counts[index];
+                let policy_summary = if policy_count == 0 {
+                    ".".to_owned()
+                } else {
+                    format!(", {policy_count} Lua policy script(s).")
+                };
                 if inputs.documents.len() == 1 {
                     writeln!(
                         io::stdout().lock(),
-                        "Checked {} resource(s): {} requirement object(s), {} node(s).",
+                        "Checked {} resource(s): {} requirement object(s), {} node(s){}",
                         resource_count,
                         store.of_kind(ReqIfNodeKind::SpecObject).count(),
-                        store.nodes().count()
+                        store.nodes().count(),
+                        policy_summary,
                     )?;
                 } else {
                     writeln!(
                         io::stdout().lock(),
-                        "Checked {} ({} resource(s)): {} requirement object(s), {} node(s).",
+                        "Checked {} ({} resource(s)): {} requirement object(s), {} node(s){}",
                         document.name,
                         resource_count,
                         store.of_kind(ReqIfNodeKind::SpecObject).count(),
-                        store.nodes().count()
+                        store.nodes().count(),
+                        policy_summary,
                     )?;
                 }
             }
@@ -591,6 +687,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 file.persist(output)?;
             }
         }
+        Command::Lua { .. } => {}
     }
     Ok(())
 }

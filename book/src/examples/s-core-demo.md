@@ -2,7 +2,7 @@
 
 `examples/s-core-demo` derives an ordinary ReqIF profile from the complete pinned
 Eclipse S-Core docs-as-code metamodel. The source revision and SHA-256 are recorded
-under `examples/s-core-demo/profile-gen/upstream`.
+under `examples/s-core-demo/upstream`.
 
 The deterministic generator emits:
 
@@ -15,8 +15,9 @@ The example declares a `tool_req` and a `testcase` beside Rust code. The testcas
 `fully_verifies` field creates a typed relation to the requirement.
 
 ```sh
-cargo run -p score-profile-gen
-cargo test -p score-profile-gen -p reqif-s-core-demo
+cargo run -p s-core-xtask -- generate
+cargo run -p s-core-xtask -- check
+cargo test -p s-core-xtask -p reqif-s-core-demo
 cargo run -p cargo-req -- --package reqif-s-core-demo check
 ```
 

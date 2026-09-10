@@ -2,7 +2,7 @@
 name = "cargo-req"
 version = "0.1.0"
 edition = "2024"
-description = "Check project requirements and export ReqIF XML"
+description = "Check project requirements, run Lua policy, and export ReqIF XML"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -12,4 +12,5 @@ tempfile = "3"
 reqif-core = { path = "../reqif-core" }
 reqif-toml = { path = "../reqif-toml" }
 reqif-rust = { path = "../reqif-rust" }
+reqif-lua = { path = "../reqif-lua" }
 reqif-xml = { path = "../reqif-xml" }

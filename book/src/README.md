@@ -47,7 +47,8 @@ The workspace contains four main layers:
 
 - `reqif-core` owns the schema, resource builder, validation, and read-only store.
 - `reqif-toml`, `reqif-rust`, and `reqif-xml` translate source formats into core data.
-- `cargo-req` discovers project resources, validates them, and exports ReqIF XML.
+- `reqif-lua` runs sandboxed read-only policy over validated documents.
+- `cargo-req` discovers resources, runs validation and policy, and exports ReqIF XML.
 - The generic and coverage demos exercise the supported authoring workflows.
 
 The project does not claim complete ReqIF or XSD conformance. Unsupported content

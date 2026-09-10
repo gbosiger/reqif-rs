@@ -8,6 +8,7 @@ root = true
 files = ["requirements/document.toml", "requirements.toml"]
 sources = true
 includes = ["shared-requirements"]
+policies = ["requirements/policy.lua"]
 ```
 
 `files` are relative to the package manifest and retain their order. The ReqIF
@@ -17,6 +18,11 @@ document must contain exactly one header after compact defaults are resolved.
 `includes` names workspace packages containing headerless fragments. Includes are
 ordered, explicit, and independent of Cargo dependencies. Missing, duplicate, and
 cyclic includes are errors.
+
+`policies` lists Lua files relative to the owning manifest. Workspace policies run
+first, followed by root and explicitly included package policies in resource order.
+They are executed only after every selected document has joined successfully and do
+not count as requirement resources. Explicit `--input` bypasses metadata policies.
 
 ## Selecting Roots
 

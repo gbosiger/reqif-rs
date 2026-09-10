@@ -74,6 +74,115 @@ fn explicit_inputs_override_metadata_and_work_without_a_project() {
 }
 
 #[test]
+fn lua_subcommand_runs_explicit_script_and_skips_metadata_policies() {
+    let dir =
+        project("[workspace.metadata.req]\nfiles = [\"header.toml\"]\npolicies = [\"fail.lua\"]");
+    fs::write(
+        dir.path().join("fail.lua"),
+        r#"reqif.report{severity = "error", rule = "configured", message = "must not run"}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("query.lua"), r#"print(#reqif.objects())"#).unwrap();
+
+    failure(&cli(dir.path(), &["check"]), "error[configured]");
+    let output = cli(dir.path(), &["lua", "query.lua"]);
+    assert_eq!(success(&output).trim(), "0");
+
+    fs::remove_file(dir.path().join("Cargo.toml")).unwrap();
+    let output = cli(dir.path(), &["--input", "header.toml", "lua", "query.lua"]);
+    assert_eq!(success(&output).trim(), "0");
+}
+
+#[test]
+fn metadata_lua_policies_run_after_join_and_before_export() {
+    let dir =
+        project("[workspace.metadata.req]\nfiles = [\"header.toml\"]\npolicies = [\"pass.lua\"]");
+    fs::write(
+        dir.path().join("pass.lua"),
+        r#"assert(reqif.find("DOC").kind == "header")"#,
+    )
+    .unwrap();
+    let output = success(&cli(dir.path(), &["check"]));
+    assert!(output.contains("1 resource(s)"));
+    assert!(output.contains("1 Lua policy script(s)"));
+    assert!(success(&cli(dir.path(), &["export"])).contains("REQ-IF"));
+
+    fs::write(
+        dir.path().join("pass.lua"),
+        r#"reqif.report{severity = "error", rule = "blocked", message = "export blocked"}"#,
+    )
+    .unwrap();
+    let output = cli(dir.path(), &["export"]);
+    failure(&output, "error[blocked]");
+    assert!(output.stdout.is_empty());
+    fs::write(dir.path().join("output.reqif"), "unchanged").unwrap();
+    failure(
+        &cli(dir.path(), &["export", "--output", "output.reqif"]),
+        "error[blocked]",
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("output.reqif")).unwrap(),
+        "unchanged"
+    );
+}
+
+#[test]
+fn workspace_root_and_include_policies_run_in_order() {
+    let dir = project("");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"
+[workspace]
+members = ["app", "shared"]
+resolver = "2"
+[workspace.metadata.req]
+policies = ["workspace.lua"]
+"#,
+    )
+    .unwrap();
+    for (name, metadata) in [
+        (
+            "app",
+            "root = true\nfiles = [\"document.toml\"]\npolicies = [\"app.lua\"]\nincludes = [\"shared\"]",
+        ),
+        ("shared", "policies = [\"shared.lua\"]"),
+    ] {
+        fs::create_dir(dir.path().join(name)).unwrap();
+        fs::write(
+            dir.path().join(name).join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n[package.metadata.req]\n{metadata}\n"
+            ),
+        )
+        .unwrap();
+        fs::write(dir.path().join(name).join("lib.rs"), "").unwrap();
+    }
+    fs::write(dir.path().join("app/document.toml"), HEADER).unwrap();
+    for (path, rule) in [
+        ("workspace.lua", "workspace"),
+        ("app/app.lua", "app"),
+        ("shared/shared.lua", "shared"),
+    ] {
+        fs::write(
+            dir.path().join(path),
+            format!(
+                "reqif.report{{severity = \"warning\", rule = \"{rule}\", message = \"ordered\"}}"
+            ),
+        )
+        .unwrap();
+    }
+
+    let output = cli(dir.path(), &["--package", "app", "check"]);
+    let stdout = success(&output);
+    assert!(stdout.contains("3 Lua policy script(s)"));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let workspace = stderr.find("warning[workspace]").unwrap();
+    let app = stderr.find("warning[app]").unwrap();
+    let shared = stderr.find("warning[shared]").unwrap();
+    assert!(workspace < app && app < shared);
+}
+
+#[test]
 fn clap_rejects_zero_jobs_and_unknown_formats() {
     let dir = project("");
     let output = cli(dir.path(), &["check", "--jobs", "0"]);
@@ -109,6 +218,9 @@ fn malformed_empty_missing_and_unknown_inputs_fail() {
         "[workspace.metadata.req]\nfiles = 42",
         "[workspace.metadata.req]\nfiles = [42]",
         "[workspace.metadata.req]\nfiles = [\"\"]",
+        "[workspace.metadata.req]\nfiles = [\"header.toml\"]\npolicies = 42",
+        "[workspace.metadata.req]\nfiles = [\"header.toml\"]\npolicies = [42]",
+        "[workspace.metadata.req]\nfiles = [\"header.toml\"]\npolicies = [\"\"]",
         "[workspace.metadata.req]\nfile = []",
         "[workspace.metadata.req]\nsources = \"true\"",
         "[workspace.metadata.req]\nsources = true\nfiles = 42",

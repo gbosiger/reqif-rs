@@ -7,7 +7,8 @@ tool requirement and its verifying testcase.
 Regenerate checked-in artifacts with:
 
 ```sh
-cargo run -p score-profile-gen
+cargo run -p s-core-xtask -- generate
+cargo run -p s-core-xtask -- check
 ```
 
 Validate the assembled ReqIF document with:

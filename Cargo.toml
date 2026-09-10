@@ -4,14 +4,16 @@ members = [
     "crates/reqif-core",
     "crates/reqif-toml",
     "crates/reqif-rust",
+    "crates/reqif-lua",
     "crates/reqif-xml",
     "crates/cargo-req",
     "examples/coverage-demo",
     "examples/coverage-demo/macros",
     "examples/generic-demo",
+    "examples/lua-policy-demo",
     "examples/s-core-demo",
     "examples/s-core-demo/macros",
-    "examples/s-core-demo/profile-gen",
+    "examples/s-core-demo/xtask",
 ]
 
 [workspace.metadata.req]
