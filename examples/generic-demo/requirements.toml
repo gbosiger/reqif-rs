@@ -19,3 +19,9 @@ attributes = ["ATTR-GENERIC-STATEMENT"]
 
 [[reqif.spec-relation-type]]
 id = "TYPE-GENERIC-REFINES"
+
+[[reqif.spec-object]]
+id = "REQ-GENERIC-TOML"
+long_name = "Shared configuration remains explicit"
+type = "TYPE-GENERIC-REQUIREMENT"
+values = {statement = "The project shall load shared requirement configuration from TOML."}

@@ -8,3 +8,4 @@ publish = false
 root = true
 files = ["document.toml", "requirements.toml"]
 sources = true
+source-hierarchy = true

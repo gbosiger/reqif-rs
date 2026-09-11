@@ -112,6 +112,152 @@ id = 'GROUP-TYPE'
 }
 
 #[test]
+fn compact_hierarchy_accepts_recursive_standard_fields_and_flat_declarations() {
+    let text = format!(
+        r#"[reqif]
+{TYPES}{OBJECT}
+[[reqif.spec-object]]
+id = 'REQ2'
+type = 'TYPE'
+[[reqif.specification]]
+id = 'SPEC'
+children = [{{id = 'H-ROOT', object = 'REQ', is_table_internal = false, editable_attributes = ['AD'], children = [{{object = 'REQ2'}}]}}]
+"#
+    );
+    let flat = format!(
+        "# {}\n[reqif]\n[[reqif.spec-hierarchy]]\nid = 'H-SIBLING'\nparent = 'SPEC'\nobject = 'REQ2'\nchildren = [{{id = 'H-INLINE', object = 'REQ'}}]\n[[reqif.spec-hierarchy]]\nid = 'H-FLAT-CHILD'\nparent = 'H-SIBLING'\nobject = 'REQ2'\n",
+        "cross-resource provenance ".repeat(20)
+    );
+    let store = Store::join(vec![
+        load(source("hierarchy.toml", &text)).unwrap(),
+        load(source("flat-hierarchy.toml", &flat)).unwrap(),
+    ])
+    .unwrap();
+    let root = store.node(store.find("H-ROOT").unwrap()).unwrap();
+    assert_eq!(
+        root.attribute(A::IsTableInternal),
+        Some(&Value::Boolean(false))
+    );
+    assert_eq!(root.reference(R::Object), store.find("REQ"));
+    let alternative = root
+        .children()
+        .iter()
+        .find(|child| child.role == R::AlternativeId)
+        .unwrap();
+    assert!(
+        store
+            .node(alternative.node)
+            .unwrap()
+            .string(A::Identifier)
+            .unwrap()
+            .starts_with("reqif-source:hierarchy.toml#")
+    );
+    assert_eq!(
+        root.references()
+            .iter()
+            .find(|reference| reference.role == R::EditableAttributes)
+            .and_then(|reference| reference.resolved),
+        store.find("AD")
+    );
+    assert_eq!(
+        root.children()
+            .iter()
+            .filter(|child| child.role == R::Children)
+            .count(),
+        1
+    );
+    assert_eq!(
+        store
+            .node(store.find("H-SIBLING").unwrap())
+            .unwrap()
+            .parent(),
+        store.find("SPEC")
+    );
+    assert_eq!(
+        store
+            .node(store.find("H-SIBLING").unwrap())
+            .unwrap()
+            .children()
+            .iter()
+            .filter(|child| child.role == R::Children)
+            .count(),
+        2
+    );
+    assert_eq!(
+        store
+            .node(store.find("H-SIBLING").unwrap())
+            .unwrap()
+            .location()
+            .path
+            .as_path(),
+        std::path::Path::new("flat-hierarchy.toml")
+    );
+    assert_eq!(
+        store
+            .node(store.find("H-INLINE").unwrap())
+            .unwrap()
+            .location()
+            .path
+            .as_path(),
+        std::path::Path::new("flat-hierarchy.toml")
+    );
+    assert_eq!(store.of_kind(N::SpecHierarchy).count(), 5);
+}
+
+#[test]
+fn flat_hierarchy_containment_cycles_are_rejected_without_order_dependence() {
+    let text = r#"[reqif]
+specification = [{id = 'SPEC'}]
+spec-hierarchy = [
+  {id = 'H-A', parent = 'H-B', object = 'REQ'},
+  {id = 'H-B', parent = 'H-A', object = 'REQ'},
+]
+"#;
+    let Err(error) = Store::join(vec![load(source("cycle.toml", text)).unwrap()]) else {
+        panic!("expected a hierarchy cycle error")
+    };
+    assert!(error[0].message.contains("hierarchy containment cycle"));
+}
+
+#[test]
+fn flat_hierarchy_reports_missing_specification_ids_without_panicking() {
+    let text = r#"[reqif]
+specification = [{children = []}]
+spec-hierarchy = [{id = 'H', parent = 'SPEC', object = 'REQ'}]
+"#;
+    let Err(error) = Store::join(vec![load(source("missing-id.toml", text)).unwrap()]) else {
+        panic!("expected a missing identifier error")
+    };
+    assert!(error[0].message.contains("missing authoring field \"id\""));
+}
+
+#[test]
+fn malformed_cross_resource_hierarchy_reports_its_own_source() {
+    let specification = load(source(
+        "specification.toml",
+        "[reqif]\nspecification = [{id = 'SPEC'}]\n",
+    ))
+    .unwrap();
+    let hierarchy = load(source(
+        "hierarchy.toml",
+        "[reqif]\nspec-hierarchy = [{id = 'H', parent = 'SPEC'}]\n",
+    ))
+    .unwrap();
+    let Err(error) = Store::join(vec![specification, hierarchy]) else {
+        panic!("expected a missing object error")
+    };
+    assert!(
+        error[0]
+            .message
+            .contains("missing authoring field \"object\"")
+    );
+    assert_eq!(
+        error[0].location.as_ref().unwrap().path.as_path(),
+        std::path::Path::new("hierarchy.toml")
+    );
+}
+
+#[test]
 fn inline_locators_preserve_unicode_columns_and_explicit_ids() {
     let text = "[reqif]\ndatatype = [{id = 'DT', kind = 'string', long_name = '\u{e9}'}, {id = 'DT2', kind = 'string'}]\nspec-object-type = [{id = 'TYPE', alternative_id = 'manual'}]\n";
     let store = Store::join(vec![load(source("dir/a b#\u{e9}.toml", text)).unwrap()]).unwrap();

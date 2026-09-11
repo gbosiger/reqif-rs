@@ -222,8 +222,11 @@ Each attribute definition has exactly one owning type through `attributes`,
 even across resources. Do not clone a definition into multiple types. Its `key`
 must be unique within the type; unknown `values` keys and unknown declaration or
 configuration fields are errors. Do not infer ownership from declaration order.
-Specification `children` generates hierarchy IDs deterministically from the
-specification ID, child index, and object ID. Omitted specification `type` generates
+Specification `children` accepts object ID strings and recursive hierarchy tables.
+It generates hierarchy IDs deterministically from the specification ID, complete
+child-index path, and object ID; the original flat shorthand retains its established
+IDs. Flat `reqif.spec-hierarchy` declarations use `parent` to name a compact
+Specification or another flat hierarchy declaration. Omitted specification `type` generates
 the empty `REQIF-SPECIFICATION-TYPE`. A `reqif.spec-relation` requires `id`, `type`,
 `source`, and `target`; define its `reqif.spec-relation-type` explicitly. `refines`
 is not a magic built-in relation type.
@@ -239,10 +242,13 @@ Alternatively remove the TOML object entry and load this Rust with its shared ty
 fn login() {}
 ```
 
-One exact Rustdoc
-`reqif-spec` or `reqif-relation` fenced block on a supported ordinary item or impl
-method declares that item. Its body uses TOML fields (`id = "REQ-001"`, `type = ...`,
-`values = { text = "..." }`); relation fences also use `source` and `target`.
+One exact Rustdoc `reqif-spec`, `reqif-relation`, `reqif-specification`, or
+`reqif-hierarchy` fenced block on a supported ordinary item or impl method declares
+that item. Its body uses TOML fields (`id = "REQ-001"`, `type = ...`,
+`values = { text = "..." }`); relation fences also use `source` and `target`, while
+flat hierarchy fences use `parent` and `object`. Exact bare project-owned
+`reqif_specification` and `reqif_hierarchy` procedural attributes provide the same
+low-level declarations.
 Ignore other fences and docs, fields, trait methods, and opaque macro templates.
 No application ReqIF dependency, documentation aggregation macro, generated
 requirements module, requirement constant, or generated struct is used.
@@ -454,8 +460,8 @@ cargo req --package reqif-lua-policy-demo lua examples/lua-policy-demo/report.lu
 ```
 
 Without explicit inputs, `cargo metadata --no-deps` selects package document roots.
-`[package.metadata.req]` accepts `root`, `files`, `sources`, ordered `includes`, and
-ordered Lua `policies`.
+`[package.metadata.req]` accepts `root`, `files`, `sources`, `source-hierarchy`,
+ordered `includes`, and ordered Lua `policies`.
 A selected root loads its files/sources, then each explicitly included workspace
 package's files/sources. The ReqIF header is ordinary authored input and the
 assembled document must contain exactly one; included packages are headerless
@@ -493,8 +499,12 @@ is not supported; `--input -` is not a stdin selector.
 
 The coverage demo root loads `document.toml`, its requirements TOML, and scanned
 `src/lib.rs`; marker-free `tests/policy.rs` is parsed but omitted. It has five
-`SpecObject`s and 36 nodes. The generic demo root loads its document header, requirements TOML, and
-scanned source; it has two `SpecObject`s. The CLI's "requirement object(s)" count
+`SpecObject`s and 36 nodes. The generic demo root loads its document header,
+requirements TOML, and scanned source. Its enabled source hierarchy creates an
+ordinary generated Specification with package, TOML-resource, Rust-resource, and
+inline-module grouping objects. It has seven `SpecObject`s and 39 nodes. This is a
+physical source view, does not resolve out-of-line Rust modules, and never uses
+`IS-TABLE-INTERNAL`. The CLI's "requirement object(s)" count
 includes all `SpecObject`s. The Lua policy demo loads two TOML resources, has two
 `SpecObject`s, and runs one metadata policy; its explicit report script is not an
 automatic policy.

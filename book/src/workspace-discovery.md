@@ -9,6 +9,7 @@ files = ["requirements/document.toml", "requirements.toml"]
 sources = true
 includes = ["shared-requirements"]
 policies = ["requirements/policy.lua"]
+source-hierarchy = true
 ```
 
 `files` are relative to the package manifest and retain their order. The ReqIF
@@ -44,3 +45,23 @@ participate. The scanner does not execute macros or build scripts, follow
 
 Marker-free Rust files must parse but are omitted from the joined document and
 reported resource count.
+
+## Generated Source Hierarchy
+
+`source-hierarchy = true` on a selected root generates a dedicated ReqIF
+`Specification` representing the assembled physical sources. Included packages
+become package nodes. TOML and Rust resources containing resolved `SpecObject`s
+become resource nodes, and inline Rust modules containing objects become nested
+module nodes. Source-authored objects are referenced beneath their resource or
+nearest inline module in source order.
+
+The view is deliberately physical and syntactic. It does not resolve `mod foo;` to
+`foo.rs`, infer Cargo module ownership, or turn directories into semantic Rust
+modules. Moving a resource or inline module changes the generated grouping and
+hierarchy IDs but not authored requirement IDs. Empty resources and modules are
+omitted. Explicit `--input` bypasses metadata and therefore does not enable this
+feature.
+
+Generated package, TOML-resource, Rust-resource, and module objects use reserved
+`REQIF-SOURCE-*` types. They are ordinary ReqIF objects in the resulting store and
+XML. Their hierarchy nodes do not set `IS-TABLE-INTERNAL`.

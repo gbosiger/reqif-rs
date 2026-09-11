@@ -14,6 +14,11 @@ cargo req --package my-package lua scripts/report.lua
 ordered files, Lua policies, source scanning, and included workspace fragments through
 `[package.metadata.req]`.
 
+Set `source-hierarchy = true` on a selected root to generate a dedicated ReqIF
+specification organized by package, physical TOML/Rust resource, and syntactic
+inline Rust module. This source view uses ordinary generated `SpecObject`s and
+`SpecHierarchy` nodes; it does not perform Rust module resolution.
+
 The CLI accepts `.toml`, `.rs`, `.reqif`, and `.xml` resources. After core model
 validation, `check` and `export` run metadata-configured Lua policies. The `lua`
 subcommand skips those policies and runs one explicit script for ad hoc queries.

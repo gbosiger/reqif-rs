@@ -36,3 +36,21 @@ participate; imports, aliases, reexports, modules, and `include!` are not resolv
 
 Fence values use TOML syntax. Model validation still occurs only after all shared
 TOML and Rust resources are joined.
+
+Low-level `reqif-specification` and `reqif-hierarchy` fences declare document
+structure. A hierarchy declaration uses `parent` to name a compact specification
+or another hierarchy declaration:
+
+````rust
+/// ```reqif-hierarchy
+/// id = "H-REQ-001"
+/// parent = "SPEC-SYSTEM"
+/// object = "REQ-001"
+/// ```
+fn hierarchy() {}
+````
+
+Projects may provide pass-through `#[reqif_specification(...)]` and
+`#[reqif_hierarchy(...)]` procedural attributes with the same fields. Unlike
+configured declaration and annotation attributes, these two exact bare names are
+always interpreted as low-level ReqIF declarations.

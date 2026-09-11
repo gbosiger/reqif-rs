@@ -111,6 +111,7 @@ struct ReqMetadata {
     sources: bool,
     root: bool,
     includes: Vec<String>,
+    source_hierarchy: bool,
 }
 
 fn metadata_req(metadata: &serde_json::Value, owner: &str) -> Result<ReqMetadata, Box<dyn Error>> {
@@ -120,10 +121,17 @@ fn metadata_req(metadata: &serde_json::Value, owner: &str) -> Result<ReqMetadata
     let req = req
         .as_object()
         .ok_or_else(|| format!("{owner}: metadata.req must be a table"))?;
-    if req
-        .keys()
-        .any(|key| !["files", "policies", "sources", "root", "includes"].contains(&key.as_str()))
-    {
+    if req.keys().any(|key| {
+        ![
+            "files",
+            "policies",
+            "sources",
+            "root",
+            "includes",
+            "source-hierarchy",
+        ]
+        .contains(&key.as_str())
+    }) {
         return Err(format!("{owner}: unknown metadata.req field").into());
     }
     let sources = match req.get("sources") {
@@ -160,6 +168,7 @@ fn metadata_req(metadata: &serde_json::Value, owner: &str) -> Result<ReqMetadata
         && req.get("root").is_none()
         && req.get("includes").is_none()
         && req.get("policies").is_none()
+        && req.get("source-hierarchy").is_none()
     {
         return Err(format!("{owner}: metadata.req.files must be an array of strings").into());
     }
@@ -178,6 +187,7 @@ fn metadata_req(metadata: &serde_json::Value, owner: &str) -> Result<ReqMetadata
         sources,
         root: boolean("root")?,
         includes,
+        source_hierarchy: boolean("source-hierarchy")?,
     })
 }
 
@@ -224,8 +234,10 @@ fn source_files(base: &Path, paths: &mut Vec<PathBuf>) -> Result<(), Box<dyn Err
 
 struct DocumentInputs {
     paths: Vec<PathBuf>,
+    packages: std::collections::HashMap<PathBuf, String>,
     policies: Vec<PathBuf>,
     name: String,
+    source_hierarchy: bool,
 }
 
 struct Inputs {
@@ -237,6 +249,7 @@ fn add_package_files(
     package: &Package,
     req: &ReqMetadata,
     paths: &mut Vec<PathBuf>,
+    packages: &mut std::collections::HashMap<PathBuf, String>,
     policies: &mut Vec<PathBuf>,
 ) -> Result<(), Box<dyn Error>> {
     let base = package
@@ -244,7 +257,12 @@ fn add_package_files(
         .parent()
         .expect("manifest parent")
         .as_std_path();
-    paths.extend(req.files.iter().map(|file| base.join(file)));
+    for path in req.files.iter().map(|file| base.join(file)) {
+        packages
+            .entry(path.clone())
+            .or_insert_with(|| package.name.to_string());
+        paths.push(path);
+    }
     policies.extend(req.policies.iter().map(|policy| base.join(policy)));
     if req.sources {
         let mut discovered = Vec::new();
@@ -255,7 +273,12 @@ fn add_package_files(
             }
         }
         discovered.sort();
-        paths.extend(discovered);
+        for path in discovered {
+            packages
+                .entry(path.clone())
+                .or_insert_with(|| package.name.to_string());
+            paths.push(path);
+        }
     }
     Ok(())
 }
@@ -280,14 +303,19 @@ fn root_document(
     packages: &std::collections::HashMap<String, &Package>,
     workspace_policies: &[PathBuf],
 ) -> Result<DocumentInputs, Box<dyn Error>> {
+    struct Collected {
+        paths: Vec<PathBuf>,
+        packages: std::collections::HashMap<PathBuf, String>,
+        policies: Vec<PathBuf>,
+    }
+
     fn visit(
         name: &str,
         configs: &std::collections::HashMap<String, ReqMetadata>,
         packages: &std::collections::HashMap<String, &Package>,
         stack: &mut Vec<String>,
         visited: &mut HashSet<String>,
-        paths: &mut Vec<PathBuf>,
-        policies: &mut Vec<PathBuf>,
+        collected: &mut Collected,
     ) -> Result<(), Box<dyn Error>> {
         if stack.iter().any(|item| item == name) {
             return Err(format!(
@@ -306,7 +334,13 @@ fn root_document(
         }
         let package = packages.get(name).expect("validated package name");
         let config = configs.get(name).expect("validated package config");
-        add_package_files(package, config, paths, policies)?;
+        add_package_files(
+            package,
+            config,
+            &mut collected.paths,
+            &mut collected.packages,
+            &mut collected.policies,
+        )?;
         stack.push(name.to_owned());
         let mut includes = HashSet::new();
         for include in &config.includes {
@@ -321,26 +355,30 @@ fn root_document(
                 )
                 .into());
             }
-            visit(include, configs, packages, stack, visited, paths, policies)?;
+            visit(include, configs, packages, stack, visited, collected)?;
         }
         stack.pop();
         Ok(())
     }
-    let mut paths = Vec::new();
-    let mut policies = workspace_policies.to_vec();
+    let mut collected = Collected {
+        paths: Vec::new(),
+        packages: std::collections::HashMap::new(),
+        policies: workspace_policies.to_vec(),
+    };
     visit(
         root.name.as_str(),
         configs,
         packages,
         &mut Vec::new(),
         &mut HashSet::new(),
-        &mut paths,
-        &mut policies,
+        &mut collected,
     )?;
     Ok(DocumentInputs {
-        paths: unique_paths(paths)?,
-        policies,
+        paths: unique_paths(collected.paths)?,
+        packages: collected.packages,
+        policies: collected.policies,
         name: root.name.to_string(),
+        source_hierarchy: configs[root.name.as_str()].source_hierarchy,
     })
 }
 
@@ -349,8 +387,10 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
         return Ok(Inputs {
             documents: vec![DocumentInputs {
                 paths: unique_paths(cli.input.clone())?,
+                packages: std::collections::HashMap::new(),
                 policies: Vec::new(),
                 name: "input".to_owned(),
+                source_hierarchy: false,
             }],
             locator_root: std::env::current_dir()?,
         });
@@ -434,28 +474,46 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
             .iter()
             .map(|file| locator_root.join(file))
             .collect();
+        let mut package_paths = std::collections::HashMap::new();
+        for path in &paths {
+            package_paths.insert(path.clone(), "workspace".to_owned());
+        }
         let mut discovered = Vec::new();
         let mut policies = workspace_policies;
-        for member in members {
+        for member in &members {
             let config = &configs[member.name.as_str()];
             let base = member
                 .manifest_path
                 .parent()
                 .expect("manifest parent")
                 .as_std_path();
-            paths.extend(config.files.iter().map(|file| base.join(file)));
+            for path in config.files.iter().map(|file| base.join(file)) {
+                package_paths
+                    .entry(path.clone())
+                    .or_insert_with(|| member.name.to_string());
+                paths.push(path);
+            }
             policies.extend(config.policies.iter().map(|policy| base.join(policy)));
             if workspace_req.sources || config.sources {
-                source_files(base, &mut discovered)?;
+                let mut member_sources = Vec::new();
+                source_files(base, &mut member_sources)?;
                 for target in &member.targets {
                     if !target.is_custom_build() && target.src_path.extension() == Some("rs") {
-                        discovered.push(target.src_path.clone().into_std_path_buf());
+                        member_sources.push(target.src_path.clone().into_std_path_buf());
                     }
                 }
+                discovered.extend(
+                    member_sources
+                        .into_iter()
+                        .map(|path| (path, member.name.to_string())),
+                );
             }
         }
-        discovered.sort();
-        paths.extend(discovered);
+        discovered.sort_by(|(left, _), (right, _)| left.cmp(right));
+        for (path, package) in discovered {
+            package_paths.entry(path.clone()).or_insert(package);
+            paths.push(path);
+        }
         let paths = unique_paths(paths)?;
         if paths.is_empty() {
             return Err("no requirement resources configured; set metadata.req.files, enable metadata.req.sources, or use --input".into());
@@ -463,8 +521,10 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
         Ok(Inputs {
             documents: vec![DocumentInputs {
                 paths,
+                packages: package_paths,
                 policies,
                 name: "workspace".to_owned(),
+                source_hierarchy: workspace_req.source_hierarchy,
             }],
             locator_root,
         })
@@ -584,15 +644,45 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             Ok(LoadRequest { path: path.clone(), locator_path: path.strip_prefix(&inputs.locator_root).ok().map(Path::to_path_buf), loader })
         }).collect::<Result<Vec<_>, String>>()?;
         let resources = load_resources(&requests, jobs).map_err(diagnostics)?;
-        let resources: Vec<_> = resources
+        let mut resources: Vec<_> = resources
             .into_iter()
             .zip(&document.paths)
-            .filter_map(|(resource, path)| {
+            .filter_map(|(mut resource, path)| {
                 let empty_rust = path.extension().and_then(|ext| ext.to_str()) == Some("rs")
                     && resource.authoring.declarations.is_empty();
+                if !empty_rust {
+                    let kind = match path.extension().and_then(|ext| ext.to_str()) {
+                        Some("rs") => Some(reqif_core::authoring::SourceResourceKind::Rust),
+                        Some("toml") => Some(reqif_core::authoring::SourceResourceKind::Toml),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        resource.authoring.source = Some(reqif_core::authoring::SourceResource {
+                            package: document
+                                .packages
+                                .get(path)
+                                .cloned()
+                                .unwrap_or_else(|| document.name.clone()),
+                            kind,
+                            path: path
+                                .strip_prefix(&inputs.locator_root)
+                                .unwrap_or(path)
+                                .to_string_lossy()
+                                .into_owned(),
+                        });
+                    }
+                }
                 (!empty_rust).then_some(resource)
             })
             .collect();
+        if document.source_hierarchy {
+            let first = resources
+                .first_mut()
+                .ok_or("source hierarchy requires at least one loaded resource")?;
+            first.authoring.source_hierarchy = Some(reqif_core::authoring::SourceHierarchy {
+                name: document.name.clone(),
+            });
+        }
         let store = Store::join(resources).map_err(diagnostics)?;
         let resource_count = store.sources().len();
         Ok::<_, Box<dyn Error>>((

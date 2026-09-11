@@ -6,6 +6,7 @@
 - [Authoring](authoring/README.md)
     - [Compact TOML](authoring/compact-toml.md)
     - [Rust Declarations](authoring/rust.md)
+    - [Specifications and Hierarchy](authoring/hierarchy.md)
     - [Project Annotations](authoring/annotations.md)
 - [Reference](reference/README.md)
     - [Command Line](reference/cli.md)

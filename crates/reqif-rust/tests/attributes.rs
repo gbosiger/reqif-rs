@@ -1,5 +1,7 @@
 use reqif_core::{
-    authoring::{AuthoringValue, AuthoringValueKind},
+    authoring::{
+        AuthoringValue, AuthoringValueKind, SourceHierarchy, SourceResource, SourceResourceKind,
+    },
     events::Value,
     model::kinds::{ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as K},
     source::LoadedSource,
@@ -85,6 +87,94 @@ fn documentation_fences_lower_to_declarations_with_locators() {
     let relation = store.node(store.find("R").unwrap()).unwrap();
     assert_eq!(relation.reference(R::Source), store.find("A"));
     assert_eq!(relation.reference(R::Target), store.find("A"));
+}
+
+#[test]
+fn documentation_fences_declare_specifications_and_hierarchy() {
+    let text = r#"
+/// ```reqif-spec
+/// id = "A"
+/// type = "REQ"
+/// values = { text = "A requirement" }
+/// ```
+fn requirement() {}
+
+/// ```reqif-specification
+/// id = "SPEC"
+/// type = "SPEC-TYPE"
+/// ```
+fn specification() {}
+
+/// ```reqif-hierarchy
+/// id = "H-A-DOC"
+/// parent = "SPEC"
+/// object = "A"
+/// is_table_internal = false
+/// ```
+fn hierarchy() {}
+
+#[reqif_hierarchy(id = "H-A", parent = "SPEC", object = "A", is_table_internal = false)]
+fn macro_hierarchy() {}
+"#;
+    let store = Store::join(vec![
+        reqif_rust::load(source("src/lib.rs", text)).unwrap(),
+        reqif_toml::load(source("types.toml", TYPES)).unwrap(),
+        reqif_toml::load(source(
+            "specification.toml",
+            "[reqif]\nspecification-type = [{id = 'SPEC-TYPE'}]\n",
+        ))
+        .unwrap(),
+    ])
+    .unwrap();
+    let hierarchy = store.node(store.find("H-A").unwrap()).unwrap();
+    assert_eq!(hierarchy.parent(), store.find("SPEC"));
+    assert_eq!(hierarchy.reference(R::Object), store.find("A"));
+    assert_eq!(
+        hierarchy.attribute(A::IsTableInternal),
+        Some(&Value::Boolean(false))
+    );
+    assert_eq!(store.of_kind(K::SpecHierarchy).count(), 2);
+}
+
+#[test]
+fn source_hierarchy_keeps_candidate_owner_and_does_not_infer_external_modules() {
+    let mut candidate = reqif_rust::load(source(
+        "src/lib.rs",
+        "#[unknown(value = 1)]\nmod external;\n",
+    ))
+    .unwrap();
+    candidate.authoring.source = Some(SourceResource {
+        package: "demo".into(),
+        kind: SourceResourceKind::Rust,
+        path: "src/lib.rs".into(),
+    });
+    candidate.authoring.source_hierarchy = Some(SourceHierarchy {
+        name: "demo".into(),
+    });
+    assert!(candidate.authoring.modules.is_empty());
+
+    let mut object = reqif_toml::load(source(
+        "requirements.toml",
+        "[reqif]\nspec-object = [{id = 'A', type = 'REQ'}]\n",
+    ))
+    .unwrap();
+    object.authoring.source = Some(SourceResource {
+        package: "demo".into(),
+        kind: SourceResourceKind::Toml,
+        path: "requirements.toml".into(),
+    });
+    let store = Store::join(vec![
+        candidate,
+        object,
+        reqif_toml::load(source("types.toml", TYPES)).unwrap(),
+    ])
+    .unwrap();
+    assert!(store.find("REQIF-SOURCE-SPECIFICATION-TYPE").is_some());
+    assert!(
+        store
+            .of_kind(K::SpecObject)
+            .all(|(_, node)| node.string(A::LongName) != Some("external"))
+    );
 }
 
 #[test]

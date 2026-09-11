@@ -4,7 +4,11 @@ use std::{
     process::{Command, Output},
 };
 
-use reqif_core::{source::LoadedSource, store::Store};
+use reqif_core::{
+    model::kinds::{ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as K},
+    source::LoadedSource,
+    store::Store,
+};
 use tempfile::TempDir;
 
 const HEADER: &str = r#"
@@ -223,6 +227,7 @@ fn malformed_empty_missing_and_unknown_inputs_fail() {
         "[workspace.metadata.req]\nfiles = [\"header.toml\"]\npolicies = [\"\"]",
         "[workspace.metadata.req]\nfile = []",
         "[workspace.metadata.req]\nsources = \"true\"",
+        "[workspace.metadata.req]\nsource-hierarchy = \"true\"",
         "[workspace.metadata.req]\nsources = true\nfiles = 42",
         "[workspace.metadata.req]",
         "[workspace.metadata.req]\nsources = false",
@@ -246,6 +251,37 @@ fn malformed_empty_missing_and_unknown_inputs_fail() {
         &cli(dir.path(), &["check", "--input", "directory.toml"]),
         "directory.toml",
     );
+}
+
+#[test]
+fn source_hierarchy_includes_structural_toml_objects() {
+    let dir =
+        project("[workspace.metadata.req]\nfiles = [\"legacy.toml\"]\nsource-hierarchy = true");
+    fs::write(
+        dir.path().join("legacy.toml"),
+        format!(
+            r#"{HEADER}
+[[reqif.content.spec_types.spec_object_types]]
+identifier = "TYPE"
+last_change = "2026-09-08T00:00:00Z"
+
+[[reqif.content.spec_objects]]
+identifier = "LEGACY-REQ"
+last_change = "2026-09-08T00:00:00Z"
+type = "TYPE"
+"#
+        ),
+    )
+    .unwrap();
+    let output = success(&cli(dir.path(), &["check"]));
+    assert!(output.contains("3 requirement object(s)"), "{output}");
+    let xml = success(&cli(dir.path(), &["export"]));
+    let store = Store::join(vec![
+        reqif_xml::load(LoadedSource::new("legacy.xml".into(), xml)).unwrap(),
+    ])
+    .unwrap();
+    assert!(store.find("LEGACY-REQ").is_some());
+    assert_eq!(store.of_kind(K::SpecHierarchy).count(), 3);
 }
 
 #[test]
@@ -750,7 +786,57 @@ fn checks_and_exports_this_workspace_corpus() {
         "--package",
         "reqif-generic-demo",
     ];
-    assert!(success(&cli(dir.path(), &args)).contains("3 resource(s): 2 requirement object(s)"));
+    assert!(success(&cli(dir.path(), &args)).contains("3 resource(s): 7 requirement object(s)"));
+    let generic_xml = success(&cli(
+        dir.path(),
+        &[
+            "export",
+            "--manifest-path",
+            manifest.to_str().unwrap(),
+            "--package",
+            "reqif-generic-demo",
+        ],
+    ));
+    let generic = Store::join(vec![
+        reqif_xml::load(LoadedSource::new("generic.xml".into(), generic_xml)).unwrap(),
+    ])
+    .unwrap();
+    assert!(generic.find("REQIF-SOURCE-RUST-TYPE").is_some());
+    assert_eq!(generic.of_kind(K::SpecObject).count(), 7);
+    assert_eq!(generic.of_kind(K::SpecHierarchy).count(), 7);
+    assert!(generic.find("REQ-GENERIC-TOML").is_some());
+    let module = generic
+        .of_kind(K::SpecObject)
+        .find(|(_, node)| node.string(A::LongName) == Some("addition"))
+        .map(|(id, _)| id)
+        .unwrap();
+    let rust_file = generic
+        .of_kind(K::SpecObject)
+        .find(|(_, node)| node.string(A::LongName) == Some("examples/generic-demo/src/lib.rs"))
+        .map(|(id, _)| id)
+        .unwrap();
+    let module_hierarchy = generic
+        .of_kind(K::SpecHierarchy)
+        .find(|(_, node)| node.reference(R::Object) == Some(module))
+        .map(|(_, node)| node)
+        .unwrap();
+    assert_eq!(
+        module_hierarchy
+            .parent()
+            .and_then(|parent| generic.node(parent))
+            .and_then(|parent| parent.reference(R::Object)),
+        Some(rust_file)
+    );
+    assert!(
+        generic
+            .of_kind(K::Specification)
+            .any(|(_, node)| node.string(A::LongName) == Some("Source structure"))
+    );
+    assert!(
+        generic
+            .of_kind(K::SpecHierarchy)
+            .all(|(_, node)| node.attribute(A::IsTableInternal).is_none())
+    );
     let xml = success(&cli(
         dir.path(),
         &[

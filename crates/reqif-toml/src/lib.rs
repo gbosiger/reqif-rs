@@ -136,6 +136,7 @@ fn emit_inner(
                 let mut declaration = Declaration {
                     family: key.into(),
                     value,
+                    modules: Vec::new(),
                 };
                 // Invalid or unsupported families remain the join resolver's concern.
                 if declaration_kind(source, &declaration)
@@ -175,6 +176,7 @@ fn compact_family(key: &str) -> bool {
             | "relation-group-type"
             | "spec-object"
             | "specification"
+            | "spec-hierarchy"
             | "spec-relation"
             | "defaults"
             | "annotations"

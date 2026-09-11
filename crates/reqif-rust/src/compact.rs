@@ -17,6 +17,7 @@ pub(crate) struct Collector<'a> {
     pub errors: Vec<syn::Error>,
     source: &'a LoadedSource,
     context: Vec<String>,
+    modules: Vec<String>,
 }
 
 struct Targets(Vec<syn::LitStr>);
@@ -212,7 +213,10 @@ fn doc_fence(
             .map(|n| open + n)
             .unwrap_or(text.len());
         let lang = &text[open + 3..line_end];
-        let relevant = matches!(lang, "reqif-spec" | "reqif-relation");
+        let relevant = matches!(
+            lang,
+            "reqif-spec" | "reqif-relation" | "reqif-specification" | "reqif-hierarchy"
+        );
         let body_start = if line_end < text.len() {
             line_end + 1
         } else {
@@ -270,6 +274,7 @@ impl<'a> Collector<'a> {
             errors: Vec::new(),
             source,
             context: Vec::new(),
+            modules: Vec::new(),
         }
     }
 
@@ -323,16 +328,19 @@ impl<'a> Collector<'a> {
                                 ));
                             }
                             self.authoring.declarations.push(Declaration {
-                                family: if fence.lang == "reqif-spec" {
-                                    "spec-object"
-                                } else {
-                                    "spec-relation"
+                                family: match fence.lang.as_str() {
+                                    "reqif-spec" => "spec-object",
+                                    "reqif-relation" => "spec-relation",
+                                    "reqif-specification" => "specification",
+                                    "reqif-hierarchy" => "spec-hierarchy",
+                                    _ => unreachable!(),
                                 }
                                 .into(),
                                 value: AuthoringValue {
                                     kind: AuthoringValueKind::Table(entries),
                                     span: fence.source_start..fence.source_start,
                                 },
+                                modules: self.modules.clone(),
                             });
                         }
                     }
@@ -355,19 +363,44 @@ impl<'a> Collector<'a> {
                 kind: AuthoringValueKind::Scalar(value),
                 span: span.clone(),
             };
-            let mut entries = vec![
-                (
-                    "path".into(),
-                    scalar(Value::String(
-                        attr.path()
-                            .segments
-                            .iter()
-                            .map(|segment| segment.ident.to_string())
-                            .collect::<Vec<_>>()
-                            .join("::")
+            let path = attr
+                .path()
+                .segments
+                .iter()
+                .map(|segment| segment.ident.to_string())
+                .collect::<Vec<_>>()
+                .join("::");
+            if matches!(path.as_str(), "reqif_hierarchy" | "reqif_specification") {
+                match attr.parse_args::<NamedFields>() {
+                    Ok(NamedFields(mut fields)) => {
+                        if !fields.iter().any(|(key, _)| key == "alternative_id") {
+                            fields.push((
+                                "alternative_id".into(),
+                                scalar(Value::String(
+                                    rust_item_locator(&self.context.join("::")).into(),
+                                )),
+                            ));
+                        }
+                        self.authoring.declarations.push(Declaration {
+                            family: if path == "reqif_hierarchy" {
+                                "spec-hierarchy"
+                            } else {
+                                "specification"
+                            }
                             .into(),
-                    )),
-                ),
+                            value: AuthoringValue {
+                                kind: AuthoringValueKind::Table(fields),
+                                span,
+                            },
+                            modules: self.modules.clone(),
+                        });
+                    }
+                    Err(error) => self.errors.push(error),
+                }
+                continue;
+            }
+            let mut entries = vec![
+                ("path".into(), scalar(Value::String(path.clone().into()))),
                 (
                     "item".into(),
                     scalar(Value::String(self.context.join("::").into())),
@@ -405,21 +438,11 @@ impl<'a> Collector<'a> {
                     kind: AuthoringValueKind::Table(entries),
                     span: span.clone(),
                 },
+                modules: self.modules.clone(),
             });
 
             let mut entries = vec![
-                (
-                    "path".into(),
-                    scalar(Value::String(
-                        attr.path()
-                            .segments
-                            .iter()
-                            .map(|segment| segment.ident.to_string())
-                            .collect::<Vec<_>>()
-                            .join("::")
-                            .into(),
-                    )),
-                ),
+                ("path".into(), scalar(Value::String(path.into()))),
                 (
                     "item".into(),
                     scalar(Value::String(self.context.join("::").into())),
@@ -444,6 +467,7 @@ impl<'a> Collector<'a> {
                     kind: AuthoringValueKind::Table(entries),
                     span,
                 },
+                modules: self.modules.clone(),
             });
         }
     }
@@ -475,12 +499,25 @@ impl<'ast> Visit<'ast> for Collector<'_> {
                 return;
             }
         };
+        let is_module = matches!(item, syn::Item::Mod(module) if module.content.is_some());
         if let Some(name) = &name {
             self.context.push(name.clone());
+            if is_module {
+                self.modules.push(name.clone());
+                self.authoring
+                    .modules
+                    .push(reqif_core::authoring::SourceModule {
+                        path: self.modules.clone(),
+                        span: item.span().byte_range(),
+                    });
+            }
         }
         self.annotations(attrs);
         syn::visit::visit_item(self, item);
         if name.is_some() {
+            if is_module {
+                self.modules.pop();
+            }
             self.context.pop();
         }
     }

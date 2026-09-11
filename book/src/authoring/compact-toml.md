@@ -24,6 +24,10 @@ corresponding entry in an object's `values` table.
 Unknown fields, keys, duplicate IDs, missing references, ambiguous ownership, and
 wrong native value families are errors.
 
+`specification.children` also accepts recursive hierarchy tables, and
+`[[reqif.spec-hierarchy]]` provides a flat low-level declaration with an explicit
+`parent`. See [Specifications and Hierarchy](hierarchy.md).
+
 ## Enumerations
 
 Enumeration datatypes own identifiable literals. Each literal requires a unique

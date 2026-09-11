@@ -23,17 +23,47 @@ pub struct Declaration {
     /// deferred frontend errors are ignored.
     pub family: String,
     pub value: AuthoringValue,
+    /// Lexical inline-module path for optional source-structure generation.
+    pub modules: Vec<String>,
 }
 
 #[derive(Default, Debug)]
 pub struct AuthoringResource {
     pub declarations: Vec<Declaration>,
+    pub modules: Vec<SourceModule>,
+    pub source: Option<SourceResource>,
+    pub source_hierarchy: Option<SourceHierarchy>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceModule {
+    pub path: Vec<String>,
+    pub span: Range<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceResource {
+    pub package: String,
+    pub kind: SourceResourceKind,
+    pub path: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceResourceKind {
+    Rust,
+    Toml,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceHierarchy {
+    pub name: String,
 }
 
 struct Annotation {
     profile: String,
     targets: Vec<String>,
     item: String,
+    modules: Vec<String>,
     span: Range<usize>,
 }
 
@@ -45,7 +75,7 @@ use crate::{
     source::LoadedSource,
     store::{Diagnostic, Location, ResourceBuilder, ResourceStore},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 const EPOCH: &str = "1970-01-01T00:00:00Z";
 type Fields<'a> = BTreeMap<&'a str, &'a AuthoringValue>;
@@ -209,6 +239,7 @@ fn family(source: &LoadedSource, declaration: &Declaration) -> Result<K, Diagnos
         "relation-group-type" => K::RelationGroupType,
         "spec-object" => K::SpecObject,
         "specification" => K::Specification,
+        "spec-hierarchy" => K::SpecHierarchy,
         "spec-relation" => K::SpecRelation,
         other => {
             return Err(error(
@@ -229,6 +260,7 @@ struct Resolver {
     keys: BTreeMap<String, BTreeMap<String, String>>,
     // Generated syntax can combine annotation-site values with profile literals.
     origins: BTreeMap<(String, String), (usize, AuthoringValue)>,
+    hierarchy_origins: BTreeMap<(String, String), (usize, AuthoringValue)>,
 }
 
 impl Resolver {
@@ -479,6 +511,238 @@ impl Resolver {
         self.emit(builder, r, value, Event::EndNode)
     }
 
+    fn hierarchy(
+        &self,
+        builder: &mut ResourceBuilder,
+        r: usize,
+        specification: &str,
+        path: &[usize],
+        value: &AuthoringValue,
+        add_locator: bool,
+    ) -> Result<(), Diagnostic> {
+        let origin_r = match &value.kind {
+            AuthoringValueKind::Table(entries) => entries
+                .iter()
+                .find(|(key, _)| key == "id")
+                .and_then(|(_, value)| match &value.kind {
+                    AuthoringValueKind::Scalar(Value::String(id)) => self
+                        .hierarchy_origins
+                        .get(&(id.to_string(), String::new()))
+                        .map(|(resource, _)| *resource),
+                    _ => None,
+                })
+                .unwrap_or(r),
+            _ => r,
+        };
+        let source = &self.sources[origin_r];
+        let (fields, object_value, explicit_id) = match &value.kind {
+            AuthoringValueKind::Scalar(Value::String(_)) => (None, value, None),
+            AuthoringValueKind::Table(_) => {
+                let fields = table(source, value)?;
+                let object = required(source, value, &fields, "object")?;
+                text(source, object)?;
+                let explicit_id = fields.get("id").copied();
+                (Some(fields), object, explicit_id)
+            }
+            _ => {
+                return Err(error(
+                    source,
+                    value,
+                    "specification child must be an object ID string or hierarchy table",
+                ));
+            }
+        };
+        let object = text(source, object_value)?;
+        let path_text = path
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(".");
+        let generated = string(
+            if path.len() == 1 {
+                stable_id("H", &[specification, &path[0].to_string(), object])
+            } else {
+                stable_id("H", &[specification, &path_text, object])
+            },
+            value.span.clone(),
+        );
+        let identifier = explicit_id.unwrap_or(&generated);
+        let hierarchy_id = text(source, identifier)?.to_owned();
+        let (node_r, node_value) = self
+            .hierarchy_origins
+            .get(&(hierarchy_id.clone(), String::new()))
+            .map(|(resource, value)| (*resource, value))
+            .unwrap_or((r, value));
+
+        self.emit(
+            builder,
+            node_r,
+            node_value,
+            Event::BeginNode {
+                class: NodeClass::Concrete(K::SpecHierarchy),
+                role: Some(R::Children),
+            },
+        )?;
+        let (identifier_r, identifier) = self
+            .hierarchy_origins
+            .get(&(hierarchy_id.clone(), "id".into()))
+            .map(|(resource, value)| (*resource, value))
+            .unwrap_or((r, identifier));
+        self.attribute(
+            builder,
+            identifier_r,
+            identifier,
+            K::SpecHierarchy,
+            A::Identifier,
+        )?;
+        if fields
+            .as_ref()
+            .is_none_or(|fields| !fields.contains_key("last_change"))
+        {
+            self.default_attribute(
+                builder,
+                node_r,
+                node_value,
+                K::SpecHierarchy,
+                A::LastChange,
+                Value::DateTime(EPOCH.into()),
+            )?;
+        }
+        let (object_r, object_value) = self
+            .hierarchy_origins
+            .get(&(hierarchy_id.clone(), "object".into()))
+            .map(|(resource, value)| (*resource, value))
+            .unwrap_or((r, object_value));
+        self.emit(
+            builder,
+            object_r,
+            object_value,
+            Event::Reference {
+                role: R::Object,
+                identifier: object,
+            },
+        )?;
+
+        if let Some(fields) = fields {
+            for (&key, &field) in &fields {
+                if matches!(key, "id" | "object" | "children") {
+                    continue;
+                }
+                let (field_r, field) = self
+                    .hierarchy_origins
+                    .get(&(hierarchy_id.clone(), key.to_owned()))
+                    .map(|(resource, value)| (*resource, value))
+                    .unwrap_or((r, field));
+                let field_source = &self.sources[field_r];
+                if key == "alternative_id" {
+                    let identifier = if matches!(field.kind, AuthoringValueKind::Table(_)) {
+                        let alternative = table(field_source, field)?;
+                        if alternative.keys().any(|key| *key != "identifier") {
+                            return Err(error(field_source, field, "unknown alternative_id field"));
+                        }
+                        required(field_source, field, &alternative, "identifier")?
+                    } else {
+                        field
+                    };
+                    self.emit(
+                        builder,
+                        field_r,
+                        field,
+                        Event::BeginNode {
+                            class: NodeClass::Concrete(K::AlternativeId),
+                            role: Some(R::AlternativeId),
+                        },
+                    )?;
+                    self.attribute(
+                        builder,
+                        field_r,
+                        identifier,
+                        K::AlternativeId,
+                        A::Identifier,
+                    )?;
+                    self.emit(builder, field_r, field, Event::EndNode)?;
+                    continue;
+                }
+                if key == "editable_attributes" {
+                    for definition in array(field_source, field)? {
+                        self.emit(
+                            builder,
+                            field_r,
+                            definition,
+                            Event::Reference {
+                                role: R::EditableAttributes,
+                                identifier: text(field_source, definition)?,
+                            },
+                        )?;
+                    }
+                    continue;
+                }
+                if key == "last_change" {
+                    self.attribute(builder, field_r, field, K::SpecHierarchy, A::LastChange)?;
+                    continue;
+                }
+                if let Some(attribute) = K::SpecHierarchy
+                    .attributes()
+                    .find(|attribute| spelling(attribute.kind) == key)
+                {
+                    self.attribute(builder, field_r, field, K::SpecHierarchy, attribute.kind)?;
+                    continue;
+                }
+                return Err(error(
+                    field_source,
+                    field,
+                    format!("unknown authoring field {key:?} on SpecHierarchy"),
+                ));
+            }
+            if add_locator && !fields.contains_key("alternative_id") {
+                let alternative = string(
+                    source_locator(&self.sources[node_r], node_value.span.clone())?,
+                    node_value.span.clone(),
+                );
+                self.emit(
+                    builder,
+                    node_r,
+                    node_value,
+                    Event::BeginNode {
+                        class: NodeClass::Concrete(K::AlternativeId),
+                        role: Some(R::AlternativeId),
+                    },
+                )?;
+                self.attribute(
+                    builder,
+                    node_r,
+                    &alternative,
+                    K::AlternativeId,
+                    A::Identifier,
+                )?;
+                self.emit(builder, node_r, node_value, Event::EndNode)?;
+            }
+            if let Some(children) = fields.get("children") {
+                let (children_r, children) = self
+                    .hierarchy_origins
+                    .get(&(hierarchy_id, "children".into()))
+                    .map(|(resource, _)| (*resource, *children))
+                    .unwrap_or((node_r, *children));
+                for (index, child) in array(&self.sources[children_r], children)?
+                    .iter()
+                    .enumerate()
+                {
+                    let mut child_path = path.to_vec();
+                    child_path.push(index);
+                    self.hierarchy(
+                        builder,
+                        children_r,
+                        specification,
+                        &child_path,
+                        child,
+                        add_locator,
+                    )?;
+                }
+            }
+        }
+        self.emit(builder, node_r, node_value, Event::EndNode)
+    }
+
     fn lower(
         &self,
         builder: &mut ResourceBuilder,
@@ -592,43 +856,12 @@ impl Resolver {
                 continue;
             }
             if *key == "children" && kind == K::Specification {
+                let generated_source = fields
+                    .get("type")
+                    .and_then(|value| text(source, value).ok())
+                    == Some("REQIF-SOURCE-SPECIFICATION-TYPE");
                 for (index, entry) in array(source, value)?.iter().enumerate() {
-                    let object = text(source, entry)?;
-                    self.emit(
-                        builder,
-                        r,
-                        entry,
-                        Event::BeginNode {
-                            class: NodeClass::Concrete(K::SpecHierarchy),
-                            role: Some(R::Children),
-                        },
-                    )?;
-                    let identifier = stable_id("H", &[id, &index.to_string(), object]);
-                    self.attribute(
-                        builder,
-                        r,
-                        &string(identifier, entry.span.clone()),
-                        K::SpecHierarchy,
-                        A::Identifier,
-                    )?;
-                    self.default_attribute(
-                        builder,
-                        r,
-                        entry,
-                        K::SpecHierarchy,
-                        A::LastChange,
-                        Value::DateTime(EPOCH.into()),
-                    )?;
-                    self.emit(
-                        builder,
-                        r,
-                        entry,
-                        Event::Reference {
-                            role: R::Object,
-                            identifier: object,
-                        },
-                    )?;
-                    self.emit(builder, r, entry, Event::EndNode)?;
+                    self.hierarchy(builder, r, id, &[index], entry, !generated_source)?;
                 }
                 continue;
             }
@@ -729,6 +962,521 @@ fn valid_macro_path(path: &str) -> bool {
     })
 }
 
+fn attach_hierarchy_declarations(resolver: &mut Resolver) -> Result<(), Diagnostic> {
+    let mut hierarchy = Vec::<(usize, Declaration, String, String)>::new();
+    let mut ordinary = Vec::new();
+    for (resource, declaration) in std::mem::take(&mut resolver.declarations) {
+        if declaration.family != "spec-hierarchy" {
+            ordinary.push((resource, declaration));
+            continue;
+        }
+        let source = &resolver.sources[resource];
+        let fields = table(source, &declaration.value)?;
+        let id = text(source, required(source, &declaration.value, &fields, "id")?)?.to_owned();
+        let parent = text(
+            source,
+            required(source, &declaration.value, &fields, "parent")?,
+        )?
+        .to_owned();
+        hierarchy.push((resource, declaration, id, parent));
+    }
+    if hierarchy.is_empty() {
+        resolver.declarations = ordinary;
+        return Ok(());
+    }
+
+    let mut specifications = BTreeMap::new();
+    for (index, (resource, declaration)) in ordinary.iter().enumerate() {
+        if declaration.family != "specification" {
+            continue;
+        }
+        let fields = table(&resolver.sources[*resource], &declaration.value)?;
+        let id_value = required(
+            &resolver.sources[*resource],
+            &declaration.value,
+            &fields,
+            "id",
+        )?;
+        let id = text(&resolver.sources[*resource], id_value)?;
+        specifications.insert(id.to_owned(), index);
+    }
+    let mut hierarchy_ids = BTreeMap::new();
+    for (index, (resource, declaration, id, _)) in hierarchy.iter().enumerate() {
+        if let Some(first) = hierarchy_ids.insert(id.clone(), index) {
+            let mut diagnostic = error(
+                &resolver.sources[*resource],
+                &declaration.value,
+                format!("duplicate hierarchy identifier {id:?}"),
+            );
+            diagnostic.related.push(Location {
+                path: resolver.sources[hierarchy[first].0].path().into(),
+                span: Some(hierarchy[first].1.value.span.clone()),
+            });
+            return Err(diagnostic);
+        }
+        resolver.hierarchy_origins.insert(
+            (id.clone(), String::new()),
+            (*resource, declaration.value.clone()),
+        );
+        let fields = table(&resolver.sources[*resource], &declaration.value)?;
+        for (key, value) in fields {
+            if key != "parent" {
+                resolver
+                    .hierarchy_origins
+                    .insert((id.clone(), key.into()), (*resource, value.clone()));
+            }
+        }
+    }
+    for (resource, declaration, _, parent) in &hierarchy {
+        if !specifications.contains_key(parent) && !hierarchy_ids.contains_key(parent) {
+            return Err(error(
+                &resolver.sources[*resource],
+                &declaration.value,
+                format!(
+                    "hierarchy parent {parent:?} must name a compact Specification or SpecHierarchy"
+                ),
+            ));
+        }
+    }
+    for start in 0..hierarchy.len() {
+        let mut path = Vec::new();
+        let mut current = start;
+        loop {
+            if path.contains(&current) {
+                let (resource, declaration, id, _) = &hierarchy[current];
+                return Err(error(
+                    &resolver.sources[*resource],
+                    &declaration.value,
+                    format!("hierarchy containment cycle at {id:?}"),
+                ));
+            }
+            path.push(current);
+            let parent = &hierarchy[current].3;
+            if specifications.contains_key(parent) {
+                break;
+            }
+            current = hierarchy_ids[parent];
+        }
+    }
+
+    fn build(
+        index: usize,
+        resolver: &Resolver,
+        hierarchy: &[(usize, Declaration, String, String)],
+        children: &BTreeMap<String, Vec<usize>>,
+        visiting: &mut Vec<usize>,
+    ) -> Result<AuthoringValue, Diagnostic> {
+        if visiting.contains(&index) {
+            let (resource, declaration, id, _) = &hierarchy[index];
+            return Err(error(
+                &resolver.sources[*resource],
+                &declaration.value,
+                format!("hierarchy containment cycle at {id:?}"),
+            ));
+        }
+        visiting.push(index);
+        let (resource, declaration, id, _) = &hierarchy[index];
+        let AuthoringValueKind::Table(source_fields) = &declaration.value.kind else {
+            unreachable!()
+        };
+        let mut fields: Vec<_> = source_fields
+            .iter()
+            .filter(|(key, _)| key != "parent")
+            .cloned()
+            .collect();
+        let mut nested =
+            if let Some((_, value)) = fields.iter_mut().find(|(key, _)| key == "children") {
+                array(&resolver.sources[*resource], value)?.to_vec()
+            } else {
+                Vec::new()
+            };
+        for child in children.get(id).into_iter().flatten() {
+            nested.push(build(*child, resolver, hierarchy, children, visiting)?);
+        }
+        if !nested.is_empty() {
+            if let Some((_, value)) = fields.iter_mut().find(|(key, _)| key == "children") {
+                value.kind = AuthoringValueKind::Array(nested);
+            } else {
+                fields.push((
+                    "children".into(),
+                    AuthoringValue {
+                        kind: AuthoringValueKind::Array(nested),
+                        span: declaration.value.span.clone(),
+                    },
+                ));
+            }
+        }
+        visiting.pop();
+        Ok(AuthoringValue {
+            kind: AuthoringValueKind::Table(fields),
+            span: declaration.value.span.clone(),
+        })
+    }
+
+    let mut children = BTreeMap::<String, Vec<usize>>::new();
+    for (index, (_, _, _, parent)) in hierarchy.iter().enumerate() {
+        children.entry(parent.clone()).or_default().push(index);
+    }
+    for (specification, index) in specifications {
+        let Some(top) = children.get(&specification) else {
+            continue;
+        };
+        let mut additions = Vec::new();
+        for hierarchy_index in top {
+            additions.push(build(
+                *hierarchy_index,
+                resolver,
+                &hierarchy,
+                &children,
+                &mut Vec::new(),
+            )?);
+        }
+        let resource = ordinary[index].0;
+        let declaration = &mut ordinary[index].1;
+        let AuthoringValueKind::Table(fields) = &mut declaration.value.kind else {
+            unreachable!()
+        };
+        if let Some((_, value)) = fields.iter_mut().find(|(key, _)| key == "children") {
+            let AuthoringValueKind::Array(existing) = &mut value.kind else {
+                return Err(error(
+                    &resolver.sources[resource],
+                    value,
+                    "specification children must be an array",
+                ));
+            };
+            existing.extend(additions);
+        } else {
+            fields.push((
+                "children".into(),
+                AuthoringValue {
+                    kind: AuthoringValueKind::Array(additions),
+                    span: declaration.value.span.clone(),
+                },
+            ));
+        }
+    }
+    resolver.declarations = ordinary;
+    Ok(())
+}
+
+#[derive(Default)]
+struct SourceTree {
+    position: Option<usize>,
+    objects: Vec<(usize, String)>,
+    modules: BTreeMap<String, SourceTree>,
+}
+
+fn source_tree_has_objects(tree: &SourceTree) -> bool {
+    !tree.objects.is_empty() || tree.modules.values().any(source_tree_has_objects)
+}
+
+fn generated_declaration(
+    resolver: &mut Resolver,
+    resource: usize,
+    family_name: &str,
+    fields: Vec<(&str, AuthoringValue)>,
+) -> Result<(), Diagnostic> {
+    let declaration = Declaration {
+        family: family_name.into(),
+        value: AuthoringValue {
+            span: 0..0,
+            kind: AuthoringValueKind::Table(
+                fields
+                    .into_iter()
+                    .map(|(key, value)| (key.into(), value))
+                    .collect(),
+            ),
+        },
+        modules: Vec::new(),
+    };
+    let fields = table(&resolver.sources[resource], &declaration.value)?;
+    let id_value = required(
+        &resolver.sources[resource],
+        &declaration.value,
+        &fields,
+        "id",
+    )?;
+    let id = text(&resolver.sources[resource], id_value)?;
+    if let Some((_, first)) = resolver.ids.get(id) {
+        let mut diagnostic = error(
+            &resolver.sources[resource],
+            id_value,
+            format!("duplicate generated identifier {id:?}"),
+        );
+        diagnostic.related.push(first.clone());
+        return Err(diagnostic);
+    }
+    let kind = family(&resolver.sources[resource], &declaration)?;
+    resolver.ids.insert(
+        id.into(),
+        (
+            kind,
+            Location {
+                path: resolver.sources[resource].path().into(),
+                span: Some(0..0),
+            },
+        ),
+    );
+    resolver.declarations.push((resource, declaration));
+    Ok(())
+}
+
+fn source_object(
+    resolver: &mut Resolver,
+    resource: usize,
+    id: &str,
+    kind: &str,
+    long_name: &str,
+) -> Result<(), Diagnostic> {
+    generated_declaration(
+        resolver,
+        resource,
+        "spec-object",
+        vec![
+            ("id", string(id, 0..0)),
+            ("type", string(kind, 0..0)),
+            ("long_name", string(long_name, 0..0)),
+        ],
+    )
+}
+
+fn source_module(
+    resolver: &mut Resolver,
+    resource: usize,
+    package: &str,
+    source_path: &str,
+    parent_path: &[String],
+    name: &str,
+    tree: &SourceTree,
+) -> Result<(usize, AuthoringValue), Diagnostic> {
+    let mut path = parent_path.to_vec();
+    path.push(name.into());
+    let joined = path.join("::");
+    let id = stable_id("C", &["source-module", package, source_path, &joined]);
+    source_object(resolver, resource, &id, "REQIF-SOURCE-MODULE-TYPE", name)?;
+    let children = source_children(resolver, resource, package, source_path, &path, tree)?;
+    Ok((
+        tree.position.unwrap_or_else(|| {
+            tree.objects
+                .iter()
+                .map(|(position, _)| *position)
+                .min()
+                .unwrap_or(0)
+        }),
+        AuthoringValue {
+            span: 0..0,
+            kind: AuthoringValueKind::Table(vec![
+                ("object".into(), string(id, 0..0)),
+                (
+                    "children".into(),
+                    AuthoringValue {
+                        span: 0..0,
+                        kind: AuthoringValueKind::Array(children),
+                    },
+                ),
+            ]),
+        },
+    ))
+}
+
+fn source_children(
+    resolver: &mut Resolver,
+    resource: usize,
+    package: &str,
+    source_path: &str,
+    module_path: &[String],
+    tree: &SourceTree,
+) -> Result<Vec<AuthoringValue>, Diagnostic> {
+    let mut children: Vec<(usize, AuthoringValue)> = tree
+        .objects
+        .iter()
+        .map(|(position, id)| (*position, string(id, 0..0)))
+        .collect();
+    for (name, child) in &tree.modules {
+        if !source_tree_has_objects(child) {
+            continue;
+        }
+        children.push(source_module(
+            resolver,
+            resource,
+            package,
+            source_path,
+            module_path,
+            name,
+            child,
+        )?);
+    }
+    children.sort_by_key(|(position, _)| *position);
+    Ok(children.into_iter().map(|(_, value)| value).collect())
+}
+
+fn generate_source_hierarchy(
+    resolver: &mut Resolver,
+    source_resources: &[Option<SourceResource>],
+    source_modules: &[Vec<SourceModule>],
+    existing_objects: &[Vec<(String, usize)>],
+    hierarchy: (usize, SourceHierarchy),
+) -> Result<(), Diagnostic> {
+    let (owner, hierarchy) = hierarchy;
+    let mut authored_objects: Vec<_> = resolver
+        .declarations
+        .iter()
+        .filter_map(|(resource, declaration)| {
+            if declaration.family != "spec-object" || source_resources[*resource].is_none() {
+                return None;
+            }
+            let fields = table(&resolver.sources[*resource], &declaration.value).ok()?;
+            let id = text(&resolver.sources[*resource], fields.get("id").copied()?).ok()?;
+            Some((
+                *resource,
+                declaration.value.span.start,
+                declaration.modules.clone(),
+                id.to_owned(),
+            ))
+        })
+        .collect();
+    for (resource, objects) in existing_objects.iter().enumerate() {
+        authored_objects.extend(
+            objects
+                .iter()
+                .map(|(id, position)| (resource, *position, Vec::new(), id.clone())),
+        );
+    }
+
+    for (id, family) in [
+        ("REQIF-SOURCE-PACKAGE-TYPE", "spec-object-type"),
+        ("REQIF-SOURCE-TOML-TYPE", "spec-object-type"),
+        ("REQIF-SOURCE-RUST-TYPE", "spec-object-type"),
+        ("REQIF-SOURCE-MODULE-TYPE", "spec-object-type"),
+        ("REQIF-SOURCE-SPECIFICATION-TYPE", "specification-type"),
+    ] {
+        generated_declaration(resolver, owner, family, vec![("id", string(id, 0..0))])?;
+    }
+
+    let mut packages: Vec<(String, Vec<AuthoringValue>)> = Vec::new();
+    let mut package_indices = HashMap::new();
+    for (resource, source) in source_resources.iter().enumerate() {
+        let Some(source) = source else { continue };
+        let mut tree = SourceTree::default();
+        for module in &source_modules[resource] {
+            let mut current = &mut tree;
+            for component in &module.path {
+                current = current.modules.entry(component.clone()).or_default();
+                current.position = Some(current.position.map_or(module.span.start, |position| {
+                    position.min(module.span.start)
+                }));
+            }
+        }
+        for (_, position, modules, id) in authored_objects
+            .iter()
+            .filter(|(object_resource, _, _, _)| *object_resource == resource)
+        {
+            let mut current = &mut tree;
+            for component in modules {
+                current = current.modules.entry(component.clone()).or_default();
+            }
+            current.objects.push((*position, id.clone()));
+        }
+        if !source_tree_has_objects(&tree) {
+            continue;
+        }
+        let resource_id = stable_id(
+            "C",
+            &[
+                "source-resource",
+                &source.package,
+                match source.kind {
+                    SourceResourceKind::Rust => "rust",
+                    SourceResourceKind::Toml => "toml",
+                },
+                &source.path,
+            ],
+        );
+        source_object(
+            resolver,
+            resource,
+            &resource_id,
+            match source.kind {
+                SourceResourceKind::Rust => "REQIF-SOURCE-RUST-TYPE",
+                SourceResourceKind::Toml => "REQIF-SOURCE-TOML-TYPE",
+            },
+            &source.path,
+        )?;
+        let children = source_children(
+            resolver,
+            resource,
+            &source.package,
+            &source.path,
+            &[],
+            &tree,
+        )?;
+        let resource_hierarchy = AuthoringValue {
+            span: 0..0,
+            kind: AuthoringValueKind::Table(vec![
+                ("object".into(), string(resource_id, 0..0)),
+                (
+                    "children".into(),
+                    AuthoringValue {
+                        span: 0..0,
+                        kind: AuthoringValueKind::Array(children),
+                    },
+                ),
+            ]),
+        };
+        let package_index = *package_indices
+            .entry(source.package.clone())
+            .or_insert_with(|| {
+                packages.push((source.package.clone(), Vec::new()));
+                packages.len() - 1
+            });
+        packages[package_index].1.push(resource_hierarchy);
+    }
+
+    let mut package_hierarchies = Vec::new();
+    for (package, resources) in packages {
+        let package_id = stable_id("C", &["source-package", &package]);
+        source_object(
+            resolver,
+            owner,
+            &package_id,
+            "REQIF-SOURCE-PACKAGE-TYPE",
+            &package,
+        )?;
+        package_hierarchies.push(AuthoringValue {
+            span: 0..0,
+            kind: AuthoringValueKind::Table(vec![
+                ("object".into(), string(package_id, 0..0)),
+                (
+                    "children".into(),
+                    AuthoringValue {
+                        span: 0..0,
+                        kind: AuthoringValueKind::Array(resources),
+                    },
+                ),
+            ]),
+        });
+    }
+    let specification_id = stable_id("S", &["source-hierarchy", &hierarchy.name]);
+    generated_declaration(
+        resolver,
+        owner,
+        "specification",
+        vec![
+            ("id", string(specification_id, 0..0)),
+            ("type", string("REQIF-SOURCE-SPECIFICATION-TYPE", 0..0)),
+            ("long_name", string("Source structure", 0..0)),
+            (
+                "children",
+                AuthoringValue {
+                    span: 0..0,
+                    kind: AuthoringValueKind::Array(package_hierarchies),
+                },
+            ),
+        ],
+    )?;
+    Ok(())
+}
+
 /// Resolve compact syntax only after the complete resource batch is available.
 /// Returned resources preserve caller order. Candidate-only resources with no
 /// registered annotation are omitted because they contribute no ReqIF data.
@@ -741,7 +1489,7 @@ pub fn resolve(mut resources: Vec<ResourceStore>) -> Result<Vec<ResourceStore>, 
 fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
     if resources
         .iter()
-        .all(|r| r.authoring.declarations.is_empty())
+        .all(|r| r.authoring.declarations.is_empty() && r.authoring.source_hierarchy.is_none())
     {
         return Ok(());
     }
@@ -753,6 +1501,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         defaults: BTreeMap::new(),
         keys: BTreeMap::new(),
         origins: BTreeMap::new(),
+        hierarchy_origins: BTreeMap::new(),
     };
     let mut profiles = BTreeMap::<String, (usize, AuthoringValue)>::new();
     let mut declaration_profiles = BTreeMap::<String, (usize, AuthoringValue)>::new();
@@ -762,7 +1511,21 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
     let mut candidate_only = vec![false; resources.len()];
     let mut selected_candidates = vec![false; resources.len()];
     let mut first_compact = None;
+    let mut source_resources = vec![None; resources.len()];
+    let mut source_modules = (0..resources.len()).map(|_| Vec::new()).collect::<Vec<_>>();
+    let mut source_existing_objects = (0..resources.len()).map(|_| Vec::new()).collect::<Vec<_>>();
+    let mut source_hierarchy = None;
     for (r, resource) in resources.iter_mut().enumerate() {
+        source_existing_objects[r] = resource
+            .declarations()
+            .filter(|(_, kind, _)| *kind == K::SpecObject)
+            .map(|(id, _, location)| {
+                (
+                    id.to_owned(),
+                    location.span.as_ref().map_or(0, |span| span.start),
+                )
+            })
+            .collect();
         for (id, kind, location) in resource.declarations() {
             if let Some((_, first)) = resolver.ids.insert(id.into(), (kind, location.clone())) {
                 let mut e = Diagnostic::at(
@@ -775,6 +1538,17 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             }
         }
         let authoring = std::mem::take(&mut resource.authoring);
+        source_resources[r] = authoring.source;
+        source_modules[r] = authoring.modules;
+        if let Some(hierarchy) = authoring.source_hierarchy
+            && source_hierarchy.replace((r, hierarchy)).is_some()
+        {
+            return Err(Diagnostic::at(
+                resolver.sources[r].path(),
+                Some(0..0),
+                "source hierarchy generation was enabled more than once",
+            ));
+        }
         candidate_only[r] = !authoring.declarations.is_empty()
             && authoring.declarations.iter().all(|declaration| {
                 matches!(
@@ -874,6 +1648,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             }
         }
     }
+    attach_hierarchy_declarations(&mut resolver)?;
     // Compact specifications may omit their otherwise mandatory Type. Supply an
     // empty model SpecificationType, never infer a project type from order.
     let mut implicit_specification_type = None;
@@ -904,6 +1679,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                     )]),
                     span,
                 },
+                modules: Vec::new(),
             },
         ));
     }
@@ -1315,6 +2091,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                     kind: AuthoringValueKind::Table(object_fields),
                     span: candidate.value.span.clone(),
                 },
+                modules: candidate.modules.clone(),
             },
         ));
         for (link, relation_type) in links {
@@ -1380,6 +2157,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                             ]),
                             span: candidate.value.span.clone(),
                         },
+                        modules: candidate.modules.clone(),
                     },
                 ));
             }
@@ -1425,12 +2203,13 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                     }
                 },
                 item: text(source, required(source, &candidate.value, &fields, "item")?)?.into(),
+                modules: candidate.modules,
                 span: candidate.value.span,
             },
         ));
         first_compact.get_or_insert(r);
     }
-    if first_compact.is_none() && annotations.is_empty() {
+    if first_compact.is_none() && annotations.is_empty() && source_hierarchy.is_none() {
         for (index, resource) in resources.iter_mut().enumerate() {
             if candidate_only[index] && !selected_candidates[index] {
                 resource.discard();
@@ -1564,6 +2343,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                     Declaration {
                         family: "spec-object".into(),
                         value,
+                        modules: annotation.modules.clone(),
                     },
                 ));
             }
@@ -1624,10 +2404,23 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                             kind: AuthoringValueKind::Table(entries),
                             span: annotation.span.clone(),
                         },
+                        modules: annotation.modules.clone(),
                     },
                 ));
             }
         }
+    }
+    if let Some(hierarchy) = source_hierarchy {
+        let owner = hierarchy.0;
+        generate_source_hierarchy(
+            &mut resolver,
+            &source_resources,
+            &source_modules,
+            &source_existing_objects,
+            hierarchy,
+        )?;
+        selected_candidates[owner] = true;
+        first_compact.get_or_insert(0);
     }
     let auto_header = first_compact.filter(|_| !resources.iter().any(ResourceStore::has_header));
     for (r, resource) in resources.iter_mut().enumerate() {
@@ -1750,6 +2543,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                         span: config.span.clone(),
                         kind: AuthoringValueKind::Table(entries),
                     },
+                    modules: Vec::new(),
                 },
                 role,
             )?;
@@ -1814,11 +2608,15 @@ mod tests {
         Declaration {
             family: family.into(),
             value: t(fields),
+            modules: Vec::new(),
         }
     }
     fn resource(path: &str, declarations: Vec<Declaration>) -> ResourceStore {
         let mut r = ResourceStore::new(LoadedSource::new(path.into(), "0123456789".into()));
-        r.append_authoring(AuthoringResource { declarations });
+        r.append_authoring(AuthoringResource {
+            declarations,
+            ..Default::default()
+        });
         r
     }
     fn fragments(kind: &str, value: AuthoringValue) -> Vec<ResourceStore> {

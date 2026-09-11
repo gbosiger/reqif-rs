@@ -189,6 +189,13 @@ impl ResourceStore {
         self.authoring
             .declarations
             .append(&mut authoring.declarations);
+        self.authoring.modules.append(&mut authoring.modules);
+        if authoring.source.is_some() {
+            self.authoring.source = authoring.source;
+        }
+        if authoring.source_hierarchy.is_some() {
+            self.authoring.source_hierarchy = authoring.source_hierarchy;
+        }
     }
 
     pub(crate) fn declarations(&self) -> impl Iterator<Item = (&str, Kind, &Location)> {
