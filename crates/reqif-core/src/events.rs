@@ -30,10 +30,8 @@ impl NodeClass {
     pub fn attribute(self, kind: ReqIfAttributeKind) -> Option<ReqIfAttributeSpec> {
         match self {
             Self::Concrete(class) => class.attribute(kind),
-            Self::AttributeDefinition => ReqIfNodeKind::ALL
-                .iter()
-                .copied()
-                .filter(|class| !class.is_abstract() && class.is_a(self.base()))
+            Self::AttributeDefinition => ReqIfNodeKind::concrete()
+                .filter(|class| class.is_a(self.base()))
                 .find_map(|class| class.attribute(kind)),
         }
     }
@@ -43,10 +41,8 @@ impl NodeClass {
     pub fn association(self, role: ReqIfAssociationKind) -> Option<ReqIfAssociationSpec> {
         match self {
             Self::Concrete(class) => class.association(role),
-            Self::AttributeDefinition => ReqIfNodeKind::ALL
-                .iter()
-                .copied()
-                .filter(|class| !class.is_abstract() && class.is_a(self.base()))
+            Self::AttributeDefinition => ReqIfNodeKind::concrete()
+                .filter(|class| class.is_a(self.base()))
                 .find_map(|class| class.association(role)),
         }
     }

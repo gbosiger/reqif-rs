@@ -76,6 +76,7 @@ use crate::{
     model::kinds::{
         ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as K, ReqIfValueKind as V,
     },
+    model::schema::ReqIfNonAbstractNodeKind,
     source::LoadedSource,
     store::{Diagnostic, Location, ResourceBuilder, ResourceStore},
 };
@@ -222,11 +223,12 @@ fn spelling(name: impl std::fmt::Debug) -> String {
     result
 }
 
-fn select(base: K, role: R, target: K) -> Option<K> {
-    K::ALL.iter().copied().find(|k| {
-        !k.is_abstract()
-            && k.is_a(base)
-            && k.association(role).is_some_and(|s| target.is_a(s.target))
+fn select(base: K, role: R, target: K) -> Option<ReqIfNonAbstractNodeKind> {
+    K::concrete().find(|kind| {
+        kind.is_a(base)
+            && kind
+                .association(role)
+                .is_some_and(|s| target.is_a(s.target))
     })
 }
 
@@ -370,7 +372,7 @@ impl Resolver {
         let name = text(source, dt)?;
         self.ids
             .get(name)
-            .and_then(|(k, _)| select(K::AttributeDefinition, R::Type, *k))
+            .and_then(|(k, _)| select(K::AttributeDefinition, R::Type, *k).map(Into::into))
             .ok_or_else(|| error(source, dt, format!("missing or wrong datatype {name:?}")))
     }
 
@@ -389,7 +391,7 @@ impl Resolver {
             r,
             value,
             Event::BeginNode {
-                class: NodeClass::Concrete(kind),
+                class: NodeClass::Concrete(kind.into()),
                 role: Some(R::Values),
             },
         )?;
@@ -402,7 +404,7 @@ impl Resolver {
                 identifier: definition,
             },
         )?;
-        if kind == K::AttributeValueXhtml {
+        if kind.kind() == K::AttributeValueXhtml {
             let content = text(&self.sources[r], value)?;
             self.emit(
                 builder,
@@ -423,7 +425,7 @@ impl Resolver {
                 },
             )?;
             self.emit(builder, r, value, Event::EndNode)?;
-        } else if kind == K::AttributeValueEnumeration {
+        } else if kind.kind() == K::AttributeValueEnumeration {
             for entry in array(&self.sources[r], value)? {
                 self.emit(
                     builder,
@@ -436,7 +438,7 @@ impl Resolver {
                 )?;
             }
         } else {
-            self.attribute(builder, r, value, kind, A::TheValue)?;
+            self.attribute(builder, r, value, kind.into(), A::TheValue)?;
         }
         self.emit(builder, r, value, Event::EndNode)
     }
@@ -790,7 +792,7 @@ impl Resolver {
             r,
             at,
             Event::BeginNode {
-                class: NodeClass::Concrete(kind),
+                class: NodeClass::Concrete(kind.into()),
                 role: Some(role),
             },
         )?;

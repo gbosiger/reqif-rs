@@ -602,22 +602,9 @@ impl EventSink for ResourceBuilder {
 }
 
 fn candidates(class: NodeClass) -> impl Iterator<Item = ReqIfNonAbstractNodeKind> {
-    Kind::ALL.iter().copied().filter_map(move |kind| {
-        if kind.is_abstract() {
-            return None;
-        }
-        let matches = match class {
-            NodeClass::Concrete(expected) => kind == expected,
-            NodeClass::AttributeDefinition => kind.is_a(Kind::AttributeDefinition),
-        };
-        if matches {
-            Some(
-                kind.try_into()
-                    .expect("schema candidates must be non-abstract"),
-            )
-        } else {
-            None
-        }
+    Kind::concrete().filter(move |kind| match class {
+        NodeClass::Concrete(expected) => kind.kind() == expected,
+        NodeClass::AttributeDefinition => kind.is_a(Kind::AttributeDefinition),
     })
 }
 
@@ -852,8 +839,7 @@ impl Store {
             };
             let target = &arena[target.0];
             let selected = candidates(NodeClass::AttributeDefinition).find(|kind| {
-                kind.kind()
-                    .association(Role::Type)
+                kind.association(Role::Type)
                     .is_some_and(|spec| target.class.base().is_a(spec.target))
             });
             if let Some(kind) = selected {

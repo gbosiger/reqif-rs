@@ -61,6 +61,11 @@ pub struct ReqIfAssociationSpec {
 pub struct ReqIfNonAbstractNodeKind(ReqIfNodeKind);
 
 impl ReqIfNonAbstractNodeKind {
+    pub(crate) const fn new(kind: ReqIfNodeKind) -> Self {
+        assert!(!kind.is_abstract(), "non-abstract kind must be concrete");
+        Self(kind)
+    }
+
     pub fn kind(self) -> ReqIfNodeKind {
         self.0
     }
@@ -68,6 +73,43 @@ impl ReqIfNonAbstractNodeKind {
     pub fn is_a(self, expected: ReqIfNodeKind) -> bool {
         self.0.is_a(expected)
     }
+
+    pub fn association(self, role: ReqIfAssociationKind) -> Option<ReqIfAssociationSpec> {
+        self.0.association(role)
+    }
+
+    pub fn attribute(self, attribute: ReqIfAttributeKind) -> Option<ReqIfAttributeSpec> {
+        self.0.attribute(attribute)
+    }
+}
+
+const fn concrete_count() -> usize {
+    let mut count = 0;
+    let mut index = 0;
+    while index < ReqIfNodeKind::ALL.len() {
+        if !ReqIfNodeKind::ALL[index].is_abstract() {
+            count += 1;
+        }
+        index += 1;
+    }
+    count
+}
+
+const CONCRETE_COUNT: usize = concrete_count();
+
+const fn concrete_registry() -> [ReqIfNonAbstractNodeKind; CONCRETE_COUNT] {
+    let mut concrete = [ReqIfNonAbstractNodeKind::new(ReqIfNodeKind::Root); CONCRETE_COUNT];
+    let mut count = 0;
+    let mut index = 0;
+    while index < ReqIfNodeKind::ALL.len() {
+        let kind = ReqIfNodeKind::ALL[index];
+        if !kind.is_abstract() {
+            concrete[count] = ReqIfNonAbstractNodeKind::new(kind);
+            count += 1;
+        }
+        index += 1;
+    }
+    concrete
 }
 
 impl TryFrom<ReqIfNodeKind> for ReqIfNonAbstractNodeKind {
@@ -107,7 +149,13 @@ pub(crate) struct NodeSpec {
 }
 
 impl ReqIfNodeKind {
-    pub fn is_abstract(self) -> bool {
+    const CONCRETE_REGISTRY: [ReqIfNonAbstractNodeKind; CONCRETE_COUNT] = concrete_registry();
+
+    pub(crate) fn concrete() -> impl Iterator<Item = ReqIfNonAbstractNodeKind> {
+        Self::CONCRETE_REGISTRY.iter().copied()
+    }
+
+    pub const fn is_abstract(self) -> bool {
         self.spec().is_abstract
     }
 
@@ -199,6 +247,17 @@ mod tests {
     fn non_abstract_node_kinds_reject_abstract_classes() {
         assert!(ReqIfNonAbstractNodeKind::try_from(N::Identifiable).is_err());
         assert!(ReqIfNonAbstractNodeKind::try_from(N::SpecObject).is_ok());
+    }
+
+    #[test]
+    fn concrete_registry_matches_non_abstract_schema_kinds() {
+        let concrete: Vec<_> = N::concrete().map(ReqIfNonAbstractNodeKind::kind).collect();
+        let expected: Vec<_> = N::ALL
+            .iter()
+            .copied()
+            .filter(|kind| !kind.is_abstract())
+            .collect();
+        assert_eq!(concrete, expected);
     }
 
     #[test]
