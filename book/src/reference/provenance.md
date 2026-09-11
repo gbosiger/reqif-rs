@@ -1,6 +1,6 @@
 # Source Provenance
 
-Model-applicable compact and legacy TOML declarations receive a precise source
+Model-applicable TOML, YAML, and Markdown declarations receive a precise source
 locator:
 
 ```text
@@ -25,12 +25,12 @@ Alternative IDs are external identifiers. They are not globally indexed by
 `Store::find`, need not be globally unique, and survive XML exchange. Root, content,
 header, and attribute-value nodes receive no automatic locator.
 
-Library callers control TOML locator paths through `LoadedSource`.
+Library callers control source locator paths through `LoadedSource`.
 Metadata-discovered CLI paths are workspace-relative when possible; explicit inputs
 are relative to the current directory when possible. Other paths remain unchanged,
-so TOML locators are not guaranteed portable across checkouts.
+so source locators are not guaranteed portable across checkouts.
 
 Generated object, relation, and hierarchy IDs are bounded UUIDv5-based identifiers.
-Changing source lines affects TOML locators but neither Rust item locators nor
-generated identity. Trace identity still depends on profile, source path/item
-evidence, and target.
+Changing source lines affects TOML, YAML, and Markdown locators but neither Rust
+item locators nor generated identity. Trace identity still depends on profile,
+source path/item evidence, and target.

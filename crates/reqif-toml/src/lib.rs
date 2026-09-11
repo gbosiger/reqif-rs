@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use reqif_core::{
     authoring::{
-        AuthoringValue, AuthoringValueKind, Declaration, declaration_kind, source_locator,
+        AuthoringValue, AuthoringValueKind, Declaration, add_source_locator, source_locator,
     },
     events::{Event, EventSink, NodeClass, OffsetSink, Value},
     loader::ResourceLoader,
@@ -139,24 +139,7 @@ fn emit_inner(
                     modules: Vec::new(),
                 };
                 // Invalid or unsupported families remain the join resolver's concern.
-                if declaration_kind(source, &declaration)
-                    .is_ok_and(|kind| kind.association(R::AlternativeId).is_some())
-                {
-                    let span = declaration.value.span.clone();
-                    if let AuthoringValueKind::Table(fields) = &mut declaration.value.kind
-                        && !fields.iter().any(|(key, _)| key == "alternative_id")
-                    {
-                        fields.push((
-                            "alternative_id".into(),
-                            AuthoringValue {
-                                kind: AuthoringValueKind::Scalar(Value::String(
-                                    source_locator(source, span.clone())?.into(),
-                                )),
-                                span,
-                            },
-                        ));
-                    }
-                }
+                add_source_locator(source, &mut declaration)?;
                 declarations.push(declaration);
             }
         }

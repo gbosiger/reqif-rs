@@ -53,6 +53,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -107,9 +113,11 @@ dependencies = [
  "clap",
  "reqif-core",
  "reqif-lua",
+ "reqif-md",
  "reqif-rust",
  "reqif-toml",
  "reqif-xml",
+ "reqif-yaml",
  "serde_json",
  "tempfile",
 ]
@@ -464,6 +472,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulldown-cmark"
+version = "0.13.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9f068eba8e7071c5f9511831b44f32c740d5adf574e990f946ddb53db2f314e"
+dependencies = [
+ "bitflags",
+ "memchr",
+ "unicase",
+]
+
+[[package]]
 name = "quick-xml"
 version = "0.38.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -543,6 +562,15 @@ name = "reqif-lua-policy-demo"
 version = "0.1.0"
 
 [[package]]
+name = "reqif-md"
+version = "0.1.0"
+dependencies = [
+ "pulldown-cmark",
+ "reqif-core",
+ "reqif-yaml",
+]
+
+[[package]]
 name = "reqif-rust"
 version = "0.1.0"
 dependencies = [
@@ -581,6 +609,14 @@ dependencies = [
  "reqif-core",
  "reqif-toml",
  "roxmltree",
+]
+
+[[package]]
+name = "reqif-yaml"
+version = "0.1.0"
+dependencies = [
+ "reqif-core",
+ "saphyr-parser",
 ]
 
 [[package]]
@@ -630,6 +666,16 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+]
+
+[[package]]
+name = "saphyr-parser"
+version = "0.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0b1b76852c5643f558e7347e4de549474c3ecb7154295a189f4668428c1b453"
+dependencies = [
+ "arraydeque",
+ "thiserror",
 ]
 
 [[package]]
@@ -906,6 +952,12 @@ name = "toml_writer"
 version = "1.1.2+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d56353a2a665ad0f41a421187180aab746c8c325620617ad883a99a1cbe66d2"
+
+[[package]]
+name = "unicase"
+version = "2.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dbc4bc3a9f746d862c45cb89d705aa10f187bb96c76001afab07a0d35ce60142"
 
 [[package]]
 name = "unicode-ident"

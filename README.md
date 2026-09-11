@@ -1,8 +1,9 @@
 # ReqIF Requirements Tooling
 
 An early ReqIF 1.2 toolchain for authoring, validating, querying, and exchanging
-requirements in Rust projects. The supported workflow combines compact TOML,
-declarations in Rustdoc, and ReqIF XML behind the `cargo req` command.
+requirements in Rust projects. The supported workflow combines compact TOML or
+YAML, declarations in Markdown or Rustdoc, and ReqIF XML behind the `cargo req`
+command.
 
 ```sh
 cargo run -p cargo-req -- --package reqif-generic-demo check
@@ -19,7 +20,7 @@ of complete ReqIF or XSD conformance.
 
 - [Introduction](book/src/README.md)
 - [Getting started](book/src/getting-started.md)
-- [Authoring with TOML and Rust](book/src/authoring/README.md)
+- [Authoring with TOML, YAML, Markdown, and Rust](book/src/authoring/README.md)
 - [Cargo workspace discovery](book/src/workspace-discovery.md)
 - [CLI reference](book/src/reference/cli.md)
 - [Loading and parser architecture](book/src/internals/README.md)
@@ -35,6 +36,8 @@ mdbook serve --open
 
 - `reqif-core`: schema metadata, resource construction, validation, and queries
 - `reqif-toml`: compact and structural TOML input
+- `reqif-yaml`: strict compact YAML input
+- `reqif-md`: YAML-backed declarations extracted from Markdown fences
 - `reqif-rust`: Rustdoc declarations and configured project annotations
 - `reqif-lua`: sandboxed read-only policy and query scripts
 - `reqif-xml`: ReqIF XML input and output

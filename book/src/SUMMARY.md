@@ -5,6 +5,8 @@
 - [Workspace Discovery](workspace-discovery.md)
 - [Authoring](authoring/README.md)
     - [Compact TOML](authoring/compact-toml.md)
+    - [Compact YAML](authoring/compact-yaml.md)
+    - [Markdown](authoring/markdown.md)
     - [Rust Declarations](authoring/rust.md)
     - [Specifications and Hierarchy](authoring/hierarchy.md)
     - [Project Annotations](authoring/annotations.md)

@@ -5,8 +5,9 @@ format which can be converted to a ReqIF 1.2 document. The example below is a
 single draft document covering the main ReqIF concepts. It describes the target
 legacy TOML model. Preserve this first TOML fenced block: structural authoring
 tests parse it and check ownership counts. It is not an executable document.
-Compact TOML and native Rust are now the primary authoring forms; see the section
-after the draft and `README.md` for current support and loading semantics.
+Compact TOML/YAML, Markdown, and native Rust are now the primary authoring forms;
+see the section after the draft and `README.md` for current support and loading
+semantics.
 
 ```toml
 # The ReqIF document root. `lang` is the default language for textual content.
@@ -205,8 +206,9 @@ spec_relations = ["REL-001"]
 
 ## Primary Authoring
 
-Use compact TOML for shared types/configuration and native Rust for declarations
-beside code. A complete compact document can be written as:
+Use compact TOML or YAML for shared types/configuration, Markdown for declarations
+in design documents, and native Rust for declarations beside code. A complete
+compact TOML document can be written as:
 
 ```toml
 [reqif]
@@ -230,6 +232,16 @@ Specification or another flat hierarchy declaration. Omitted specification `type
 the empty `REQIF-SPECIFICATION-TYPE`. A `reqif.spec-relation` requires `id`, `type`,
 `source`, and `target`; define its `reqif.spec-relation-type` explicitly. `refines`
 is not a magic built-in relation type.
+
+Compact YAML has the same families and resolution semantics under one top-level
+`reqif` mapping. Reject nulls, anchors, aliases, tags, directives, multiple
+documents, and custom numeric forms rather than applying implicit YAML semantics.
+Markdown recognizes only explicitly closed top-level `{reqif-yaml}`, `{reqif-spec}`,
+`{reqif-relation}`, `{reqif-specification}`, `{reqif-hierarchy}`,
+`{reqif-declaration:NAME}`, and `{reqif-annotation:NAME}` fences. Fence bodies are
+YAML mappings except that `{reqif-yaml}` contains the compact `reqif` root. Custom
+declarations require `id`; annotations require `item` and `target`. Other Markdown
+is not rendered, and marker-free Markdown is omitted.
 
 Alternatively remove the TOML object entry and load this Rust with its shared types:
 
@@ -298,14 +310,16 @@ fields resolve through keys owned by the selected object type. An optional neste
 typed relations from the declared object. Unknown fields and wrong native values
 fail at join; unregistered attributes remain ignored.
 
-Documented objects/relations and generated annotation objects/relations receive
+Markdown and TOML/YAML declarations receive precise
+`reqif-source:<percent-encoded-path>#Lline:Ccolumn` locators. Documented Rust
+objects/relations and generated annotation objects/relations receive
 stable `AlternativeId` locators
 `reqif-rust:module::Type::item` from the lexical Rust item context. They change when
 the item context changes, not when source paths or line positions move. These are
 navigation hints and need not be globally unique. The namespace is syntactic; do not
-resolve modules, imports, aliases, or macros. TOML-authored declarations retain precise
-`reqif-source:<percent-encoded-path>#Lline:Ccolumn` locators with one-based lines and
-Unicode-character columns. Only URI-unreserved path bytes and `/` remain literal.
+resolve modules, imports, aliases, or macros. Source locator lines and
+Unicode-character columns are one-based. Only URI-unreserved path bytes and `/`
+remain literal.
 An explicit `alternative_id` on a direct declaration wins the one model slot. External identifiers are not
 globally indexed by `find`, need not be globally unique, and survive XML exchange.
 Library callers control locator paths through their loaded source names. For
@@ -324,7 +338,8 @@ Hash the fixed `cargo-reqif2 generated identity` domain, prefix, and components
 with u64 big-endian UTF-8 byte lengths in the fixed UUID URL namespace. Trace
 components are profile, source-path/item evidence, and target; hierarchy components
 are specification ID, child index, and object ID. Source line/column changes affect
-TOML locators, not Rust locators or generated identity; trace IDs remain caller-source-path dependent.
+source locators, not Rust locators or generated identity; trace IDs remain
+caller-source-path dependent.
 Previously exported experimental generated IDs change with this algorithm.
 
 Compact defaults are deterministic: omitted `last_change` and generated header
@@ -365,8 +380,9 @@ DTOs or a second structural schema. `reqif-toml/src/bindings.rs` supplies author
 spellings/aliases and family discriminators only. Const checks verify family
 subclasses, effective containment slots, and inferred definition containment;
 scalar types, required properties, cardinalities, and association shape come from
-the core model. Compact TOML and native Rust retain generic spanned syntax in
-`reqif-core::authoring`, not ReqIF-shaped DTOs or a duplicate structural schema.
+the core model. Compact TOML/YAML, Markdown, and native Rust retain generic spanned
+syntax in `reqif-core::authoring`, not ReqIF-shaped DTOs or a duplicate structural
+schema.
 At join the resolver works across the whole resource batch, resolves defaults,
 ownership, keys, references, and profiles, and emits the same model events. Native
 Rust tokens are not converted through TOML.
@@ -446,8 +462,9 @@ references name actual object identifiers and are validated links despite opaque
 generated IDs. The tooling requirements' `verification` strings remain text, not
 resolved native links.
 
-The Clap-based `cargo-req` CLI loads `.toml`, `.rs`, `.reqif`, and `.xml` resources
-through the sibling loaders and `load_resources`, then validates with `Store::join`.
+The Clap-based `cargo-req` CLI loads `.toml`, `.yaml`, `.yml`, `.md`, `.rs`,
+`.reqif`, and `.xml` resources through the sibling loaders and `load_resources`,
+then validates with `Store::join`.
 From the workspace root, run:
 
 ```sh
@@ -474,7 +491,8 @@ Rust source scanning is opt-in: package `sources = true` enables that member
 (including a root package); workspace `sources = true` enables all members.
 Package `sources = false` does not override workspace enablement. Without either
 flag, load configured files only. A policy-only included package may omit `files`,
-but each assembled document must still contain requirement resources.
+but each assembled document must still contain requirement resources. Source
+scanning remains Rust-only; YAML and Markdown must be configured in `files`.
 
 For enabled members, recursively scan physical `.rs` files under `src`, `tests`,
 `examples`, and `benches`, and add Cargo target `.rs` entry files except build
@@ -482,12 +500,13 @@ scripts. Missing standard directories are allowed. Do not scan custom target
 parents or siblings or traverse `target`, `.git`, or symlink directories.
 Symlink files participate in canonical deduplication. Sort discovered paths
 lexically and append them after all configured workspace/member files.
-Marker-free files must parse as Rust but are omitted from the joined resources and
-reported count. This is not module
+Marker-free Rust files must parse but are omitted from the joined resources and
+reported count. Configured marker-free Markdown is also omitted. This is not module
 resolution: unreferenced files and all parsed `cfg` branches participate; build
 scripts and macros are not executed. Do not follow `include!`, generated sources,
 or `#[path]` modules. Outside modules must be listed in `files` unless they are
-Cargo target entry files. TOML remains explicit, not automatically scanned.
+Cargo target entry files. TOML, YAML, and Markdown remain explicit, not
+automatically scanned.
 
 `--manifest-path` selects the discovery manifest; otherwise Cargo searches from
 the current directory. Repeatable `--input FILE` overrides metadata and scanning entirely,
@@ -502,7 +521,8 @@ The coverage demo root loads `document.toml`, its requirements TOML, and scanned
 `SpecObject`s and 36 nodes. The generic demo root loads its document header,
 requirements TOML, and scanned source. Its enabled source hierarchy creates an
 ordinary generated Specification with package, TOML-resource, Rust-resource, and
-inline-module grouping objects. It has seven `SpecObject`s and 39 nodes. This is a
+inline-module grouping objects. YAML and Markdown resources have corresponding
+resource kinds when present. It has seven `SpecObject`s and 41 nodes. This is a
 physical source view, does not resolve out-of-line Rust modules, and never uses
 `IS-TABLE-INTERNAL`. The CLI's "requirement object(s)" count
 includes all `SpecObject`s. The Lua policy demo loads two TOML resources, has two

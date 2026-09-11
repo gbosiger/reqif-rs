@@ -5,16 +5,17 @@ Without `--input`, `cargo req` reads Cargo metadata:
 ```toml
 [package.metadata.req]
 root = true
-files = ["requirements/document.toml", "requirements.toml"]
+files = ["requirements/document.toml", "requirements.yaml", "design.md"]
 sources = true
 includes = ["shared-requirements"]
 policies = ["requirements/policy.lua"]
 source-hierarchy = true
 ```
 
-`files` are relative to the package manifest and retain their order. The ReqIF
-header is ordinary authored content, conventionally in the first file. A complete
-document must contain exactly one header after compact defaults are resolved.
+`files` are relative to the package manifest and retain their order. Supported
+authoring files include TOML, YAML, Markdown, and Rust. The ReqIF header is ordinary
+authored content, conventionally in the first file. A complete document must
+contain exactly one header after compact defaults are resolved.
 
 `includes` names workspace packages containing headerless fragments. Includes are
 ordered, explicit, and independent of Cargo dependencies. Missing, duplicate, and
@@ -35,8 +36,9 @@ not count as requirement resources. Explicit `--input` bypasses metadata policie
 
 ## Rust Source Scanning
 
-`sources = true` scans physical `.rs` files under `src`, `tests`, `examples`, and
-`benches`, plus Cargo target entry files except build scripts. Paths are sorted and
+`sources = true` scans only physical `.rs` files under `src`, `tests`, `examples`,
+and `benches`, plus Cargo target entry files except build scripts. YAML and
+Markdown are never scanned and must be listed in `files`. Paths are sorted and
 deduplicated canonically after configured files.
 
 Scanning is not module resolution. Unreferenced files and disabled `cfg` branches
@@ -44,16 +46,17 @@ participate. The scanner does not execute macros or build scripts, follow
 `include!`, traverse symlink directories, or discover unrelated TOML files.
 
 Marker-free Rust files must parse but are omitted from the joined document and
-reported resource count.
+reported resource count. Explicitly listed Markdown files without recognized
+ReqIF fences are likewise omitted.
 
 ## Generated Source Hierarchy
 
 `source-hierarchy = true` on a selected root generates a dedicated ReqIF
 `Specification` representing the assembled physical sources. Included packages
-become package nodes. TOML and Rust resources containing resolved `SpecObject`s
-become resource nodes, and inline Rust modules containing objects become nested
-module nodes. Source-authored objects are referenced beneath their resource or
-nearest inline module in source order.
+become package nodes. TOML, YAML, Markdown, and Rust resources containing resolved
+`SpecObject`s become resource nodes, and inline Rust modules containing objects
+become nested module nodes. Source-authored objects are referenced beneath their
+resource or nearest inline module in source order.
 
 The view is deliberately physical and syntactic. It does not resolve `mod foo;` to
 `foo.rs`, infer Cargo module ownership, or turn directories into semantic Rust
@@ -62,6 +65,7 @@ hierarchy IDs but not authored requirement IDs. Empty resources and modules are
 omitted. Explicit `--input` bypasses metadata and therefore does not enable this
 feature.
 
-Generated package, TOML-resource, Rust-resource, and module objects use reserved
-`REQIF-SOURCE-*` types. They are ordinary ReqIF objects in the resulting store and
-XML. Their hierarchy nodes do not set `IS-TABLE-INTERNAL`.
+Generated package, TOML-resource, YAML-resource, Markdown-resource, Rust-resource,
+and module objects use reserved `REQIF-SOURCE-*` types. They are ordinary ReqIF
+objects in the resulting store and XML. Their hierarchy nodes do not set
+`IS-TABLE-INTERNAL`.

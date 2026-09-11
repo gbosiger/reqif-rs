@@ -35,7 +35,7 @@ attributes, and opaque macro templates are not sites. All parsed `cfg` branches
 participate; imports, aliases, reexports, modules, and `include!` are not resolved.
 
 Fence values use TOML syntax. Model validation still occurs only after all shared
-TOML and Rust resources are joined.
+TOML, YAML, Markdown, and Rust resources are joined.
 
 Low-level `reqif-specification` and `reqif-hierarchy` fences declare document
 structure. A hierarchy declaration uses `parent` to name a compact specification

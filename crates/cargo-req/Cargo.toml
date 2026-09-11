@@ -11,6 +11,8 @@ serde_json = "1"
 tempfile = "3"
 reqif-core = { path = "../reqif-core" }
 reqif-toml = { path = "../reqif-toml" }
+reqif-yaml = { path = "../reqif-yaml" }
+reqif-md = { path = "../reqif-md" }
 reqif-rust = { path = "../reqif-rust" }
 reqif-lua = { path = "../reqif-lua" }
 reqif-xml = { path = "../reqif-xml" }

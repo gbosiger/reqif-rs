@@ -25,28 +25,31 @@ definitions together with their values and relationships.
 `cargo-reqif2` is an early ReqIF 1.2 toolchain for Rust projects. It lets projects:
 
 - Define custom requirement datatypes, attributes, object types, and relation types.
-- Author shared model configuration and requirements in human-friendly TOML.
+- Author shared model configuration and requirements in compact TOML or YAML.
+- Extract YAML-backed declarations from explicit top-level Markdown fences without
+  rendering the surrounding document.
 - Declare requirements and relations beside relevant Rust items using Rustdoc.
 - Map project-owned attributes, such as implementation or test markers, into typed
   ReqIF objects and relations.
 - Combine resources from multiple workspace packages into one validated document.
 - Preserve source locations so exchanged records can be traced back to their
-  authored TOML or Rust declarations.
+  authored TOML, YAML, Markdown, or Rust declarations.
 - Import and export ReqIF XML for exchange across tools, products, and teams.
 - Query the validated model and apply project-specific policy separately from core
   format validation.
 
-The toolchain loads a deliberately limited, validated ReqIF profile from compact or
-structural TOML, declarations in Rust documentation, and ReqIF XML. Compact TOML is
-the recommended shorthand for authoring; structural TOML mirrors ReqIF containment
-more directly. Both produce the same core model and use the same validation path.
+The toolchain loads a deliberately limited, validated ReqIF profile from compact
+TOML or YAML, structural TOML, declarations in Markdown or Rust documentation, and
+ReqIF XML. All authoring forms produce the same core model and use the same
+validation path.
 
 ## Workspace Components
 
 The workspace contains four main layers:
 
 - `reqif-core` owns the schema, resource builder, validation, and read-only store.
-- `reqif-toml`, `reqif-rust`, and `reqif-xml` translate source formats into core data.
+- `reqif-toml`, `reqif-yaml`, `reqif-md`, `reqif-rust`, and `reqif-xml` translate
+  source formats into core data.
 - `reqif-lua` runs sandboxed read-only policy over validated documents.
 - `cargo-req` discovers resources, runs validation and policy, and exports ReqIF XML.
 - The generic and coverage demos exercise the supported authoring workflows.
@@ -54,6 +57,7 @@ The workspace contains four main layers:
 The project does not claim complete ReqIF or XSD conformance. Unsupported content
 is rejected rather than silently discarded.
 
-Start with [Getting Started](getting-started.md), then choose either
-[Compact TOML](authoring/compact-toml.md) or
+Start with [Getting Started](getting-started.md), then choose
+[Compact TOML](authoring/compact-toml.md),
+[Compact YAML](authoring/compact-yaml.md), [Markdown](authoring/markdown.md), or
 [Rust Declarations](authoring/rust.md).

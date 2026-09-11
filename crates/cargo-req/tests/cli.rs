@@ -78,6 +78,75 @@ fn explicit_inputs_override_metadata_and_work_without_a_project() {
 }
 
 #[test]
+fn yaml_and_markdown_inputs_are_dispatched_and_marker_free_markdown_is_omitted() {
+    let dir = project("");
+    let yaml = r#"reqif:
+  datatype:
+    - id: DT
+      kind: string
+  spec-object-type:
+    - id: TYPE
+  spec-object:
+    - id: YAML-REQ
+      type: TYPE
+"#;
+    fs::write(dir.path().join("requirements.yaml"), yaml).unwrap();
+    fs::write(
+        dir.path().join("requirements.yml"),
+        yaml.replace("YAML-REQ", "YML-REQ"),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("requirements.md"),
+        "```{reqif-spec}\nid: MD-REQ\ntype: TYPE\n```\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("notes.md"), "# Notes\n\nNo ReqIF fences.\n").unwrap();
+
+    let output = success(&cli(
+        dir.path(),
+        &[
+            "check",
+            "--input",
+            "requirements.yaml",
+            "--input",
+            "requirements.md",
+            "--input",
+            "notes.md",
+        ],
+    ));
+    assert!(output.contains("2 resource(s)"), "{output}");
+    assert!(output.contains("2 requirement object(s)"), "{output}");
+
+    let output = success(&cli(dir.path(), &["check", "--input", "requirements.yml"]));
+    assert!(output.contains("1 resource(s)"), "{output}");
+    assert!(output.contains("1 requirement object(s)"), "{output}");
+
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\nmembers = []\n[workspace.metadata.req]\nfiles = [\"requirements.yaml\", \"requirements.md\", \"notes.md\"]\nsource-hierarchy = true\n",
+    )
+    .unwrap();
+    let xml = success(&cli(dir.path(), &["export"]));
+    let store = Store::join(vec![
+        reqif_xml::load(LoadedSource::new("formats.xml".into(), xml)).unwrap(),
+    ])
+    .unwrap();
+    for (path, expected_type) in [
+        ("requirements.yaml", "REQIF-SOURCE-YAML-TYPE"),
+        ("requirements.md", "REQIF-SOURCE-MARKDOWN-TYPE"),
+    ] {
+        let resource = store
+            .of_kind(K::SpecObject)
+            .find(|(_, node)| node.string(A::LongName) == Some(path))
+            .unwrap()
+            .1;
+        let resource_type = store.node(resource.reference(R::Type).unwrap()).unwrap();
+        assert_eq!(resource_type.string(A::Identifier), Some(expected_type));
+    }
+}
+
+#[test]
 fn lua_subcommand_runs_explicit_script_and_skips_metadata_policies() {
     let dir =
         project("[workspace.metadata.req]\nfiles = [\"header.toml\"]\npolicies = [\"fail.lua\"]");

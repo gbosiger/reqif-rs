@@ -1,0 +1,80 @@
+# Markdown
+
+Markdown resources extract YAML-backed declarations from recognized fenced code
+blocks. Fences must be top-level, start at the beginning of a line, and have an
+explicit closing fence. ReqIF content is not inferred from headings, links, prose,
+or other code blocks, and Markdown is not rendered as rich ReqIF content.
+
+A `{reqif-yaml}` fence contains a complete compact YAML document with its `reqif`
+root:
+
+````markdown
+```{reqif-yaml}
+reqif:
+  datatype:
+    - id: DT-TEXT
+      kind: string
+  spec-object-type:
+    - id: SOT-REQ
+```
+````
+
+Direct declaration fences contain one YAML mapping:
+
+````markdown
+```{reqif-spec}
+id: REQ-001
+type: SOT-REQ
+values:
+  text: Authored in Markdown
+```
+
+```{reqif-relation}
+id: REL-001
+type: SRT-TRACE
+source: REQ-001
+target: REQ-002
+```
+
+```{reqif-specification}
+id: SPEC
+children: [REQ-001, REQ-002]
+```
+
+```{reqif-hierarchy}
+id: H-EXTRA
+parent: SPEC
+object: REQ-002
+```
+````
+
+The exact recognized direct fence names are `{reqif-spec}`, `{reqif-relation}`,
+`{reqif-specification}`, and `{reqif-hierarchy}`.
+
+Named profile fences use a macro name or path registered by a profile in compact
+TOML or YAML. A custom declaration mapping requires `id`; its remaining fields are
+resolved through that declaration profile:
+
+````markdown
+```{reqif-declaration:architecture}
+id: REQ-ARCH-001
+long_name: Authentication architecture
+text: The architecture separates identity verification.
+```
+````
+
+An annotation mapping accepts exactly `item` and `target`, and requires both.
+`item` is a string naming the evidence item; `target` is passed to the annotation
+profile registered under the fence suffix:
+
+````markdown
+```{reqif-annotation:implements}
+item: authentication design
+target: REQ-001
+```
+````
+
+Markdown fence bodies use the same strict YAML value subset as
+[Compact YAML](compact-yaml.md). Unrecognized fences are ignored. A Markdown file
+without recognized ReqIF declarations is parsed but omitted from the joined
+resource count.

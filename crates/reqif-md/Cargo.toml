@@ -1,0 +1,10 @@
+[package]
+name = "reqif-md"
+version = { workspace = true }
+edition = { workspace = true }
+authors = { workspace = true }
+
+[dependencies]
+pulldown-cmark = { version = "0.13.4", default-features = false }
+reqif-core = { path = "../reqif-core" }
+reqif-yaml = { path = "../reqif-yaml" }

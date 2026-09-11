@@ -637,9 +637,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let stores = inputs.documents.iter().map(|document| {
         let requests = document.paths.iter().map(|path| {
             let loader: &dyn ResourceLoader = match path.extension().and_then(|ext| ext.to_str()) {
-                Some("toml") => &reqif_toml::TomlLoader, Some("rs") => &reqif_rust::RustLoader,
+                Some("toml") => &reqif_toml::TomlLoader,
+                Some("yaml" | "yml") => &reqif_yaml::YamlLoader,
+                Some("md") => &reqif_md::MarkdownLoader,
+                Some("rs") => &reqif_rust::RustLoader,
                 Some("reqif" | "xml") => &reqif_xml::XmlLoader,
-                _ => return Err(format!("{}: unknown resource extension (expected .toml, .rs, .reqif, or .xml)", path.display())),
+                _ => return Err(format!("{}: unknown resource extension (expected .toml, .yaml, .yml, .md, .rs, .reqif, or .xml)", path.display())),
             };
             Ok(LoadRequest { path: path.clone(), locator_path: path.strip_prefix(&inputs.locator_root).ok().map(Path::to_path_buf), loader })
         }).collect::<Result<Vec<_>, String>>()?;
@@ -648,12 +651,18 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             .into_iter()
             .zip(&document.paths)
             .filter_map(|(mut resource, path)| {
-                let empty_rust = path.extension().and_then(|ext| ext.to_str()) == Some("rs")
-                    && resource.authoring.declarations.is_empty();
-                if !empty_rust {
+                let marker_free = matches!(
+                    path.extension().and_then(|ext| ext.to_str()),
+                    Some("rs" | "md")
+                ) && resource.authoring.declarations.is_empty();
+                if !marker_free {
                     let kind = match path.extension().and_then(|ext| ext.to_str()) {
                         Some("rs") => Some(reqif_core::authoring::SourceResourceKind::Rust),
                         Some("toml") => Some(reqif_core::authoring::SourceResourceKind::Toml),
+                        Some("yaml" | "yml") => {
+                            Some(reqif_core::authoring::SourceResourceKind::Yaml)
+                        }
+                        Some("md") => Some(reqif_core::authoring::SourceResourceKind::Markdown),
                         _ => None,
                     };
                     if let Some(kind) = kind {
@@ -672,7 +681,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                         });
                     }
                 }
-                (!empty_rust).then_some(resource)
+                (!marker_free).then_some(resource)
             })
             .collect();
         if document.source_hierarchy {

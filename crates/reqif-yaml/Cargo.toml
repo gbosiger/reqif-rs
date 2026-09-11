@@ -1,0 +1,9 @@
+[package]
+name = "reqif-yaml"
+version = { workspace = true }
+edition = { workspace = true }
+authors = { workspace = true }
+
+[dependencies]
+reqif-core = { path = "../reqif-core" }
+saphyr-parser = "0.0.12"

@@ -20,4 +20,4 @@ cargo run -p cargo-req -- \
 
 The joined document contains three resources, three authored requirement objects,
 four generated source-group objects, one `SpecRelation`, one generated
-`Specification`, seven hierarchy nodes, and thirty-nine nodes in total.
+`Specification`, seven hierarchy nodes, and forty-one nodes in total.

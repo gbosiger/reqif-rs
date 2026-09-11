@@ -14,8 +14,10 @@ Important options can appear before or after the subcommand:
 - `--format xml` selects the export format.
 - `--output PATH` selects a file or multi-root directory; `-` means stdout.
 
-Supported inputs are `.toml`, `.rs`, `.reqif`, and `.xml`. Stdin input is not
-supported.
+Supported inputs are `.toml`, `.yaml`, `.yml`, `.md`, `.rs`, `.reqif`, and `.xml`.
+YAML is compact authoring input, and Markdown extracts recognized ReqIF fences
+without rendering other content. Marker-free Markdown and Rust resources are
+omitted. Stdin input is not supported.
 
 `check` reports joined resources, `SpecObject`s, total nodes, and configured Lua
 policy count. It runs metadata policies after every selected document has joined;

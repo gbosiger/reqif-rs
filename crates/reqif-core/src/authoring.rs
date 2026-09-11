@@ -19,8 +19,9 @@ pub enum AuthoringValueKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Declaration {
     /// `annotation-use` carries a generic table with string `path`, `item`, and
-    /// `target`, plus an optional string `error`. Unregistered paths and their
-    /// deferred frontend errors are ignored.
+    /// `target`, plus optional string `locator` and `error` fields.
+    /// `declaration-use` similarly carries `path`, `item`, and `fields`.
+    /// Unregistered paths and their deferred frontend errors are ignored.
     pub family: String,
     pub value: AuthoringValue,
     /// Lexical inline-module path for optional source-structure generation.
@@ -52,6 +53,8 @@ pub struct SourceResource {
 pub enum SourceResourceKind {
     Rust,
     Toml,
+    Yaml,
+    Markdown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +66,7 @@ struct Annotation {
     profile: String,
     targets: Vec<String>,
     item: String,
+    locator: String,
     modules: Vec<String>,
     span: Range<usize>,
 }
@@ -102,6 +106,28 @@ pub fn source_locator(source: &LoadedSource, span: Range<usize>) -> Result<Strin
     );
     write!(locator, "#L{line}:C{column}").unwrap();
     Ok(locator)
+}
+
+/// Add source provenance to a direct declaration when its model kind supports
+/// `AlternativeId`. An explicit author-provided locator always wins.
+pub fn add_source_locator(
+    source: &LoadedSource,
+    declaration: &mut Declaration,
+) -> Result<(), Diagnostic> {
+    if declaration_kind(source, declaration)
+        .is_ok_and(|kind| kind.association(R::AlternativeId).is_some())
+    {
+        let span = declaration.value.span.clone();
+        if let AuthoringValueKind::Table(fields) = &mut declaration.value.kind
+            && !fields.iter().any(|(key, _)| key == "alternative_id")
+        {
+            fields.push((
+                "alternative_id".into(),
+                string(source_locator(source, span.clone())?, span),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Locate a Rust item by its lexical item path. Unlike source spans and paths,
@@ -1347,6 +1373,8 @@ fn generate_source_hierarchy(
         ("REQIF-SOURCE-PACKAGE-TYPE", "spec-object-type"),
         ("REQIF-SOURCE-TOML-TYPE", "spec-object-type"),
         ("REQIF-SOURCE-RUST-TYPE", "spec-object-type"),
+        ("REQIF-SOURCE-YAML-TYPE", "spec-object-type"),
+        ("REQIF-SOURCE-MARKDOWN-TYPE", "spec-object-type"),
         ("REQIF-SOURCE-MODULE-TYPE", "spec-object-type"),
         ("REQIF-SOURCE-SPECIFICATION-TYPE", "specification-type"),
     ] {
@@ -1388,6 +1416,8 @@ fn generate_source_hierarchy(
                 match source.kind {
                     SourceResourceKind::Rust => "rust",
                     SourceResourceKind::Toml => "toml",
+                    SourceResourceKind::Yaml => "yaml",
+                    SourceResourceKind::Markdown => "markdown",
                 },
                 &source.path,
             ],
@@ -1399,6 +1429,8 @@ fn generate_source_hierarchy(
             match source.kind {
                 SourceResourceKind::Rust => "REQIF-SOURCE-RUST-TYPE",
                 SourceResourceKind::Toml => "REQIF-SOURCE-TOML-TYPE",
+                SourceResourceKind::Yaml => "REQIF-SOURCE-YAML-TYPE",
+                SourceResourceKind::Markdown => "REQIF-SOURCE-MARKDOWN-TYPE",
             },
             &source.path,
         )?;
@@ -2010,7 +2042,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         };
         selected_candidates[r] = true;
         for (key, value) in &fields {
-            if !matches!(*key, "path" | "item" | "fields" | "error") {
+            if !matches!(*key, "path" | "item" | "fields" | "locator" | "error") {
                 return Err(error(
                     source,
                     value,
@@ -2022,7 +2054,12 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             return Err(error(source, &candidate.value, text(source, value)?));
         }
         let item = text(source, required(source, &candidate.value, &fields, "item")?)?;
-        let locator = rust_item_locator(item);
+        let locator = fields
+            .get("locator")
+            .map(|value| text(source, value))
+            .transpose()?
+            .map(str::to_owned)
+            .unwrap_or_else(|| rust_item_locator(item));
         let declared = required(source, &candidate.value, &fields, "fields")?;
         let declared_fields = table(source, declared)?;
         let id_value = required(source, declared, &declared_fields, "id")?;
@@ -2173,7 +2210,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         };
         selected_candidates[r] = true;
         for (key, value) in &fields {
-            if !matches!(*key, "path" | "item" | "target" | "error") {
+            if !matches!(*key, "path" | "item" | "target" | "locator" | "error") {
                 return Err(error(
                     source,
                     value,
@@ -2184,25 +2221,42 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         if let Some(value) = fields.get("error") {
             return Err(error(source, &candidate.value, text(source, value)?));
         }
+        let item = text(source, required(source, &candidate.value, &fields, "item")?)?;
+        let locator = fields
+            .get("locator")
+            .map(|value| text(source, value))
+            .transpose()?
+            .map(str::to_owned)
+            .unwrap_or_else(|| rust_item_locator(item));
+        let target_value = required(source, &candidate.value, &fields, "target")?;
+        let targets = match &target_value.kind {
+            AuthoringValueKind::Scalar(Value::String(target)) => vec![target.to_string()],
+            AuthoringValueKind::Array(values) => values
+                .iter()
+                .map(|value| text(source, value).map(str::to_owned))
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => {
+                return Err(error(
+                    source,
+                    target_value,
+                    "annotation target must be a string or array of strings",
+                ));
+            }
+        };
+        if targets.is_empty() {
+            return Err(error(
+                source,
+                target_value,
+                "annotation target list cannot be empty",
+            ));
+        }
         annotations.push((
             r,
             Annotation {
                 profile,
-                targets: match &required(source, &candidate.value, &fields, "target")?.kind {
-                    AuthoringValueKind::Scalar(Value::String(target)) => vec![target.to_string()],
-                    AuthoringValueKind::Array(values) => values
-                        .iter()
-                        .map(|value| text(source, value).map(str::to_owned))
-                        .collect::<Result<_, _>>()?,
-                    _ => {
-                        return Err(error(
-                            source,
-                            required(source, &candidate.value, &fields, "target")?,
-                            "annotation target must be a string or array of strings",
-                        ));
-                    }
-                },
-                item: text(source, required(source, &candidate.value, &fields, "item")?)?.into(),
+                targets,
+                item: item.into(),
+                locator,
                 modules: candidate.modules,
                 span: candidate.value.span,
             },
@@ -2275,7 +2329,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 format!("duplicate generated identifier {id:?}"),
             ));
         }
-        let locator = rust_item_locator(&annotation.item);
+        let locator = annotation.locator;
         for (target_index, target) in targets.into_iter().enumerate() {
             if !declared_objects.contains(target) {
                 return Err(error(

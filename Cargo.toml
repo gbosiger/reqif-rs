@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/reqif-core",
     "crates/reqif-toml",
+    "crates/reqif-yaml",
+    "crates/reqif-md",
     "crates/reqif-rust",
     "crates/reqif-lua",
     "crates/reqif-xml",
