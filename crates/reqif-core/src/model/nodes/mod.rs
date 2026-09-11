@@ -24,7 +24,7 @@ macro_rules! schema {
         pub enum ReqIfNodeKind { $($kind),* }
 
         impl ReqIfNodeKind {
-            pub const ALL: &'static [Self] = &[$(Self::$kind),*];
+            pub(crate) const ALL: &'static [Self] = &[$(Self::$kind),*];
 
             pub(crate) const fn spec(self) -> NodeSpec {
                 match self {
