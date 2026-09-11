@@ -136,7 +136,7 @@ mod tests {
                 N::AttributeValue => (N::SpecElementWithAttributes, R::Values),
                 _ => panic!("unbound discriminator group"),
             };
-            assert!(owner.contains(role, class));
+            assert!(owner.contains(role, class.try_into().unwrap()));
         }
     }
 

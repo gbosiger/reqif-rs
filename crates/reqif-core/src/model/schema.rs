@@ -56,6 +56,38 @@ pub struct ReqIfAssociationSpec {
     pub cardinality: ReqIfCardinality,
 }
 
+/// A schema node known to be concrete rather than abstract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ReqIfNonAbstractNodeKind(ReqIfNodeKind);
+
+impl ReqIfNonAbstractNodeKind {
+    pub fn kind(self) -> ReqIfNodeKind {
+        self.0
+    }
+
+    pub fn is_a(self, expected: ReqIfNodeKind) -> bool {
+        self.0.is_a(expected)
+    }
+}
+
+impl TryFrom<ReqIfNodeKind> for ReqIfNonAbstractNodeKind {
+    type Error = ReqIfNodeKind;
+
+    fn try_from(kind: ReqIfNodeKind) -> Result<Self, Self::Error> {
+        if kind.is_abstract() {
+            Err(kind)
+        } else {
+            Ok(Self(kind))
+        }
+    }
+}
+
+impl From<ReqIfNonAbstractNodeKind> for ReqIfNodeKind {
+    fn from(kind: ReqIfNonAbstractNodeKind) -> Self {
+        kind.0
+    }
+}
+
 /// Payloads are not ordinary scalar attributes. XML handling must preserve
 /// namespace context; XHTML and vendor extensions have different content rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -112,7 +144,6 @@ impl ReqIfNodeKind {
         })
     }
 
-    /// Local properties followed by inherited properties, without allocation.
     pub fn attributes(self) -> impl Iterator<Item = ReqIfAttributeSpec> {
         std::iter::successors(Some(self), |kind| kind.base())
             .flat_map(|kind| kind.spec().attributes.iter().copied())
@@ -125,14 +156,14 @@ impl ReqIfNodeKind {
 
     /// Whether a role accepts this concrete target. Reference resolution and
     /// occurrence counts are document constraints, not schema-class constraints.
-    pub fn accepts(self, role: ReqIfAssociationKind, target: Self) -> bool {
+    pub fn accepts(self, role: ReqIfAssociationKind, target: ReqIfNonAbstractNodeKind) -> bool {
         match self.association(role) {
-            Some(association) => !target.is_abstract() && target.is_a(association.target),
+            Some(association) => target.is_a(association.target),
             None => false,
         }
     }
 
-    pub fn contains(self, role: ReqIfAssociationKind, target: Self) -> bool {
+    pub fn contains(self, role: ReqIfAssociationKind, target: ReqIfNonAbstractNodeKind) -> bool {
         match self.association(role) {
             Some(association) => {
                 association.association_type.is_composite() && self.accepts(role, target)
@@ -162,6 +193,12 @@ mod tests {
                 current = base.base();
             }
         }
+    }
+
+    #[test]
+    fn non_abstract_node_kinds_reject_abstract_classes() {
+        assert!(ReqIfNonAbstractNodeKind::try_from(N::Identifiable).is_err());
+        assert!(ReqIfNonAbstractNodeKind::try_from(N::SpecObject).is_ok());
     }
 
     #[test]
@@ -280,7 +317,7 @@ mod tests {
             assert_eq!(members.len(), expected_count);
             for member in members {
                 assert!(
-                    owner.contains(role, member),
+                    owner.contains(role, member.try_into().unwrap()),
                     "{owner:?} cannot contain {member:?}"
                 );
             }
@@ -322,9 +359,13 @@ mod tests {
         ];
         for (element, expected) in pairs {
             for (_, candidate) in pairs {
-                assert_eq!(element.accepts(R::Type, candidate), candidate == expected);
+                let candidate = candidate.try_into().unwrap();
+                assert_eq!(
+                    element.accepts(R::Type, candidate),
+                    candidate.kind() == expected
+                );
             }
-            assert!(!element.contains(R::Type, expected));
+            assert!(!element.contains(R::Type, expected.try_into().unwrap()));
         }
     }
 
@@ -367,9 +408,9 @@ mod tests {
                 N::AttributeValueXhtml,
             ),
         ] {
-            assert!(definition.accepts(R::Type, datatype));
-            assert!(definition.contains(R::DefaultValue, value));
-            assert!(value.accepts(R::Definition, definition));
+            assert!(definition.accepts(R::Type, datatype.try_into().unwrap()));
+            assert!(definition.contains(R::DefaultValue, value.try_into().unwrap()));
+            assert!(value.accepts(R::Definition, definition.try_into().unwrap()));
             assert!(
                 !value
                     .associations()

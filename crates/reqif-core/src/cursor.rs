@@ -1,5 +1,5 @@
 use crate::model::kinds::*;
-use crate::model::schema::ReqIfAttributeSpec;
+use crate::model::schema::{ReqIfAttributeSpec, ReqIfNonAbstractNodeKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchemaCursorError {
@@ -53,7 +53,9 @@ impl SchemaCursor {
 
     /// Includes both containment and reference associations.
     pub fn supports_association(&self, role: ReqIfAssociationKind, target: ReqIfNodeKind) -> bool {
-        self.kind().accepts(role, target)
+        target
+            .try_into()
+            .is_ok_and(|target: ReqIfNonAbstractNodeKind| self.kind().accepts(role, target))
     }
 
     pub fn supports_attribute(&self, attr: ReqIfAttributeKind) -> bool {
@@ -65,15 +67,23 @@ impl SchemaCursor {
         role: ReqIfAssociationKind,
         target: ReqIfNodeKind,
     ) -> Result<(), SchemaCursorError> {
+        let target_kind = target;
+        let Ok(target) = target.try_into() else {
+            return Err(SchemaCursorError::InvalidAssociation {
+                from: self.kind(),
+                role,
+                to: target_kind,
+            });
+        };
         if !self.kind().contains(role, target) {
             return Err(SchemaCursorError::InvalidAssociation {
                 from: self.kind(),
                 role,
-                to: target,
+                to: target_kind,
             });
         }
         self.stack.push(SchemaLocation {
-            kind: target,
+            kind: target.into(),
             role: Some(role),
         });
         Ok(())

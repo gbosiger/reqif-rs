@@ -573,7 +573,10 @@ impl Frontend<'_> {
                         .ok_or_else(|| {
                             self.error(item.range(), "unknown or unsupported XML node")
                         })?;
-                    if target.is_abstract() || !kind.contains(role, target) {
+                    let Ok(target_kind) = target.try_into() else {
+                        return Err(self.error(item.range(), "wrong child kind for XML wrapper"));
+                    };
+                    if !kind.contains(role, target_kind) {
                         return Err(self.error(item.range(), "wrong child kind for XML wrapper"));
                     }
                     self.node(item, target, Some(role), sink)?;

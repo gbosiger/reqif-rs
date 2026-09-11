@@ -11,7 +11,7 @@ use crate::{
             ReqIfAssociationKind as Role, ReqIfAttributeKind as AttributeKind,
             ReqIfNodeKind as Kind,
         },
-        schema::{ReqIfCardinality, ReqIfPayloadKind as PayloadKind},
+        schema::{ReqIfCardinality, ReqIfNonAbstractNodeKind, ReqIfPayloadKind as PayloadKind},
     },
     source::LoadedSource,
 };
@@ -601,18 +601,28 @@ impl EventSink for ResourceBuilder {
     }
 }
 
-fn candidates(class: NodeClass) -> impl Iterator<Item = Kind> {
-    Kind::ALL.iter().copied().filter(move |kind| {
-        !kind.is_abstract()
-            && match class {
-                NodeClass::Concrete(expected) => *kind == expected,
-                NodeClass::AttributeDefinition => kind.is_a(Kind::AttributeDefinition),
-            }
+fn candidates(class: NodeClass) -> impl Iterator<Item = ReqIfNonAbstractNodeKind> {
+    Kind::ALL.iter().copied().filter_map(move |kind| {
+        if kind.is_abstract() {
+            return None;
+        }
+        let matches = match class {
+            NodeClass::Concrete(expected) => kind == expected,
+            NodeClass::AttributeDefinition => kind.is_a(Kind::AttributeDefinition),
+        };
+        if matches {
+            Some(
+                kind.try_into()
+                    .expect("schema candidates must be non-abstract"),
+            )
+        } else {
+            None
+        }
     })
 }
 
 fn accepts_child(owner: NodeClass, role: Role, child: NodeClass) -> bool {
-    candidates(owner).any(|owner| candidates(child).any(|child| owner.contains(role, child)))
+    candidates(owner).any(|owner| candidates(child).any(|child| owner.kind().contains(role, child)))
 }
 
 fn check_single(
@@ -842,11 +852,12 @@ impl Store {
             };
             let target = &arena[target.0];
             let selected = candidates(NodeClass::AttributeDefinition).find(|kind| {
-                kind.association(Role::Type)
+                kind.kind()
+                    .association(Role::Type)
                     .is_some_and(|spec| target.class.base().is_a(spec.target))
             });
             if let Some(kind) = selected {
-                arena[index].class = NodeClass::Concrete(kind);
+                arena[index].class = NodeClass::Concrete(kind.into());
             } else {
                 errors.push(related(&reference.location, &target.location, format!("reference {:?} has wrong kind: expected datatype for AttributeDefinition, found {:?}", reference.identifier, target.class)));
             }
