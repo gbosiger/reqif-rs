@@ -61,9 +61,12 @@ pub struct ReqIfAssociationSpec {
 pub struct ReqIfNonAbstractNodeKind(ReqIfNodeKind);
 
 impl ReqIfNonAbstractNodeKind {
-    pub(crate) const fn new(kind: ReqIfNodeKind) -> Self {
-        assert!(!kind.is_abstract(), "non-abstract kind must be concrete");
-        Self(kind)
+    pub(super) const fn new(kind: ReqIfNodeKind) -> Option<Self> {
+        if kind.is_abstract() {
+            None
+        } else {
+            Some(Self(kind))
+        }
     }
 
     pub fn kind(self) -> ReqIfNodeKind {
@@ -81,35 +84,6 @@ impl ReqIfNonAbstractNodeKind {
     pub fn attribute(self, attribute: ReqIfAttributeKind) -> Option<ReqIfAttributeSpec> {
         self.0.attribute(attribute)
     }
-}
-
-const fn concrete_count() -> usize {
-    let mut count = 0;
-    let mut index = 0;
-    while index < ReqIfNodeKind::ALL.len() {
-        if !ReqIfNodeKind::ALL[index].is_abstract() {
-            count += 1;
-        }
-        index += 1;
-    }
-    count
-}
-
-const CONCRETE_COUNT: usize = concrete_count();
-
-const fn concrete_registry() -> [ReqIfNonAbstractNodeKind; CONCRETE_COUNT] {
-    let mut concrete = [ReqIfNonAbstractNodeKind::new(ReqIfNodeKind::Root); CONCRETE_COUNT];
-    let mut count = 0;
-    let mut index = 0;
-    while index < ReqIfNodeKind::ALL.len() {
-        let kind = ReqIfNodeKind::ALL[index];
-        if !kind.is_abstract() {
-            concrete[count] = ReqIfNonAbstractNodeKind::new(kind);
-            count += 1;
-        }
-        index += 1;
-    }
-    concrete
 }
 
 impl TryFrom<ReqIfNodeKind> for ReqIfNonAbstractNodeKind {
@@ -149,8 +123,6 @@ pub(crate) struct NodeSpec {
 }
 
 impl ReqIfNodeKind {
-    const CONCRETE_REGISTRY: [ReqIfNonAbstractNodeKind; CONCRETE_COUNT] = concrete_registry();
-
     pub(crate) fn concrete() -> impl Iterator<Item = ReqIfNonAbstractNodeKind> {
         Self::CONCRETE_REGISTRY.iter().copied()
     }
@@ -470,11 +442,9 @@ mod tests {
             assert!(definition.accepts(R::Type, datatype.try_into().unwrap()));
             assert!(definition.contains(R::DefaultValue, value.try_into().unwrap()));
             assert!(value.accepts(R::Definition, definition.try_into().unwrap()));
-            assert!(
-                !value
-                    .associations()
-                    .any(|a| a.target == N::SpecElementWithAttributes)
-            );
+            assert!(!value
+                .associations()
+                .any(|a| a.target == N::SpecElementWithAttributes));
         }
     }
 

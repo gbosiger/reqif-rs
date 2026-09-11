@@ -5,7 +5,7 @@
 use super::kinds::{ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfValueKind as V};
 use super::schema::{
     NodeSpec, ReqIfAssociationSpec, ReqIfAssociationType as AT, ReqIfAttributeSpec,
-    ReqIfCardinality as C, ReqIfPayloadKind as P,
+    ReqIfCardinality as C, ReqIfNonAbstractNodeKind, ReqIfPayloadKind as P,
 };
 
 // Generate the kind enumeration and lookup from one declaration.
@@ -21,6 +21,35 @@ macro_rules! schema {
 
         impl ReqIfNodeKind {
             pub(super) const ALL: &'static [Self] = &[$(Self::$kind),*];
+            pub(super) const CONCRETE_COUNT: usize = Self::concrete_count();
+            pub(super) const CONCRETE_REGISTRY: &'static [ReqIfNonAbstractNodeKind; Self::CONCRETE_COUNT] = &Self::concrete_registry();
+
+            const fn concrete_count() -> usize {
+                let mut count = 0;
+                let mut index = 0;
+                while index < ReqIfNodeKind::ALL.len() {
+                    if !ReqIfNodeKind::ALL[index].is_abstract() {
+                        count += 1;
+                    }
+                    index += 1;
+                }
+                count
+            }
+
+            const fn concrete_registry() -> [ReqIfNonAbstractNodeKind; Self::CONCRETE_COUNT] {
+                let mut concrete = [ReqIfNonAbstractNodeKind::new(ReqIfNodeKind::Root).expect("root is not abstract"); Self::CONCRETE_COUNT];
+                let mut count = 0;
+                let mut index = 0;
+                while index < Self::ALL.len() {
+                    let kind = Self::ALL[index];
+                    if !kind.is_abstract() {
+                        concrete[count] = ReqIfNonAbstractNodeKind::new(kind).expect("non-abstract kind");
+                        count += 1;
+                    }
+                    index += 1;
+                }
+                concrete
+            }
 
             pub(crate) const fn spec(self) -> NodeSpec {
                 match self {
