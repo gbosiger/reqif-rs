@@ -1,7 +1,7 @@
 use std::{fs, path::PathBuf};
 
 use reqif_core::{
-    model::kinds::{ReqIfAssociationRole as R, ReqIfNodeKind as K},
+    model::kinds::{ReqIfAssociationKind as R, ReqIfNodeKind as K},
     source::LoadedSource,
     store::Store,
 };

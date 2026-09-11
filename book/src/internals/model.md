@@ -13,7 +13,7 @@ Clients can declare checked schema edges:
 
 ```rust
 use reqif_core::model::{
-    kinds::ReqIfAssociationRole as R,
+    kinds::ReqIfAssociationKind as R,
     nodes::{ReqIfContent, ReqIfDatatypeDefinitionString},
     schema::SchemaEdge,
 };

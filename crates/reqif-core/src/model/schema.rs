@@ -1,5 +1,4 @@
 use crate::model::kinds::*;
-use std::marker::PhantomData;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReqIfCardinality {
@@ -14,14 +13,14 @@ pub enum ReqIfCardinality {
 }
 
 impl ReqIfCardinality {
-    pub const fn min_occurs(self) -> usize {
+    pub fn min_occurs(self) -> usize {
         match self {
             Self::Optional | Self::OptionalMany => 0,
             Self::Required | Self::RequiredMany => 1,
         }
     }
 
-    pub const fn max_occurs(self) -> Option<usize> {
+    pub fn max_occurs(self) -> Option<usize> {
         match self {
             Self::Optional | Self::Required => Some(1),
             Self::OptionalMany | Self::RequiredMany => None,
@@ -37,7 +36,7 @@ pub enum ReqIfAssociationType {
 }
 
 impl ReqIfAssociationType {
-    pub const fn is_composite(self) -> bool {
+    pub fn is_composite(self) -> bool {
         matches!(self, Self::Composite)
     }
 }
@@ -51,15 +50,10 @@ pub struct ReqIfAttributeSpec {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ReqIfAssociationSpec {
-    pub role: ReqIfAssociationRole,
+    pub role: ReqIfAssociationKind,
     pub target: ReqIfNodeKind,
     pub association_type: ReqIfAssociationType,
     pub cardinality: ReqIfCardinality,
-}
-
-/// A sealed marker for a class in the built-in, compile-time checked schema.
-pub trait NodeSpecDefinition: super::nodes::sealed::Sealed {
-    const KIND: ReqIfNodeKind;
 }
 
 /// Payloads are not ordinary scalar attributes. XML handling must preserve
@@ -81,60 +75,41 @@ pub(crate) struct NodeSpec {
 }
 
 impl ReqIfNodeKind {
-    pub const fn is_abstract(self) -> bool {
+    pub fn is_abstract(self) -> bool {
         self.spec().is_abstract
     }
 
-    pub const fn base(self) -> Option<Self> {
+    pub fn base(self) -> Option<Self> {
         self.spec().base
     }
 
-    pub const fn payload(self) -> ReqIfPayloadKind {
+    pub fn payload(self) -> ReqIfPayloadKind {
         self.spec().payload
     }
 
     /// Includes identity and all transitive bases.
-    pub const fn is_a(self, expected: Self) -> bool {
-        let mut current = Some(self);
-        while let Some(kind) = current {
-            if kind as usize == expected as usize {
-                return true;
-            }
-            current = kind.base();
-        }
-        false
+    pub fn is_a(self, expected: Self) -> bool {
+        std::iter::successors(Some(self), |kind| kind.base()).any(|kind| kind == expected)
     }
 
-    pub const fn association(self, role: ReqIfAssociationRole) -> Option<ReqIfAssociationSpec> {
-        let mut current = Some(self);
-        while let Some(kind) = current {
-            let spec = kind.spec();
-            let mut i = 0;
-            while i < spec.associations.len() {
-                if spec.associations[i].role as usize == role as usize {
-                    return Some(spec.associations[i]);
-                }
-                i += 1;
-            }
-            current = spec.base;
-        }
-        None
+    pub fn association(self, role: ReqIfAssociationKind) -> Option<ReqIfAssociationSpec> {
+        std::iter::successors(Some(self), |kind| kind.base()).find_map(|kind| {
+            kind.spec()
+                .associations
+                .iter()
+                .copied()
+                .find(|association| association.role == role)
+        })
     }
 
-    pub const fn attribute(self, attribute: ReqIfAttributeKind) -> Option<ReqIfAttributeSpec> {
-        let mut current = Some(self);
-        while let Some(kind) = current {
-            let spec = kind.spec();
-            let mut i = 0;
-            while i < spec.attributes.len() {
-                if spec.attributes[i].kind as usize == attribute as usize {
-                    return Some(spec.attributes[i]);
-                }
-                i += 1;
-            }
-            current = spec.base;
-        }
-        None
+    pub fn attribute(self, attribute: ReqIfAttributeKind) -> Option<ReqIfAttributeSpec> {
+        std::iter::successors(Some(self), |kind| kind.base()).find_map(|kind| {
+            kind.spec()
+                .attributes
+                .iter()
+                .copied()
+                .find(|spec| spec.kind == attribute)
+        })
     }
 
     /// Local properties followed by inherited properties, without allocation.
@@ -150,14 +125,14 @@ impl ReqIfNodeKind {
 
     /// Whether a role accepts this concrete target. Reference resolution and
     /// occurrence counts are document constraints, not schema-class constraints.
-    pub const fn accepts(self, role: ReqIfAssociationRole, target: Self) -> bool {
+    pub fn accepts(self, role: ReqIfAssociationKind, target: Self) -> bool {
         match self.association(role) {
             Some(association) => !target.is_abstract() && target.is_a(association.target),
             None => false,
         }
     }
 
-    pub const fn contains(self, role: ReqIfAssociationRole, target: Self) -> bool {
+    pub fn contains(self, role: ReqIfAssociationKind, target: Self) -> bool {
         match self.association(role) {
             Some(association) => {
                 association.association_type.is_composite() && self.accepts(role, target)
@@ -167,173 +142,122 @@ impl ReqIfNodeKind {
     }
 }
 
-/// A checked association between two concrete schema classes.
-///
-/// Declare edges as `const` to reject invalid roles/targets at compile time.
-/// Calling `new` outside a const context instead checks at runtime. This proves
-/// schema compatibility, not that particular document instances exist.
-///
-/// ```
-/// use reqif_core::model::{nodes::*, kinds::ReqIfAssociationRole as R, schema::SchemaEdge};
-/// const DATATYPE: SchemaEdge<ReqIfContent, ReqIfDatatypeDefinitionString> =
-///     SchemaEdge::new(R::Datatypes);
-/// assert_eq!(DATATYPE.spec().target, ReqIfNodeKind::DatatypeDefinition);
-/// ```
-///
-/// A relation cannot use an object type as its type:
-/// ```compile_fail,E0080
-/// use reqif_core::model::{nodes::*, kinds::ReqIfAssociationRole as R, schema::SchemaEdge};
-/// const INVALID: SchemaEdge<ReqIfSpecRelation, ReqIfSpecObjectType> =
-///     SchemaEdge::new(R::Type);
-/// ```
-///
-/// Abstract classes cannot be instantiated in containment slots:
-/// ```compile_fail,E0080
-/// use reqif_core::model::{nodes::*, kinds::ReqIfAssociationRole as R, schema::SchemaEdge};
-/// const INVALID: SchemaEdge<ReqIfContent, ReqIfDatatypeDefinition> =
-///     SchemaEdge::new(R::Datatypes);
-/// ```
-///
-/// The role must exist on the source class:
-/// ```compile_fail,E0080
-/// use reqif_core::model::{nodes::*, kinds::ReqIfAssociationRole as R, schema::SchemaEdge};
-/// const INVALID: SchemaEdge<ReqIfRoot, ReqIfHeader> = SchemaEdge::new(R::Source);
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SchemaEdge<From: NodeSpecDefinition, To: NodeSpecDefinition> {
-    spec: ReqIfAssociationSpec,
-    marker: PhantomData<(From, To)>,
-}
-
-impl<From: NodeSpecDefinition, To: NodeSpecDefinition> SchemaEdge<From, To> {
-    /// Panics if either endpoint is abstract, the role is absent, or its target
-    /// is incompatible. In a const declaration this is a compilation error.
-    pub const fn new(role: ReqIfAssociationRole) -> Self {
-        assert!(
-            !From::KIND.is_abstract(),
-            "association source must be concrete"
-        );
-        assert!(
-            From::KIND.accepts(role, To::KIND),
-            "invalid association target or role"
-        );
-        let Some(spec) = From::KIND.association(role) else {
-            panic!("missing association");
-        };
-        Self {
-            spec,
-            marker: PhantomData,
-        }
-    }
-
-    pub const fn spec(&self) -> ReqIfAssociationSpec {
-        self.spec
-    }
-}
-
-// This is evaluated by rustc, including cargo check, not just by the test suite.
-const _: () = validate_schema();
-
-const fn validate_schema() {
-    // Check the inheritance graph before calling any transitive lookup.
-    let mut i = 0;
-    while i < ReqIfNodeKind::ALL.len() {
-        let mut current = ReqIfNodeKind::ALL[i].base();
-        let mut depth = 0;
-        while let Some(base) = current {
-            assert!(base.is_abstract(), "a schema base must be abstract");
-            depth += 1;
-            assert!(depth < ReqIfNodeKind::ALL.len(), "inheritance cycle");
-            current = base.base();
-        }
-        i += 1;
-    }
-
-    i = 0;
-    while i < ReqIfNodeKind::ALL.len() {
-        let kind = ReqIfNodeKind::ALL[i];
-        let spec = kind.spec();
-        let mut j = 0;
-        while j < spec.attributes.len() {
-            let attr = spec.attributes[j];
-            if let Some(base) = spec.base {
-                assert!(
-                    base.attribute(attr.kind).is_none(),
-                    "redeclared inherited attribute"
-                );
-            }
-            let mut k = j + 1;
-            while k < spec.attributes.len() {
-                assert!(
-                    attr.kind as usize != spec.attributes[k].kind as usize,
-                    "duplicate attribute"
-                );
-                k += 1;
-            }
-            j += 1;
-        }
-        j = 0;
-        while j < spec.associations.len() {
-            let association = spec.associations[j];
-            if let Some(base) = spec.base {
-                assert!(
-                    base.association(association.role).is_none(),
-                    "redeclared inherited role"
-                );
-            }
-            let mut k = j + 1;
-            while k < spec.associations.len() {
-                assert!(
-                    association.role as usize != spec.associations[k].role as usize,
-                    "duplicate role"
-                );
-                k += 1;
-            }
-            if !association.association_type.is_composite() {
-                assert!(
-                    association.target.is_a(ReqIfNodeKind::Identifiable),
-                    "reference target must be identifiable"
-                );
-            }
-            if matches!(association.role, ReqIfAssociationRole::DefaultValue) {
-                assert!(
-                    association.association_type.is_composite(),
-                    "defaults must be contained"
-                );
-                let Some(definition) = association
-                    .target
-                    .association(ReqIfAssociationRole::Definition)
-                else {
-                    panic!("default value must reference its definition class");
-                };
-                assert!(
-                    definition.target as usize == kind as usize,
-                    "default value/definition mismatch"
-                );
-            }
-            let mut has_concrete_target = false;
-            k = 0;
-            while k < ReqIfNodeKind::ALL.len() {
-                let candidate = ReqIfNodeKind::ALL[k];
-                if !candidate.is_abstract() && candidate.is_a(association.target) {
-                    has_concrete_target = true;
-                }
-                k += 1;
-            }
-            assert!(has_concrete_target, "association has no concrete target");
-            j += 1;
-        }
-        i += 1;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ReqIfAssociationRole as R;
+    use ReqIfAssociationKind as R;
     use ReqIfAttributeKind as A;
     use ReqIfCardinality as C;
     use ReqIfNodeKind as N;
+
+    #[test]
+    fn inheritance_bases_are_abstract_and_acyclic() {
+        for &kind in N::ALL {
+            let mut current = kind.base();
+            let mut seen = Vec::new();
+            while let Some(base) = current {
+                assert!(base.is_abstract(), "{kind:?} has concrete base {base:?}");
+                assert!(!seen.contains(&base), "inheritance cycle at {base:?}");
+                seen.push(base);
+                current = base.base();
+            }
+        }
+    }
+
+    #[test]
+    fn local_attributes_are_unique_and_not_redeclared() {
+        for &kind in N::ALL {
+            let spec = kind.spec();
+            for (index, attribute) in spec.attributes.iter().enumerate() {
+                assert!(
+                    spec.attributes[index + 1..]
+                        .iter()
+                        .all(|other| other.kind != attribute.kind),
+                    "duplicate attribute {:?} on {kind:?}",
+                    attribute.kind
+                );
+                if let Some(base) = spec.base {
+                    assert!(
+                        base.attribute(attribute.kind).is_none(),
+                        "{kind:?} redeclares inherited attribute {:?}",
+                        attribute.kind
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn local_associations_are_unique_and_not_redeclared() {
+        for &kind in N::ALL {
+            let spec = kind.spec();
+            for (index, association) in spec.associations.iter().enumerate() {
+                assert!(
+                    spec.associations[index + 1..]
+                        .iter()
+                        .all(|other| other.role != association.role),
+                    "duplicate role {:?} on {kind:?}",
+                    association.role
+                );
+                if let Some(base) = spec.base {
+                    assert!(
+                        base.association(association.role).is_none(),
+                        "{kind:?} redeclares inherited role {:?}",
+                        association.role
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reference_targets_are_identifiable() {
+        for &kind in N::ALL {
+            for association in kind.associations() {
+                if !association.association_type.is_composite() {
+                    assert!(
+                        association.target.is_a(N::Identifiable),
+                        "{kind:?} role {:?} targets {:?}, not Identifiable",
+                        association.role,
+                        association.target
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn default_values_are_contained_and_match_definitions() {
+        for &kind in N::ALL {
+            for association in kind.associations() {
+                if association.role != R::DefaultValue {
+                    continue;
+                }
+                assert!(association.association_type.is_composite());
+                let definition = association
+                    .target
+                    .association(R::Definition)
+                    .expect("default value target must have a Definition role");
+                assert_eq!(definition.target, kind);
+            }
+        }
+    }
+
+    #[test]
+    fn every_association_has_a_concrete_target() {
+        for &kind in N::ALL {
+            for association in kind.associations() {
+                assert!(
+                    N::ALL
+                        .iter()
+                        .any(|candidate| !candidate.is_abstract()
+                            && candidate.is_a(association.target)),
+                    "{kind:?} role {:?} has no concrete target",
+                    association.role
+                );
+            }
+        }
+    }
 
     #[test]
     fn every_concrete_family_member_fits_its_containment_slot() {

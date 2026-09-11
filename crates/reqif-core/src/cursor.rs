@@ -1,11 +1,11 @@
 use crate::model::kinds::*;
-use crate::model::schema::{NodeSpecDefinition, ReqIfAttributeSpec, SchemaEdge};
+use crate::model::schema::ReqIfAttributeSpec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchemaCursorError {
     InvalidAssociation {
         from: ReqIfNodeKind,
-        role: ReqIfAssociationRole,
+        role: ReqIfAssociationKind,
         to: ReqIfNodeKind,
     },
     CannotAscendFromRoot,
@@ -16,7 +16,7 @@ pub enum SchemaCursorError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SchemaLocation {
     pub kind: ReqIfNodeKind,
-    pub role: Option<ReqIfAssociationRole>,
+    pub role: Option<ReqIfAssociationKind>,
 }
 
 /// Traverses concrete classes along containment roles. This checks schema
@@ -52,7 +52,7 @@ impl SchemaCursor {
     }
 
     /// Includes both containment and reference associations.
-    pub fn supports_association(&self, role: ReqIfAssociationRole, target: ReqIfNodeKind) -> bool {
+    pub fn supports_association(&self, role: ReqIfAssociationKind, target: ReqIfNodeKind) -> bool {
         self.kind().accepts(role, target)
     }
 
@@ -62,7 +62,7 @@ impl SchemaCursor {
 
     pub fn descend_to(
         &mut self,
-        role: ReqIfAssociationRole,
+        role: ReqIfAssociationKind,
         target: ReqIfNodeKind,
     ) -> Result<(), SchemaCursorError> {
         if !self.kind().contains(role, target) {
@@ -79,25 +79,9 @@ impl SchemaCursor {
         Ok(())
     }
 
-    /// Use a const-checked edge while still checking the dynamic cursor position
-    /// and rejecting references (which are not containment steps).
-    pub fn descend<From: NodeSpecDefinition, To: NodeSpecDefinition>(
-        &mut self,
-        edge: SchemaEdge<From, To>,
-    ) -> Result<(), SchemaCursorError> {
-        if self.kind() != From::KIND {
-            return Err(SchemaCursorError::InvalidAssociation {
-                from: self.kind(),
-                role: edge.spec().role,
-                to: To::KIND,
-            });
-        }
-        self.descend_to(edge.spec().role, To::KIND)
-    }
-
     pub fn fork_and_descend_to(
         &self,
-        role: ReqIfAssociationRole,
+        role: ReqIfAssociationKind,
         target: ReqIfNodeKind,
     ) -> Result<Self, SchemaCursorError> {
         let mut cursor = self.clone();
@@ -124,7 +108,7 @@ impl Default for SchemaCursor {
 mod tests {
     use super::*;
     use crate::model::nodes::*;
-    use ReqIfAssociationRole as R;
+    use ReqIfAssociationKind as R;
     use ReqIfNodeKind as N;
 
     #[test]
@@ -152,13 +136,16 @@ mod tests {
 
     #[test]
     fn concrete_datatype_in_abstract_slot() {
-        const CONTENT: SchemaEdge<ReqIfRoot, ReqIfContent> = SchemaEdge::new(R::Content);
-        const STRING: SchemaEdge<ReqIfContent, ReqIfDatatypeDefinitionString> =
-            SchemaEdge::new(R::Datatypes);
         let mut cursor = SchemaCursor::new();
-        assert!(cursor.descend(STRING).is_err());
-        cursor.descend(CONTENT).unwrap();
-        cursor.descend(STRING).unwrap();
+        assert!(
+            cursor
+                .descend_to(R::Datatypes, N::DatatypeDefinitionString)
+                .is_err()
+        );
+        cursor.descend_to(R::Content, N::Content).unwrap();
+        cursor
+            .descend_to(R::Datatypes, N::DatatypeDefinitionString)
+            .unwrap();
         assert!(cursor.supports_attribute(ReqIfAttributeKind::Identifier));
         assert!(cursor.supports_attribute(ReqIfAttributeKind::MaxLength));
         assert_eq!(cursor.attributes().count(), 5);

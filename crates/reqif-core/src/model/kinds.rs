@@ -2,7 +2,7 @@ pub use super::nodes::ReqIfNodeKind;
 
 /// A property's identity is independent of its target node kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ReqIfAssociationRole {
+pub enum ReqIfAssociationKind {
     Header,
     Content,
     ToolExtensions,

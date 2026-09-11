@@ -5,7 +5,7 @@ use std::{borrow::Cow, ops::Range};
 
 use crate::{
     model::{
-        kinds::{ReqIfAssociationRole, ReqIfAttributeKind, ReqIfNodeKind, ReqIfValueKind},
+        kinds::{ReqIfAssociationKind, ReqIfAttributeKind, ReqIfNodeKind, ReqIfValueKind},
         schema::{ReqIfAssociationSpec, ReqIfAttributeSpec, ReqIfPayloadKind},
     },
     store::Diagnostic,
@@ -40,7 +40,7 @@ impl NodeClass {
 
     /// For an inferred class this only describes a candidate association. Its
     /// concrete target must be checked again after class selection at join.
-    pub fn association(self, role: ReqIfAssociationRole) -> Option<ReqIfAssociationSpec> {
+    pub fn association(self, role: ReqIfAssociationKind) -> Option<ReqIfAssociationSpec> {
         match self {
             Self::Concrete(class) => class.association(role),
             Self::AttributeDefinition => ReqIfNodeKind::ALL
@@ -95,14 +95,14 @@ impl Value<'_> {
 pub enum Event<'a> {
     BeginNode {
         class: NodeClass,
-        role: Option<ReqIfAssociationRole>,
+        role: Option<ReqIfAssociationKind>,
     },
     Attribute {
         kind: ReqIfAttributeKind,
         value: Value<'a>,
     },
     Reference {
-        role: ReqIfAssociationRole,
+        role: ReqIfAssociationKind,
         identifier: &'a str,
     },
     Payload {

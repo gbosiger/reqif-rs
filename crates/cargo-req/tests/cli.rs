@@ -5,7 +5,7 @@ use std::{
 };
 
 use reqif_core::{
-    model::kinds::{ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as K},
+    model::kinds::{ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as K},
     source::LoadedSource,
     store::Store,
 };

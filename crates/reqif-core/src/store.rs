@@ -8,7 +8,7 @@ use crate::{
     events::{Event, EventSink, NodeClass, Value},
     model::{
         kinds::{
-            ReqIfAssociationRole as Role, ReqIfAttributeKind as AttributeKind,
+            ReqIfAssociationKind as Role, ReqIfAttributeKind as AttributeKind,
             ReqIfNodeKind as Kind,
         },
         schema::{ReqIfCardinality, ReqIfPayloadKind as PayloadKind},

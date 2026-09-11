@@ -7,7 +7,7 @@ follow resolved associations:
 ```rust,ignore
 use reqif_core::{
     model::kinds::{
-        ReqIfAssociationRole as R, ReqIfAttributeKind as A,
+        ReqIfAssociationKind as R, ReqIfAttributeKind as A,
         ReqIfNodeKind as N,
     },
     store::Store,

@@ -15,7 +15,7 @@ use reqif_core::{
     loader::ResourceLoader,
     model::{
         kinds::{
-            ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as N,
+            ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as N,
             ReqIfValueKind as V,
         },
         schema::ReqIfAssociationSpec,

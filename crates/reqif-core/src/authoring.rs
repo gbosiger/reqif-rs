@@ -74,7 +74,7 @@ struct Annotation {
 use crate::{
     events::{Event, NodeClass},
     model::kinds::{
-        ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as K, ReqIfValueKind as V,
+        ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as K, ReqIfValueKind as V,
     },
     source::LoadedSource,
     store::{Diagnostic, Location, ResourceBuilder, ResourceStore},

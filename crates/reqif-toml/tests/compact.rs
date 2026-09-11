@@ -1,7 +1,7 @@
 use reqif_core::{
     authoring::AuthoringValueKind,
     events::Value,
-    model::kinds::{ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as N},
+    model::kinds::{ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as N},
     source::LoadedSource,
     store::{ResourceBuilder, Store},
 };

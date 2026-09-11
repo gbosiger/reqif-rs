@@ -1,7 +1,7 @@
 //! Authoring names only. Property legality and shape come from the core model.
 
 use reqif_core::model::kinds::{
-    ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as N,
+    ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as N,
 };
 
 pub(crate) fn attribute(name: &str) -> Option<A> {
@@ -108,26 +108,44 @@ pub(crate) fn family(base: N, name: &str) -> Option<N> {
         .find_map(|&(group, spelling, class)| (group == base && spelling == name).then_some(class))
 }
 
-// Check discriminator classes and their effective containment slots in rustc,
-// without duplicating any attribute types, required fields, or cardinalities.
-const _: () = {
-    let mut index = 0;
-    while index < FAMILIES.len() {
-        let (base, _, class) = FAMILIES[index];
-        assert!(base.is_abstract());
-        assert!(!class.is_abstract() && class.is_a(base));
-        let (owner, role) = match base {
-            N::DatatypeDefinition => (N::Content, R::Datatypes),
-            N::SpecType => (N::Content, R::SpecTypes),
-            N::AttributeValue => (N::SpecElementWithAttributes, R::Values),
-            _ => panic!("unbound discriminator group"),
-        };
-        assert!(owner.contains(role, class));
-        index += 1;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discriminator_bases_are_abstract() {
+        for &(base, _, _) in FAMILIES {
+            assert!(base.is_abstract());
+        }
     }
-    let Some(attributes) = N::SpecType.association(R::SpecAttributes) else {
-        panic!("missing inferred definition containment");
-    };
-    assert!(attributes.association_type.is_composite());
-    assert!(N::AttributeDefinition.is_a(attributes.target));
-};
+
+    #[test]
+    fn discriminator_classes_are_concrete_subclasses() {
+        for &(base, _, class) in FAMILIES {
+            assert!(!class.is_abstract());
+            assert!(class.is_a(base));
+        }
+    }
+
+    #[test]
+    fn discriminator_classes_fit_their_containment_slots() {
+        for &(base, _, class) in FAMILIES {
+            let (owner, role) = match base {
+                N::DatatypeDefinition => (N::Content, R::Datatypes),
+                N::SpecType => (N::Content, R::SpecTypes),
+                N::AttributeValue => (N::SpecElementWithAttributes, R::Values),
+                _ => panic!("unbound discriminator group"),
+            };
+            assert!(owner.contains(role, class));
+        }
+    }
+
+    #[test]
+    fn inferred_definition_containment_is_composite() {
+        let attributes = N::SpecType
+            .association(R::SpecAttributes)
+            .expect("missing inferred definition containment");
+        assert!(attributes.association_type.is_composite());
+        assert!(N::AttributeDefinition.is_a(attributes.target));
+    }
+}

@@ -14,7 +14,7 @@ use reqif_core::{
     events::Value,
     model::{
         kinds::{
-            ReqIfAssociationRole as Role, ReqIfAttributeKind as AttributeKind,
+            ReqIfAssociationKind as Role, ReqIfAttributeKind as AttributeKind,
             ReqIfNodeKind as Kind,
         },
         schema::ReqIfPayloadKind as PayloadKind,

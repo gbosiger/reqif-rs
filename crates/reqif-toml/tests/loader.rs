@@ -1,7 +1,7 @@
 use reqif_core::{
     events::{Event, EventSink, NodeClass, Value},
     loader::ResourceLoader,
-    model::kinds::{ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as N},
+    model::kinds::{ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as N},
     source::LoadedSource,
     store::{Diagnostic, ResourceBuilder, ResourceStore, Store},
 };

@@ -1,6 +1,6 @@
 use reqif_core::{
     loader::{LoadRequest, load_resources},
-    model::kinds::{ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as N},
+    model::kinds::{ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as N},
     source::LoadedSource,
     store::{Diagnostic, Node, Store},
 };

@@ -12,7 +12,7 @@ use reqif_core::{
     events::{Event, EventSink, NodeClass, Value},
     loader::ResourceLoader,
     model::kinds::{
-        ReqIfAssociationRole as R, ReqIfAttributeKind as A, ReqIfNodeKind as N, ReqIfValueKind as V,
+        ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as N, ReqIfValueKind as V,
     },
     model::schema::ReqIfPayloadKind as P,
     source::LoadedSource,
