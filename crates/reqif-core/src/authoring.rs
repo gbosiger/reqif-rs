@@ -242,12 +242,12 @@ fn select(
 pub fn declaration_kind(
     source: &LoadedSource,
     declaration: &Declaration,
-) -> Result<NodeKind, Diagnostic> {
+) -> Result<NodeClass, Diagnostic> {
     family(source, declaration)
 }
 
-fn family(source: &LoadedSource, declaration: &Declaration) -> Result<NodeKind, Diagnostic> {
-    Ok(match declaration.family.as_str() {
+fn family(source: &LoadedSource, declaration: &Declaration) -> Result<NodeClass, Diagnostic> {
+    let kind = match declaration.family.as_str() {
         "datatype" => {
             let fields = table(source, &declaration.value)?;
             let value = required(source, &declaration.value, &fields, "kind")?;
@@ -284,7 +284,14 @@ fn family(source: &LoadedSource, declaration: &Declaration) -> Result<NodeKind, 
                 format!("unsupported authoring family {other:?}"),
             ));
         }
-    })
+    };
+    if kind == NodeKind::AttributeDefinition {
+        Ok(NodeClass::AttributeDefinition)
+    } else {
+        Ok(NodeClass::Concrete(
+            ReqIfNonAbstractNodeKind::new(kind).expect("authoring family must be concrete"),
+        ))
+    }
 }
 
 struct Resolver {
@@ -372,7 +379,7 @@ impl Resolver {
         }
     }
 
-    fn definition_kind(&self, id: &str) -> Result<NodeKind, Diagnostic> {
+    fn definition_kind(&self, id: &str) -> Result<ReqIfNonAbstractNodeKind, Diagnostic> {
         let (r, declaration) = &self.declarations[self.indices[id]];
         let source = &self.sources[*r];
         let fields = table(source, &declaration.value)?;
@@ -380,9 +387,7 @@ impl Resolver {
         let name = text(source, dt)?;
         self.ids
             .get(name)
-            .and_then(|(k, _)| {
-                select(NodeKind::AttributeDefinition, AssociationKind::Type, *k).map(Into::into)
-            })
+            .and_then(|(k, _)| select(NodeKind::AttributeDefinition, AssociationKind::Type, *k))
             .ok_or_else(|| error(source, dt, format!("missing or wrong datatype {name:?}")))
     }
 
@@ -397,7 +402,7 @@ impl Resolver {
         let kind = select(
             NodeKind::AttributeValue,
             AssociationKind::Definition,
-            def_kind,
+            def_kind.kind(),
         )
         .ok_or_else(|| error(&self.sources[r], value, "unsupported value family"))?;
         self.emit(
@@ -844,18 +849,20 @@ impl Resolver {
         let fields = table(source, at)?;
         let id_value = required(source, at, &fields, "id")?;
         let id = text(source, id_value)?;
-        let mut kind = family(source, declaration)?;
-        if kind == NodeKind::AttributeDefinition {
-            kind = self.definition_kind(id)?;
+        let mut class = family(source, declaration)?;
+        if class == NodeClass::AttributeDefinition {
+            class = NodeClass::Concrete(self.definition_kind(id)?);
         }
+        let NodeClass::Concrete(concrete_kind) = class else {
+            unreachable!("attribute definitions are resolved before lowering")
+        };
+        let kind = concrete_kind.kind();
         self.emit(
             builder,
             r,
             at,
             Event::BeginNode {
-                class: NodeClass::Concrete(
-                    ReqIfNonAbstractNodeKind::new(kind).expect("concrete kind"),
-                ),
+                class,
                 role: Some(role),
             },
         )?;
@@ -1302,7 +1309,7 @@ fn generated_declaration(
         diagnostic.related.push(first.clone());
         return Err(diagnostic);
     }
-    let kind = family(&resolver.sources[resource], &declaration)?;
+    let kind = family(&resolver.sources[resource], &declaration)?.schema_kind();
     resolver.ids.insert(
         id.into(),
         (
@@ -1790,7 +1797,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         let fields = table(source, &declaration.value)?;
         let value = required(source, &declaration.value, &fields, "id")?;
         let id = text(source, value)?;
-        let kind = family(source, declaration)?;
+        let kind = family(source, declaration)?.schema_kind();
         if let Some((_, first)) = resolver.ids.get(id) {
             let mut e = error(source, value, format!("duplicate identifier {id:?}"));
             e.related.push(first.clone());
@@ -1839,7 +1846,10 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
     let mut owners = BTreeMap::new();
     for (r, declaration) in &resolver.declarations {
         let source = &resolver.sources[*r];
-        if !family(source, declaration)?.is_a(NodeKind::SpecType) {
+        if !family(source, declaration)?
+            .schema_kind()
+            .is_a(NodeKind::SpecType)
+        {
             continue;
         }
         let fields = table(source, &declaration.value)?;
@@ -2069,7 +2079,10 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                     format!("unknown annotation attribute key {key:?}"),
                 )
             })?;
-            if resolver.definition_kind(definition)? != NodeKind::AttributeDefinitionString {
+            if resolver.definition_kind(definition)?
+                != ReqIfNonAbstractNodeKind::new(NodeKind::AttributeDefinitionString)
+                    .expect("concrete kind")
+            {
                 return Err(error(
                     source,
                     value,
@@ -2609,7 +2622,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             if *dr != r || declaration.family == "attribute-definition" {
                 continue;
             }
-            let kind = family(&resolver.sources[r], declaration)?;
+            let kind = family(&resolver.sources[r], declaration)?.schema_kind();
             let role = NodeKind::Content
                 .associations()
                 .find(|a| a.association_type.is_composite() && kind.is_a(a.target))
