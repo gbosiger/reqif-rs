@@ -286,7 +286,7 @@ fn family(source: &LoadedSource, declaration: &Declaration) -> Result<NodeClass,
         }
     };
     if kind == NodeKind::AttributeDefinition {
-        Ok(NodeClass::AttributeDefinition)
+        Ok(NodeClass::UnresolvedAttributeDefinition)
     } else {
         Ok(NodeClass::Concrete(
             ReqIfNonAbstractNodeKind::new(kind).expect("authoring family must be concrete"),
@@ -387,7 +387,7 @@ impl Resolver {
         let name = text(source, dt)?;
         self.ids
             .get(name)
-            .and_then(|(k, _)| select(NodeKind::AttributeDefinition, AssociationKind::Type, *k))
+            .and_then(|(k, _)| crate::model::attribute_definition_kind(*k))
             .ok_or_else(|| error(source, dt, format!("missing or wrong datatype {name:?}")))
     }
 
@@ -850,7 +850,7 @@ impl Resolver {
         let id_value = required(source, at, &fields, "id")?;
         let id = text(source, id_value)?;
         let mut class = family(source, declaration)?;
-        if class == NodeClass::AttributeDefinition {
+        if class == NodeClass::UnresolvedAttributeDefinition {
             class = NodeClass::Concrete(self.definition_kind(id)?);
         }
         let NodeClass::Concrete(concrete_kind) = class else {

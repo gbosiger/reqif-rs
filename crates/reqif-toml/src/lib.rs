@@ -392,14 +392,15 @@ impl Frontend<'_> {
             return Ok(());
         }
 
-        // Inferred definitions cannot select a default's concrete class until
+        // Unresolved definitions cannot select a default's concrete class until
         // join. A discriminator on the contained value supplies that class.
-        let target =
-            if owner == NodeClass::AttributeDefinition && association.role == R::DefaultValue {
-                N::AttributeValue
-            } else {
-                association.target
-            };
+        let target = if owner == NodeClass::UnresolvedAttributeDefinition
+            && association.role == R::DefaultValue
+        {
+            N::AttributeValue
+        } else {
+            association.target
+        };
         if target.is_abstract() && target != N::AttributeDefinition {
             let group = item
                 .as_table_like()
@@ -428,7 +429,7 @@ impl Frontend<'_> {
             Ok(())
         } else {
             let class = if target == N::AttributeDefinition {
-                NodeClass::AttributeDefinition
+                NodeClass::UnresolvedAttributeDefinition
             } else {
                 NodeClass::Concrete(target.try_into().map_err(|_| {
                     self.error(span.clone(), format!("abstract child kind {target:?}"))

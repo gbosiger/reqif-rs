@@ -11,26 +11,26 @@ use crate::{
     store::Diagnostic,
 };
 
-/// Inferred definitions are builder state only. Their concrete class is selected
+/// Unresolved definitions are builder state only. Their concrete class is selected
 /// from the referenced datatype at join, never exposed in a validated document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeClass {
     Concrete(ReqIfNonAbstractNodeKind),
-    AttributeDefinition,
+    UnresolvedAttributeDefinition,
 }
 
 impl NodeClass {
     pub(crate) fn schema_kind(self) -> ReqIfNodeKind {
         match self {
             Self::Concrete(kind) => kind.kind(),
-            Self::AttributeDefinition => ReqIfNodeKind::AttributeDefinition,
+            Self::UnresolvedAttributeDefinition => ReqIfNodeKind::AttributeDefinition,
         }
     }
 
     pub fn attribute(self, kind: ReqIfAttributeKind) -> Option<ReqIfAttributeSpec> {
         match self {
             Self::Concrete(class) => class.attribute(kind),
-            Self::AttributeDefinition => ReqIfNodeKind::concrete()
+            Self::UnresolvedAttributeDefinition => ReqIfNodeKind::concrete()
                 .filter(|class| class.is_a(ReqIfNodeKind::AttributeDefinition))
                 .find_map(|class| class.attribute(kind)),
         }
@@ -41,7 +41,7 @@ impl NodeClass {
     pub fn association(self, role: ReqIfAssociationKind) -> Option<ReqIfAssociationSpec> {
         match self {
             Self::Concrete(class) => class.association(role),
-            Self::AttributeDefinition => ReqIfNodeKind::concrete()
+            Self::UnresolvedAttributeDefinition => ReqIfNodeKind::concrete()
                 .filter(|class| class.is_a(ReqIfNodeKind::AttributeDefinition))
                 .find_map(|class| class.association(role)),
         }

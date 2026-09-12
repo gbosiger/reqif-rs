@@ -567,10 +567,10 @@ impl ResourceBuilder {
             }
             Event::EndNode => {
                 if id != NodeId(0) {
-                    // Inferred classes still require their inherited shape now;
+                    // Unresolved classes still require their inherited shape now;
                     // family-specific requirements remain deferred until join.
                     let mut errors = validate_shape(node, node.class.schema_kind());
-                    if node.class == NodeClass::AttributeDefinition
+                    if node.class == NodeClass::UnresolvedAttributeDefinition
                         && !node
                             .references
                             .iter()
@@ -578,7 +578,7 @@ impl ResourceBuilder {
                     {
                         errors.push(diagnostic(
                             &node.location,
-                            "inferred AttributeDefinition requires role Type",
+                            "unresolved AttributeDefinition requires role Type",
                         ));
                     }
                     if let Some(first) = errors.first() {
@@ -624,7 +624,7 @@ impl EventSink for ResourceBuilder {
 fn candidates(class: NodeClass) -> impl Iterator<Item = ReqIfNonAbstractNodeKind> {
     NodeKind::concrete().filter(move |kind| match class {
         NodeClass::Concrete(expected) => kind.kind() == expected.kind(),
-        NodeClass::AttributeDefinition => kind.is_a(NodeKind::AttributeDefinition),
+        NodeClass::UnresolvedAttributeDefinition => kind.is_a(NodeKind::AttributeDefinition),
     })
 }
 
@@ -838,7 +838,7 @@ impl Store {
         // Resolve every definition class before checking references to definitions.
         // The schema's Type association is the only datatype-to-definition map.
         for index in 2..arena.len() {
-            if arena[index].class != NodeClass::AttributeDefinition {
+            if arena[index].class != NodeClass::UnresolvedAttributeDefinition {
                 continue;
             }
             let node = &arena[index];
@@ -849,7 +849,7 @@ impl Store {
             else {
                 errors.push(diagnostic(
                     &node.location,
-                    "inferred AttributeDefinition requires role Type",
+                    "unresolved AttributeDefinition requires role Type",
                 ));
                 continue;
             };
@@ -864,10 +864,7 @@ impl Store {
                 continue;
             };
             let target = &arena[target.0];
-            let selected = candidates(NodeClass::AttributeDefinition).find(|kind| {
-                kind.association(AssociationKind::Type)
-                    .is_some_and(|spec| target.class.schema_kind().is_a(spec.target))
-            });
+            let selected = crate::model::attribute_definition_kind(target.class.schema_kind());
             if let Some(kind) = selected {
                 arena[index].class = NodeClass::Concrete(kind);
             } else {
@@ -980,7 +977,8 @@ impl Store {
                         arena[index].references[ref_index].resolved = Some(target);
                     }
                     // Its failed inference already supplies the primary diagnostic.
-                    Some(target) if arena[target.0].class == NodeClass::AttributeDefinition => {}
+                    Some(target)
+                        if arena[target.0].class == NodeClass::UnresolvedAttributeDefinition => {}
                     Some(target) => errors.push(related(
                         &reference.location,
                         &arena[target.0].location,
@@ -1625,7 +1623,7 @@ mod tests {
         emit(
             &mut b,
             Event::BeginNode {
-                class: NodeClass::AttributeDefinition,
+                class: NodeClass::UnresolvedAttributeDefinition,
                 role: Some(AssociationKind::SpecAttributes),
             },
         );
@@ -2169,7 +2167,7 @@ mod tests {
             emit(
                 &mut b,
                 Event::BeginNode {
-                    class: NodeClass::AttributeDefinition,
+                    class: NodeClass::UnresolvedAttributeDefinition,
                     role: Some(AssociationKind::SpecAttributes),
                 },
             );

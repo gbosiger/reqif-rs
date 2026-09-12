@@ -251,7 +251,7 @@ fn recording_preserves_model_operations_and_byte_spans() {
     }
     let (owner, _) = recording.find("TYPE");
     let (_, definition) = recording.find("ATTR");
-    assert_eq!(definition.class, NodeClass::AttributeDefinition);
+    assert_eq!(definition.class, NodeClass::UnresolvedAttributeDefinition);
     assert_eq!(definition.parent, Some(owner));
     assert_eq!(definition.role, Some(R::SpecAttributes));
     assert_eq!(definition.references[0].0, R::Type);

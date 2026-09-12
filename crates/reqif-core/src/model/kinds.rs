@@ -84,6 +84,20 @@ impl ReqIfNonAbstractNodeKind {
     }
 }
 
+/// Select the concrete attribute-definition class for a datatype class.
+///
+/// This is the shared model rule used by syntax adapters and the batch join;
+/// the datatype reference, not the authored value's literal shape, selects the
+/// definition family.
+pub fn attribute_definition_kind(datatype: ReqIfNodeKind) -> Option<ReqIfNonAbstractNodeKind> {
+    ReqIfNodeKind::concrete().find(|kind| {
+        kind.is_a(ReqIfNodeKind::AttributeDefinition)
+            && kind
+                .association(ReqIfAssociationKind::Type)
+                .is_some_and(|spec| datatype.is_a(spec.target))
+    })
+}
+
 impl TryFrom<ReqIfNodeKind> for ReqIfNonAbstractNodeKind {
     type Error = ReqIfNodeKind;
 
@@ -357,6 +371,10 @@ mod tests {
                 N::AttributeValueXhtml,
             ),
         ] {
+            assert_eq!(
+                attribute_definition_kind(datatype),
+                Some(definition.try_into().unwrap())
+            );
             assert!(definition.accepts(R::Type, datatype.try_into().unwrap()));
             assert!(definition.contains(R::DefaultValue, value.try_into().unwrap()));
             assert!(value.accepts(R::Definition, definition.try_into().unwrap()));
