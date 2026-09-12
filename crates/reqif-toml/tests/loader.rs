@@ -163,7 +163,7 @@ object = "REQ"
         recording
             .nodes
             .iter()
-            .filter(|n| n.class == NodeClass::Concrete(N::AlternativeId))
+            .filter(|n| n.class == NodeClass::Concrete(N::AlternativeId.try_into().unwrap()))
             .count(),
         1
     );
@@ -173,7 +173,7 @@ object = "REQ"
         offset_recording
             .nodes
             .iter()
-            .filter(|n| n.class == NodeClass::Concrete(N::AlternativeId))
+            .filter(|n| n.class == NodeClass::Concrete(N::AlternativeId.try_into().unwrap()))
             .count(),
         1
     );
@@ -186,7 +186,7 @@ object = "REQ"
         else {
             continue;
         };
-        if recorded.class == NodeClass::Concrete(N::AlternativeId) {
+        if recorded.class == NodeClass::Concrete(N::AlternativeId.try_into().unwrap()) {
             continue;
         }
         let node = store
@@ -224,7 +224,10 @@ fn recording_preserves_model_operations_and_byte_spans() {
     let mut recording = OwnedRecording::default();
     emit(&source("spans.toml", &text), &mut recording).unwrap();
     assert!(recording.stack.is_empty());
-    assert_eq!(recording.nodes[0].class, NodeClass::Concrete(N::Root));
+    assert_eq!(
+        recording.nodes[0].class,
+        NodeClass::Concrete(N::Root.try_into().unwrap())
+    );
     assert_eq!(recording.nodes[0].role, None);
     for (identifier, needle) in [
         ("DOC", "[reqif.header]"),
@@ -257,7 +260,7 @@ fn recording_preserves_model_operations_and_byte_spans() {
     let value = recording
         .nodes
         .iter()
-        .find(|node| node.class == NodeClass::Concrete(N::AttributeValueString))
+        .find(|node| node.class == NodeClass::Concrete(N::AttributeValueString.try_into().unwrap()))
         .unwrap();
     assert_eq!(value.parent, Some(recording.find("REQ").0));
     assert_eq!(value.references[0].0, R::Definition);
@@ -277,7 +280,7 @@ fn header_only_empty_and_repeated_sessions_are_balanced() {
         recording
             .nodes
             .iter()
-            .filter(|node| node.class == NodeClass::Concrete(N::Content))
+            .filter(|node| node.class == NodeClass::Concrete(N::Content.try_into().unwrap()))
             .count(),
         3
     );
@@ -404,20 +407,24 @@ object = 'OTHER'
     let real = recording
         .nodes
         .iter()
-        .find(|node| node.class == NodeClass::Concrete(N::DatatypeDefinitionReal))
+        .find(|node| {
+            node.class == NodeClass::Concrete(N::DatatypeDefinitionReal.try_into().unwrap())
+        })
         .unwrap();
     assert_eq!(real.attributes[0].1, Value::Float(0.0));
     assert_eq!(real.attributes[2].1, Value::Integer(2));
     let date = recording
         .nodes
         .iter()
-        .find(|node| node.class == NodeClass::Concrete(N::AttributeValueDate))
+        .find(|node| node.class == NodeClass::Concrete(N::AttributeValueDate.try_into().unwrap()))
         .unwrap();
     assert!(matches!(date.attributes[0].1, Value::DateTime(_)));
     let enumeration = recording
         .nodes
         .iter()
-        .find(|node| node.class == NodeClass::Concrete(N::AttributeValueEnumeration))
+        .find(|node| {
+            node.class == NodeClass::Concrete(N::AttributeValueEnumeration.try_into().unwrap())
+        })
         .unwrap();
     assert_eq!(
         enumeration
@@ -431,7 +438,7 @@ object = 'OTHER'
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, node)| node.class == NodeClass::Concrete(N::SpecHierarchy))
+        .filter(|(_, node)| node.class == NodeClass::Concrete(N::SpecHierarchy.try_into().unwrap()))
         .collect();
     assert_eq!(hierarchy[1].1.parent, Some(hierarchy[0].0));
     let boolean = "[[reqif.content.datatypes.boolean]]\nidentifier = 'BOOL'\nlast_change = '2026-07-31T12:00:00Z'\n";

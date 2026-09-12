@@ -14,10 +14,11 @@ use reqif_core::{
     model::kinds::{
         ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as N, ReqIfValueKind as V,
     },
-    model::schema::ReqIfPayloadKind as P,
+    model::kinds::{ReqIfNonAbstractNodeKind, ReqIfPayloadKind as P},
     source::LoadedSource,
     store::{Diagnostic, NodeId, ResourceBuilder, ResourceStore, Store},
 };
+
 use std::{
     io::{self, Write},
     ops::Range,
@@ -439,9 +440,15 @@ impl Frontend<'_> {
     ) -> Result<(), Diagnostic> {
         self.check(node, name(kind).expect("bound kind"))?;
         self.no_text(node)?;
+        let concrete_kind = kind.try_into().map_err(|_| {
+            self.error(
+                node.range(),
+                "XML node names cannot identify abstract kinds",
+            )
+        })?;
         sink.emit(
             Event::BeginNode {
-                class: NodeClass::Concrete(kind),
+                class: NodeClass::Concrete(concrete_kind),
                 role,
             },
             node.range(),
@@ -517,7 +524,9 @@ impl Frontend<'_> {
                     .map_err(|e| self.error(item.range(), e))?;
                 sink.emit(
                     Event::BeginNode {
-                        class: NodeClass::Concrete(N::XhtmlContent),
+                        class: NodeClass::Concrete(
+                            ReqIfNonAbstractNodeKind::new(N::XhtmlContent).expect("concrete kind"),
+                        ),
                         role: Some(role),
                     },
                     child.range(),

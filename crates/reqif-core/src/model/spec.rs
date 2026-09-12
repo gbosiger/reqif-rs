@@ -3,9 +3,12 @@
 //! Containment is authoritative, so inverse owner links are omitted.
 
 use super::kinds::{ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfValueKind as V};
-use super::schema::{
-    NodeSpec, ReqIfAssociationSpec, ReqIfAssociationType as AT, ReqIfAttributeSpec,
-    ReqIfCardinality as C, ReqIfNonAbstractNodeKind, ReqIfPayloadKind as P,
+use super::{
+    kinds::{ReqIfNonAbstractNodeKind, ReqIfPayloadKind as P},
+    schema::{
+        NodeSpec, ReqIfAssociationSpec, ReqIfAssociationType as AT, ReqIfAttributeSpec,
+        ReqIfCardinality as C,
+    },
 };
 
 // Generate the kind enumeration and lookup from one declaration.

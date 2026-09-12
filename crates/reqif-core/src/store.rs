@@ -7,11 +7,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use crate::{
     events::{Event, EventSink, NodeClass, Value},
     model::{
-        kinds::{
-            ReqIfAssociationKind as Role, ReqIfAttributeKind as AttributeKind,
-            ReqIfNodeKind as Kind,
-        },
-        schema::{ReqIfCardinality, ReqIfNonAbstractNodeKind, ReqIfPayloadKind as PayloadKind},
+        ReqIfAssociationKind as AssociationKind, ReqIfAttributeKind as AttributeKind,
+        ReqIfCardinality, ReqIfNodeKind as NodeKind, ReqIfNonAbstractNodeKind,
+        ReqIfPayloadKind as PayloadKind,
     },
     source::LoadedSource,
 };
@@ -74,13 +72,13 @@ pub struct Attribute {
 
 #[derive(Debug)]
 pub struct Child {
-    pub role: Role,
+    pub role: AssociationKind,
     pub node: NodeId,
 }
 
 #[derive(Debug)]
 pub struct Reference {
-    pub role: Role,
+    pub role: AssociationKind,
     pub identifier: String,
     pub location: Location,
     pub resolved: Option<NodeId>,
@@ -96,7 +94,7 @@ pub struct Payload {
 /// Arena records are immutable through the public API. Resource records carry
 /// builder classes; the default (validated) record can only carry concrete kinds.
 #[derive(Debug)]
-pub struct Node<C = Kind> {
+pub struct Node<C = NodeKind> {
     class: C,
     location: Location,
     attributes: Vec<Attribute>,
@@ -131,7 +129,7 @@ impl<C> Node<C> {
     pub fn parent(&self) -> Option<NodeId> {
         self.parent
     }
-    pub fn reference(&self, role: Role) -> Option<NodeId> {
+    pub fn reference(&self, role: AssociationKind) -> Option<NodeId> {
         self.references
             .iter()
             .filter(|r| r.role == role)
@@ -143,7 +141,7 @@ impl<C> Node<C> {
 }
 
 impl Node {
-    pub fn kind(&self) -> Kind {
+    pub fn kind(&self) -> NodeKind {
         self.class
     }
 }
@@ -198,10 +196,10 @@ impl ResourceStore {
         }
     }
 
-    pub(crate) fn declarations(&self) -> impl Iterator<Item = (&str, Kind, &Location)> {
+    pub(crate) fn declarations(&self) -> impl Iterator<Item = (&str, NodeKind, &Location)> {
         self.arena.iter().filter_map(|node| {
-            let kind = node.class.base();
-            if kind != Kind::Header && !kind.is_a(Kind::Identifiable) {
+            let kind = node.class.schema_kind();
+            if kind != NodeKind::Header && !kind.is_a(NodeKind::Identifiable) {
                 return None;
             }
             let attr = node
@@ -213,9 +211,12 @@ impl ResourceStore {
     }
 
     pub(crate) fn has_header(&self) -> bool {
-        self.arena
-            .iter()
-            .any(|n| n.class == NodeClass::Concrete(Kind::Header))
+        self.arena.iter().any(|n| {
+            n.class
+                == NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::Header).expect("concrete kind"),
+                )
+        })
     }
 
     pub(crate) fn discard(&mut self) {
@@ -228,7 +229,7 @@ impl ResourceStore {
 
     fn declaration(&self, identifier: &str) -> Option<&Node<NodeClass>> {
         self.arena.iter().find(|node| {
-            node.class.base().is_a(Kind::Identifiable)
+            node.class.schema_kind().is_a(NodeKind::Identifiable)
                 && node.string(AttributeKind::Identifier) == Some(identifier)
         })
     }
@@ -249,9 +250,15 @@ impl ResourceStore {
                         .map_err(|message| diagnostic(&payload.location, message))?;
                 }
             }
-            if let Some(definition) = node.references.iter().find(|r| r.role == Role::Definition)
+            if let Some(definition) = node
+                .references
+                .iter()
+                .find(|r| r.role == AssociationKind::Definition)
                 && let Some(definition) = find(&definition.identifier)
-                && let Some(datatype) = definition.references.iter().find(|r| r.role == Role::Type)
+                && let Some(datatype) = definition
+                    .references
+                    .iter()
+                    .find(|r| r.role == AssociationKind::Type)
                 && let Some(datatype) = find(&datatype.identifier)
             {
                 validate_value(node, datatype, &mut errors);
@@ -283,7 +290,7 @@ impl ResourceStore {
                 self.arena[index].children.extend(
                     node.children
                         .into_iter()
-                        .filter(|c| index != 0 || c.role != Role::Content),
+                        .filter(|c| index != 0 || c.role != AssociationKind::Content),
                 );
             } else {
                 self.arena.push(node);
@@ -293,15 +300,21 @@ impl ResourceStore {
 }
 
 fn shells(location: Location) -> Vec<Node<NodeClass>> {
-    let mut root = Node::new(NodeClass::Concrete(Kind::Root), location.clone(), None);
+    let mut root = Node::new(
+        NodeClass::Concrete(ReqIfNonAbstractNodeKind::new(NodeKind::Root).expect("concrete kind")),
+        location.clone(),
+        None,
+    );
     root.children.push(Child {
-        role: Role::Content,
+        role: AssociationKind::Content,
         node: NodeId(1),
     });
     vec![
         root,
         Node::new(
-            NodeClass::Concrete(Kind::Content),
+            NodeClass::Concrete(
+                ReqIfNonAbstractNodeKind::new(NodeKind::Content).expect("concrete kind"),
+            ),
             location,
             Some(NodeId(0)),
         ),
@@ -376,16 +389,15 @@ impl ResourceBuilder {
     fn apply(&mut self, event: Event<'_>, location: Location) -> Result<(), Diagnostic> {
         let arena = &mut self.resource.arena;
         if let Event::BeginNode { class, role } = event {
-            if matches!(class, NodeClass::Concrete(kind) if kind.is_abstract()) {
-                return Err(diagnostic(
-                    &location,
-                    "cannot instantiate an abstract schema class",
-                ));
-            }
             let parent = self.stack.last().copied();
             let id = match parent {
                 None => {
-                    if class != NodeClass::Concrete(Kind::Root) || role.is_some() {
+                    if class
+                        != NodeClass::Concrete(
+                            ReqIfNonAbstractNodeKind::new(NodeKind::Root).expect("concrete kind"),
+                        )
+                        || role.is_some()
+                    {
                         return Err(diagnostic(
                             &location,
                             "an event session must begin with Root and no role",
@@ -415,7 +427,12 @@ impl ResourceBuilder {
                             ),
                         ));
                     }
-                    if class == NodeClass::Concrete(Kind::Content) {
+                    if class
+                        == NodeClass::Concrete(
+                            ReqIfNonAbstractNodeKind::new(NodeKind::Content)
+                                .expect("concrete kind"),
+                        )
+                    {
                         NodeId(1)
                     } else {
                         // Root shell cardinalities are document-wide, not fragment-wide.
@@ -533,7 +550,7 @@ impl ResourceBuilder {
                 });
             }
             Event::Payload { kind, content } => {
-                if kind == PayloadKind::None || node.class.base().payload() != kind {
+                if kind == PayloadKind::None || node.class.schema_kind().payload() != kind {
                     return Err(diagnostic(
                         &location,
                         format!("wrong payload kind {kind:?} on {:?}", node.class),
@@ -552,9 +569,12 @@ impl ResourceBuilder {
                 if id != NodeId(0) {
                     // Inferred classes still require their inherited shape now;
                     // family-specific requirements remain deferred until join.
-                    let mut errors = validate_shape(node, node.class.base());
+                    let mut errors = validate_shape(node, node.class.schema_kind());
                     if node.class == NodeClass::AttributeDefinition
-                        && !node.references.iter().any(|r| r.role == Role::Type)
+                        && !node
+                            .references
+                            .iter()
+                            .any(|r| r.role == AssociationKind::Type)
                     {
                         errors.push(diagnostic(
                             &node.location,
@@ -602,13 +622,13 @@ impl EventSink for ResourceBuilder {
 }
 
 fn candidates(class: NodeClass) -> impl Iterator<Item = ReqIfNonAbstractNodeKind> {
-    Kind::concrete().filter(move |kind| match class {
-        NodeClass::Concrete(expected) => kind.kind() == expected,
-        NodeClass::AttributeDefinition => kind.is_a(Kind::AttributeDefinition),
+    NodeKind::concrete().filter(move |kind| match class {
+        NodeClass::Concrete(expected) => kind.kind() == expected.kind(),
+        NodeClass::AttributeDefinition => kind.is_a(NodeKind::AttributeDefinition),
     })
 }
 
-fn accepts_child(owner: NodeClass, role: Role, child: NodeClass) -> bool {
+fn accepts_child(owner: NodeClass, role: AssociationKind, child: NodeClass) -> bool {
     candidates(owner).any(|owner| candidates(child).any(|child| owner.kind().contains(role, child)))
 }
 
@@ -632,7 +652,7 @@ fn check_single(
 
 /// Shape validation uses inherited schema properties, including deferred classes
 /// after inference. Target compatibility is checked separately against the arena.
-fn validate_shape(node: &Node<NodeClass>, kind: Kind) -> Vec<Diagnostic> {
+fn validate_shape(node: &Node<NodeClass>, kind: NodeKind) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     for attr in &node.attributes {
         match node.class.attribute(attr.kind) {
@@ -691,7 +711,7 @@ fn validate_shape(node: &Node<NodeClass>, kind: Kind) -> Vec<Diagnostic> {
             ));
         }
     }
-    if kind == Kind::XhtmlContent && node.payloads.len() != 1 {
+    if kind == NodeKind::XhtmlContent && node.payloads.len() != 1 {
         errors.push(diagnostic(
             &node.location,
             "XhtmlContent requires exactly one XHTML payload",
@@ -758,7 +778,7 @@ impl Store {
                     shell.children.extend(
                         node.children
                             .into_iter()
-                            .filter(|c| index != 0 || c.role != Role::Content),
+                            .filter(|c| index != 0 || c.role != AssociationKind::Content),
                     );
                 } else {
                     arena.push(node);
@@ -779,7 +799,9 @@ impl Store {
         }
         let mut identifiers: BTreeMap<String, NodeId> = BTreeMap::new();
         for (index, node) in arena.iter().enumerate() {
-            if node.class.base() != Kind::Header && !node.class.base().is_a(Kind::Identifiable) {
+            if node.class.schema_kind() != NodeKind::Header
+                && !node.class.schema_kind().is_a(NodeKind::Identifiable)
+            {
                 continue;
             }
             if let Some(attr) = node
@@ -820,7 +842,11 @@ impl Store {
                 continue;
             }
             let node = &arena[index];
-            let Some(reference) = node.references.iter().find(|r| r.role == Role::Type) else {
+            let Some(reference) = node
+                .references
+                .iter()
+                .find(|r| r.role == AssociationKind::Type)
+            else {
                 errors.push(diagnostic(
                     &node.location,
                     "inferred AttributeDefinition requires role Type",
@@ -839,11 +865,11 @@ impl Store {
             };
             let target = &arena[target.0];
             let selected = candidates(NodeClass::AttributeDefinition).find(|kind| {
-                kind.association(Role::Type)
-                    .is_some_and(|spec| target.class.base().is_a(spec.target))
+                kind.association(AssociationKind::Type)
+                    .is_some_and(|spec| target.class.schema_kind().is_a(spec.target))
             });
             if let Some(kind) = selected {
-                arena[index].class = NodeClass::Concrete(kind.into());
+                arena[index].class = NodeClass::Concrete(kind);
             } else {
                 errors.push(related(&reference.location, &target.location, format!("reference {:?} has wrong kind: expected datatype for AttributeDefinition, found {:?}", reference.identifier, target.class)));
             }
@@ -852,7 +878,7 @@ impl Store {
         let headers: Vec<_> = arena[0]
             .children
             .iter()
-            .filter(|c| c.role == Role::Header)
+            .filter(|c| c.role == AssociationKind::Header)
             .map(|c| c.node)
             .collect();
         if headers.is_empty() {
@@ -876,10 +902,10 @@ impl Store {
                 continue;
             };
             // Root counts are checked above; its content shell is canonical by construction.
-            if kind != Kind::Root {
-                errors.extend(validate_shape(node, kind));
+            if kind.kind() != NodeKind::Root {
+                errors.extend(validate_shape(node, kind.kind()));
             }
-            if !supported(kind) {
+            if !supported(kind.kind()) {
                 errors.push(diagnostic(
                     &node.location,
                     format!("unsupported semantic family {kind:?}"),
@@ -962,7 +988,7 @@ impl Store {
                             "reference {:?} has wrong kind: expected {:?}, found {:?}",
                             reference.identifier,
                             spec.target,
-                            arena[target.0].class.base()
+                            arena[target.0].class.schema_kind()
                         ),
                     )),
                     None => errors.push(diagnostic(
@@ -977,18 +1003,23 @@ impl Store {
         }
 
         for node in &arena {
-            if node.class == NodeClass::Concrete(Kind::DatatypeDefinitionEnumeration) {
+            if node.class
+                == NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::DatatypeDefinitionEnumeration)
+                        .expect("concrete kind"),
+                )
+            {
                 let mut keys = BTreeMap::new();
                 for literal in node
                     .children
                     .iter()
-                    .filter(|child| child.role == Role::SpecifiedValues)
+                    .filter(|child| child.role == AssociationKind::SpecifiedValues)
                     .map(|child| &arena[child.node.0])
                 {
                     let Some(properties) = literal
                         .children
                         .iter()
-                        .find(|child| child.role == Role::Properties)
+                        .find(|child| child.role == AssociationKind::Properties)
                         .map(|child| &arena[child.node.0])
                     else {
                         continue;
@@ -1012,12 +1043,22 @@ impl Store {
                     }
                 }
             }
-            if node.class.base().is_a(Kind::SpecElementWithAttributes) {
+            if node
+                .class
+                .schema_kind()
+                .is_a(NodeKind::SpecElementWithAttributes)
+            {
                 let mut definitions: BTreeMap<&str, &Location> = BTreeMap::new();
-                for child in node.children.iter().filter(|c| c.role == Role::Values) {
+                for child in node
+                    .children
+                    .iter()
+                    .filter(|c| c.role == AssociationKind::Values)
+                {
                     let value = &arena[child.node.0];
-                    if let Some(reference) =
-                        value.references.iter().find(|r| r.role == Role::Definition)
+                    if let Some(reference) = value
+                        .references
+                        .iter()
+                        .find(|r| r.role == AssociationKind::Definition)
                     {
                         if let Some(first) = definitions.get(reference.identifier.as_str()) {
                             errors.push(related(
@@ -1031,8 +1072,8 @@ impl Store {
                         } else {
                             definitions.insert(&reference.identifier, &reference.location);
                         }
-                        if let Some(definition) = value.reference(Role::Definition)
-                            && let Some(owner) = node.reference(Role::Type)
+                        if let Some(definition) = value.reference(AssociationKind::Definition)
+                            && let Some(owner) = node.reference(AssociationKind::Type)
                             && arena[definition.0].parent != Some(owner)
                         {
                             errors.push(related(
@@ -1044,11 +1085,14 @@ impl Store {
                     }
                 }
             }
-            if node.class.base().is_a(Kind::AttributeValue)
-                && let Some(definition) = node.reference(Role::Definition)
+            if node.class.schema_kind().is_a(NodeKind::AttributeValue)
+                && let Some(definition) = node.reference(AssociationKind::Definition)
             {
                 if let Some(parent) = node.parent
-                    && arena[parent.0].class.base().is_a(Kind::AttributeDefinition)
+                    && arena[parent.0]
+                        .class
+                        .schema_kind()
+                        .is_a(NodeKind::AttributeDefinition)
                     && parent != definition
                 {
                     errors.push(related(
@@ -1057,8 +1101,13 @@ impl Store {
                         "default value must reference its owning definition",
                     ));
                 }
-                if let Some(datatype) = arena[definition.0].reference(Role::Type) {
-                    if node.class == NodeClass::Concrete(Kind::AttributeValueEnumeration) {
+                if let Some(datatype) = arena[definition.0].reference(AssociationKind::Type) {
+                    if node.class
+                        == NodeClass::Concrete(
+                            ReqIfNonAbstractNodeKind::new(NodeKind::AttributeValueEnumeration)
+                                .expect("concrete kind"),
+                        )
+                    {
                         validate_enumeration_value(
                             node,
                             &arena[definition.0],
@@ -1071,14 +1120,17 @@ impl Store {
                     }
                 }
             }
-            if node.class == NodeClass::Concrete(Kind::SpecHierarchy)
-                && let Some(object) = node.reference(Role::Object)
-                && let Some(owner) = arena[object.0].reference(Role::Type)
+            if node.class
+                == NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::SpecHierarchy).expect("concrete kind"),
+                )
+                && let Some(object) = node.reference(AssociationKind::Object)
+                && let Some(owner) = arena[object.0].reference(AssociationKind::Type)
             {
                 for reference in node
                     .references
                     .iter()
-                    .filter(|r| r.role == Role::EditableAttributes)
+                    .filter(|r| r.role == AssociationKind::EditableAttributes)
                 {
                     if let Some(definition) = reference.resolved
                         && arena[definition.0].parent != Some(owner)
@@ -1102,7 +1154,7 @@ impl Store {
                     unreachable!("unresolved classes were diagnosed")
                 };
                 Node {
-                    class,
+                    class: class.kind(),
                     location: node.location,
                     attributes: node.attributes,
                     children: node.children,
@@ -1140,51 +1192,51 @@ impl Store {
             .enumerate()
             .map(|(index, node)| (NodeId(index), node))
     }
-    pub fn of_kind(&self, kind: Kind) -> impl Iterator<Item = (NodeId, &Node)> {
+    pub fn of_kind(&self, kind: NodeKind) -> impl Iterator<Item = (NodeId, &Node)> {
         self.nodes().filter(move |(_, node)| node.kind() == kind)
     }
 }
 
 // Structural support does not imply complete semantic validation for a family.
-fn supported(kind: Kind) -> bool {
+fn supported(kind: NodeKind) -> bool {
     matches!(
         kind,
-        Kind::Root
-            | Kind::Content
-            | Kind::Header
-            | Kind::AlternativeId
-            | Kind::DatatypeDefinitionString
-            | Kind::DatatypeDefinitionXhtml
-            | Kind::AttributeDefinitionXhtml
-            | Kind::AttributeValueXhtml
-            | Kind::XhtmlContent
-            | Kind::SpecObjectType
-            | Kind::AttributeDefinitionString
-            | Kind::SpecObject
-            | Kind::AttributeValueString
-            | Kind::DatatypeDefinitionBoolean
-            | Kind::DatatypeDefinitionInteger
-            | Kind::DatatypeDefinitionReal
-            | Kind::DatatypeDefinitionDate
-            | Kind::DatatypeDefinitionEnumeration
-            | Kind::EnumValue
-            | Kind::EmbeddedValue
-            | Kind::AttributeDefinitionBoolean
-            | Kind::AttributeDefinitionInteger
-            | Kind::AttributeDefinitionReal
-            | Kind::AttributeDefinitionDate
-            | Kind::AttributeDefinitionEnumeration
-            | Kind::AttributeValueBoolean
-            | Kind::AttributeValueInteger
-            | Kind::AttributeValueReal
-            | Kind::AttributeValueDate
-            | Kind::AttributeValueEnumeration
-            | Kind::SpecificationType
-            | Kind::Specification
-            | Kind::SpecHierarchy
-            | Kind::SpecRelationType
-            | Kind::SpecRelation
-            | Kind::RelationGroupType
+        NodeKind::Root
+            | NodeKind::Content
+            | NodeKind::Header
+            | NodeKind::AlternativeId
+            | NodeKind::DatatypeDefinitionString
+            | NodeKind::DatatypeDefinitionXhtml
+            | NodeKind::AttributeDefinitionXhtml
+            | NodeKind::AttributeValueXhtml
+            | NodeKind::XhtmlContent
+            | NodeKind::SpecObjectType
+            | NodeKind::AttributeDefinitionString
+            | NodeKind::SpecObject
+            | NodeKind::AttributeValueString
+            | NodeKind::DatatypeDefinitionBoolean
+            | NodeKind::DatatypeDefinitionInteger
+            | NodeKind::DatatypeDefinitionReal
+            | NodeKind::DatatypeDefinitionDate
+            | NodeKind::DatatypeDefinitionEnumeration
+            | NodeKind::EnumValue
+            | NodeKind::EmbeddedValue
+            | NodeKind::AttributeDefinitionBoolean
+            | NodeKind::AttributeDefinitionInteger
+            | NodeKind::AttributeDefinitionReal
+            | NodeKind::AttributeDefinitionDate
+            | NodeKind::AttributeDefinitionEnumeration
+            | NodeKind::AttributeValueBoolean
+            | NodeKind::AttributeValueInteger
+            | NodeKind::AttributeValueReal
+            | NodeKind::AttributeValueDate
+            | NodeKind::AttributeValueEnumeration
+            | NodeKind::SpecificationType
+            | NodeKind::Specification
+            | NodeKind::SpecHierarchy
+            | NodeKind::SpecRelationType
+            | NodeKind::SpecRelation
+            | NodeKind::RelationGroupType
     )
 }
 
@@ -1417,7 +1469,7 @@ fn validate_enumeration_value(
     let selections: Vec<_> = node
         .references
         .iter()
-        .filter(|reference| reference.role == Role::Values)
+        .filter(|reference| reference.role == AssociationKind::Values)
         .collect();
     if definition.attribute(AttributeKind::MultiValued) == Some(&Value::Boolean(false))
         && selections.len() > 1
@@ -1484,11 +1536,13 @@ mod tests {
         builder.emit(event, 0..1).unwrap();
     }
 
-    fn begin(builder: &mut ResourceBuilder, kind: Kind, role: Option<Role>) {
+    fn begin(builder: &mut ResourceBuilder, kind: NodeKind, role: Option<AssociationKind>) {
         emit(
             builder,
             Event::BeginNode {
-                class: NodeClass::Concrete(kind),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(kind).expect("concrete kind"),
+                ),
                 role,
             },
         );
@@ -1506,7 +1560,7 @@ mod tests {
         attr(builder, kind, Value::String(value.into()));
     }
 
-    fn reference(builder: &mut ResourceBuilder, role: Role, identifier: &str) {
+    fn reference(builder: &mut ResourceBuilder, role: AssociationKind, identifier: &str) {
         emit(builder, Event::Reference { role, identifier });
     }
 
@@ -1518,7 +1572,7 @@ mod tests {
     fn builder(path: &str) -> ResourceBuilder {
         let mut builder =
             ResourceBuilder::new(LoadedSource::new(path.into(), "source text\n".into()));
-        begin(&mut builder, Kind::Root, None);
+        begin(&mut builder, NodeKind::Root, None);
         builder
     }
 
@@ -1528,7 +1582,7 @@ mod tests {
     }
 
     fn header(builder: &mut ResourceBuilder, identifier: &str, date: &str, version: &str) {
-        begin(builder, Kind::Header, Some(Role::Header));
+        begin(builder, NodeKind::Header, Some(AssociationKind::Header));
         string(builder, A::Identifier, identifier);
         attr(builder, A::CreationTime, Value::DateTime(date.into()));
         for (kind, value) in [
@@ -1545,11 +1599,11 @@ mod tests {
     fn document(max: i64) -> ResourceStore {
         let mut b = builder("document");
         header(&mut b, "DOC", DATE, "1.2");
-        begin(&mut b, Kind::Content, Some(Role::Content));
+        begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
         begin(
             &mut b,
-            Kind::DatatypeDefinitionString,
-            Some(Role::Datatypes),
+            NodeKind::DatatypeDefinitionString,
+            Some(AssociationKind::Datatypes),
         );
         metadata(&mut b, "DT");
         attr(&mut b, A::MaxLength, Value::Integer(max));
@@ -1560,15 +1614,19 @@ mod tests {
 
     fn types(datatype: &str, extra_attribute: bool) -> ResourceStore {
         let mut b = builder("types");
-        begin(&mut b, Kind::Content, Some(Role::Content));
-        begin(&mut b, Kind::SpecObjectType, Some(Role::SpecTypes));
+        begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
+        begin(
+            &mut b,
+            NodeKind::SpecObjectType,
+            Some(AssociationKind::SpecTypes),
+        );
         metadata(&mut b, "TYPE");
         string(&mut b, A::LongName, "Inherited name");
         emit(
             &mut b,
             Event::BeginNode {
                 class: NodeClass::AttributeDefinition,
-                role: Some(Role::SpecAttributes),
+                role: Some(AssociationKind::SpecAttributes),
             },
         );
         metadata(&mut b, "ATTR");
@@ -1576,10 +1634,14 @@ mod tests {
         if extra_attribute {
             attr(&mut b, A::MultiValued, Value::Boolean(false));
         }
-        reference(&mut b, Role::Type, datatype);
+        reference(&mut b, AssociationKind::Type, datatype);
         end(&mut b);
         end(&mut b);
-        begin(&mut b, Kind::SpecObjectType, Some(Role::SpecTypes));
+        begin(
+            &mut b,
+            NodeKind::SpecObjectType,
+            Some(AssociationKind::SpecTypes),
+        );
         metadata(&mut b, "OTHER");
         end(&mut b);
         end(&mut b);
@@ -1593,15 +1655,23 @@ mod tests {
         values: &[&str],
     ) -> ResourceStore {
         let mut b = builder("objects");
-        begin(&mut b, Kind::Content, Some(Role::Content));
-        begin(&mut b, Kind::SpecObject, Some(Role::SpecObjects));
+        begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
+        begin(
+            &mut b,
+            NodeKind::SpecObject,
+            Some(AssociationKind::SpecObjects),
+        );
         metadata(&mut b, identifier);
-        reference(&mut b, Role::Type, type_id);
+        reference(&mut b, AssociationKind::Type, type_id);
         for (index, value) in values.iter().enumerate() {
-            begin(&mut b, Kind::AttributeValueString, Some(Role::Values));
+            begin(
+                &mut b,
+                NodeKind::AttributeValueString,
+                Some(AssociationKind::Values),
+            );
             b.emit(
                 Event::Reference {
-                    role: Role::Definition,
+                    role: AssociationKind::Definition,
                     identifier: definition,
                 },
                 index..index + 1,
@@ -1642,10 +1712,22 @@ mod tests {
             assert_eq!(normalize_xhtml(&first).unwrap(), first);
         }
         let mut b = builder("missing-payload");
-        begin(&mut b, Kind::Content, Some(Role::Content));
-        begin(&mut b, Kind::SpecObject, Some(Role::SpecObjects));
-        begin(&mut b, Kind::AttributeValueXhtml, Some(Role::Values));
-        begin(&mut b, Kind::XhtmlContent, Some(Role::TheValue));
+        begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
+        begin(
+            &mut b,
+            NodeKind::SpecObject,
+            Some(AssociationKind::SpecObjects),
+        );
+        begin(
+            &mut b,
+            NodeKind::AttributeValueXhtml,
+            Some(AssociationKind::Values),
+        );
+        begin(
+            &mut b,
+            NodeKind::XhtmlContent,
+            Some(AssociationKind::TheValue),
+        );
         assert!(
             b.emit(Event::EndNode, 0..1)
                 .unwrap_err()
@@ -1655,10 +1737,22 @@ mod tests {
         assert!(b.finish().is_err());
 
         let mut b = builder("duplicate-payload");
-        begin(&mut b, Kind::Content, Some(Role::Content));
-        begin(&mut b, Kind::SpecObject, Some(Role::SpecObjects));
-        begin(&mut b, Kind::AttributeValueXhtml, Some(Role::Values));
-        begin(&mut b, Kind::XhtmlContent, Some(Role::TheValue));
+        begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
+        begin(
+            &mut b,
+            NodeKind::SpecObject,
+            Some(AssociationKind::SpecObjects),
+        );
+        begin(
+            &mut b,
+            NodeKind::AttributeValueXhtml,
+            Some(AssociationKind::Values),
+        );
+        begin(
+            &mut b,
+            NodeKind::XhtmlContent,
+            Some(AssociationKind::TheValue),
+        );
         for index in 0..2 {
             let result = b.emit(
                 Event::Payload {
@@ -1701,7 +1795,7 @@ mod tests {
         );
         let object_id = store.find("REQ").unwrap();
         let object = store.node(object_id).unwrap();
-        let type_id = object.reference(Role::Type).unwrap();
+        let type_id = object.reference(AssociationKind::Type).unwrap();
         let object_type = store.node(type_id).unwrap();
         let definition_id = store.find("ATTR").unwrap();
         let definition = store.node(definition_id).unwrap();
@@ -1709,16 +1803,22 @@ mod tests {
         assert_eq!(object_type.children()[0].node, definition_id);
         assert_eq!(definition.parent(), Some(type_id));
         assert_eq!(value.parent(), Some(object_id));
-        assert_eq!(value.reference(Role::Definition), Some(definition_id));
-        assert_eq!(definition.kind(), Kind::AttributeDefinitionString);
-        assert_eq!(definition.reference(Role::Type), store.find("DT"));
+        assert_eq!(
+            value.reference(AssociationKind::Definition),
+            Some(definition_id)
+        );
+        assert_eq!(definition.kind(), NodeKind::AttributeDefinitionString);
+        assert_eq!(
+            definition.reference(AssociationKind::Type),
+            store.find("DT")
+        );
         assert_eq!(definition.location().path, PathBuf::from("types"));
         assert_eq!(definition.location().span, Some(0..1));
         assert_eq!(object_type.string(A::LongName), Some("Inherited name"));
         assert_eq!(value.string(A::TheValue).unwrap().chars().count(), 2);
-        assert_eq!(store.of_kind(Kind::AttributeDefinition).count(), 0);
-        assert_eq!(store.of_kind(Kind::Root).count(), 1);
-        assert_eq!(store.of_kind(Kind::Content).count(), 1);
+        assert_eq!(store.of_kind(NodeKind::AttributeDefinition).count(), 0);
+        assert_eq!(store.of_kind(NodeKind::Root).count(), 1);
+        assert_eq!(store.of_kind(NodeKind::Content).count(), 1);
         assert_eq!(object.parent(), Some(store.content()));
         assert!(store.find("missing").is_none());
         assert!(store.node(NodeId(usize::MAX)).is_none());
@@ -1726,7 +1826,7 @@ mod tests {
         assert_eq!(
             children
                 .iter()
-                .find(|c| c.role == Role::Header)
+                .find(|c| c.role == AssociationKind::Header)
                 .unwrap()
                 .node,
             store.find("DOC").unwrap()
@@ -1734,19 +1834,19 @@ mod tests {
     }
 
     #[test]
-    fn wrong_class_role_scalar_and_abstract_nodes_poison_builder() {
+    fn wrong_class_role_and_scalar_events_poison_builder() {
         for event in [
             Event::BeginNode {
-                class: NodeClass::Concrete(Kind::SpecObject),
-                role: Some(Role::Header),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::SpecObject).expect("concrete kind"),
+                ),
+                role: Some(AssociationKind::Header),
             },
             Event::BeginNode {
-                class: NodeClass::Concrete(Kind::Identifiable),
-                role: Some(Role::Header),
-            },
-            Event::BeginNode {
-                class: NodeClass::Concrete(Kind::Header),
-                role: Some(Role::Source),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::Header).expect("concrete kind"),
+                ),
+                role: Some(AssociationKind::Source),
             },
             Event::Attribute {
                 kind: A::Lang,
@@ -1757,7 +1857,7 @@ mod tests {
                 value: Value::String("ID".into()),
             },
             Event::Reference {
-                role: Role::Header,
+                role: AssociationKind::Header,
                 identifier: "DOC",
             },
             Event::Payload {
@@ -1775,8 +1875,12 @@ mod tests {
     #[test]
     fn required_inherited_attributes_and_associations_are_checked_at_end() {
         let mut b = builder("missing");
-        begin(&mut b, Kind::Content, Some(Role::Content));
-        begin(&mut b, Kind::SpecObject, Some(Role::SpecObjects));
+        begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
+        begin(
+            &mut b,
+            NodeKind::SpecObject,
+            Some(AssociationKind::SpecObjects),
+        );
         assert!(b.emit(Event::EndNode, 0..1).is_err());
         let errors = b.finish().err().unwrap();
         for property in ["Identifier", "LastChange", "Type"] {
@@ -1786,7 +1890,7 @@ mod tests {
             );
         }
         let mut b = builder("header");
-        begin(&mut b, Kind::Header, Some(Role::Header));
+        begin(&mut b, NodeKind::Header, Some(AssociationKind::Header));
         assert!(b.emit(Event::EndNode, 0..1).is_err());
         assert!(b.finish().is_err());
     }
@@ -1795,26 +1899,37 @@ mod tests {
     fn single_attributes_references_and_children_report_both_locations() {
         for mode in 0..3 {
             let mut b = builder("single");
-            begin(&mut b, Kind::Content, Some(Role::Content));
-            begin(&mut b, Kind::SpecObject, Some(Role::SpecObjects));
+            begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
+            begin(
+                &mut b,
+                NodeKind::SpecObject,
+                Some(AssociationKind::SpecObjects),
+            );
             metadata(&mut b, "REQ");
-            reference(&mut b, Role::Type, "TYPE");
+            reference(&mut b, AssociationKind::Type, "TYPE");
             let event = match mode {
                 0 => Event::Attribute {
                     kind: A::Identifier,
                     value: Value::String("NEXT".into()),
                 },
                 1 => Event::Reference {
-                    role: Role::Type,
+                    role: AssociationKind::Type,
                     identifier: "OTHER",
                 },
                 _ => {
-                    begin(&mut b, Kind::AlternativeId, Some(Role::AlternativeId));
+                    begin(
+                        &mut b,
+                        NodeKind::AlternativeId,
+                        Some(AssociationKind::AlternativeId),
+                    );
                     string(&mut b, A::Identifier, "external:anything");
                     end(&mut b);
                     Event::BeginNode {
-                        class: NodeClass::Concrete(Kind::AlternativeId),
-                        role: Some(Role::AlternativeId),
+                        class: NodeClass::Concrete(
+                            ReqIfNonAbstractNodeKind::new(NodeKind::AlternativeId)
+                                .expect("concrete kind"),
+                        ),
+                        role: Some(AssociationKind::AlternativeId),
                     }
                 }
             };
@@ -1838,7 +1953,9 @@ mod tests {
             let error = b
                 .emit(
                     Event::BeginNode {
-                        class: NodeClass::Concrete(Kind::Root),
+                        class: NodeClass::Concrete(
+                            ReqIfNonAbstractNodeKind::new(NodeKind::Root).expect("concrete kind"),
+                        ),
                         role: None,
                     },
                     span,
@@ -1857,10 +1974,14 @@ mod tests {
         header(&mut b, "DOC", DATE, "1.2");
         end(&mut b);
         for id in ["TYPE1", "TYPE2"] {
-            begin(&mut b, Kind::Root, None);
+            begin(&mut b, NodeKind::Root, None);
             string(&mut b, A::Lang, "en");
-            begin(&mut b, Kind::Content, Some(Role::Content));
-            begin(&mut b, Kind::SpecObjectType, Some(Role::SpecTypes));
+            begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
+            begin(
+                &mut b,
+                NodeKind::SpecObjectType,
+                Some(AssociationKind::SpecTypes),
+            );
             metadata(&mut b, id);
             end(&mut b);
             end(&mut b);
@@ -1880,7 +2001,7 @@ mod tests {
         let mut b = builder("sessions");
         string(&mut b, A::Lang, "en");
         end(&mut b);
-        begin(&mut b, Kind::Root, None);
+        begin(&mut b, NodeKind::Root, None);
         let error = b
             .emit(
                 Event::Attribute {
@@ -1936,7 +2057,7 @@ mod tests {
     #[test]
     fn duplicates_share_namespace_and_preserve_first_provenance() {
         let mut b = builder("duplicate");
-        begin(&mut b, Kind::Header, Some(Role::Header));
+        begin(&mut b, NodeKind::Header, Some(AssociationKind::Header));
         b.emit(
             Event::Attribute {
                 kind: A::Identifier,
@@ -1963,11 +2084,19 @@ mod tests {
     #[test]
     fn alternative_ids_are_external_not_global_declarations_or_ncnames() {
         let mut b = builder("alternate");
-        begin(&mut b, Kind::Content, Some(Role::Content));
+        begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
         for id in ["ONE", "TWO"] {
-            begin(&mut b, Kind::SpecObjectType, Some(Role::SpecTypes));
+            begin(
+                &mut b,
+                NodeKind::SpecObjectType,
+                Some(AssociationKind::SpecTypes),
+            );
             metadata(&mut b, id);
-            begin(&mut b, Kind::AlternativeId, Some(Role::AlternativeId));
+            begin(
+                &mut b,
+                NodeKind::AlternativeId,
+                Some(AssociationKind::AlternativeId),
+            );
             string(&mut b, A::Identifier, "external: arbitrary ID");
             end(&mut b);
             end(&mut b);
@@ -1975,7 +2104,7 @@ mod tests {
         end(&mut b);
         let store = Store::join(vec![finish(b), document(2)]).unwrap();
         assert!(store.find("external: arbitrary ID").is_none());
-        assert_eq!(store.of_kind(Kind::AlternativeId).count(), 2);
+        assert_eq!(store.of_kind(NodeKind::AlternativeId).count(), 2);
     }
 
     #[test]
@@ -2008,11 +2137,11 @@ mod tests {
         assert!(errors.iter().any(|e| e.message.contains("MultiValued")
             && e.message.contains("AttributeDefinitionString")));
         let mut b = builder("enumeration");
-        begin(&mut b, Kind::Content, Some(Role::Content));
+        begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
         begin(
             &mut b,
-            Kind::DatatypeDefinitionEnumeration,
-            Some(Role::Datatypes),
+            NodeKind::DatatypeDefinitionEnumeration,
+            Some(AssociationKind::Datatypes),
         );
         metadata(&mut b, "DT");
         end(&mut b);
@@ -2030,14 +2159,18 @@ mod tests {
     fn inferred_definitions_require_common_shape_before_finishing() {
         for missing in ["Identifier", "LastChange", "Type"] {
             let mut b = builder("inferred");
-            begin(&mut b, Kind::Content, Some(Role::Content));
-            begin(&mut b, Kind::SpecObjectType, Some(Role::SpecTypes));
+            begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
+            begin(
+                &mut b,
+                NodeKind::SpecObjectType,
+                Some(AssociationKind::SpecTypes),
+            );
             metadata(&mut b, "TYPE");
             emit(
                 &mut b,
                 Event::BeginNode {
                     class: NodeClass::AttributeDefinition,
-                    role: Some(Role::SpecAttributes),
+                    role: Some(AssociationKind::SpecAttributes),
                 },
             );
             if missing != "Identifier" {
@@ -2047,7 +2180,7 @@ mod tests {
                 attr(&mut b, A::LastChange, Value::DateTime(DATE.into()));
             }
             if missing != "Type" {
-                reference(&mut b, Role::Type, "DT");
+                reference(&mut b, AssociationKind::Type, "DT");
             }
             let error = b.emit(Event::EndNode, 2..4).unwrap_err();
             assert!(error.message.contains(missing), "{error:?}");
@@ -2063,7 +2196,7 @@ mod tests {
             if previous_session {
                 string(&mut b, A::Lang, "en");
                 end(&mut b);
-                begin(&mut b, Kind::Root, None);
+                begin(&mut b, NodeKind::Root, None);
             }
             b.emit(
                 Event::Attribute {
@@ -2093,16 +2226,20 @@ mod tests {
     fn other_families_and_payloads_build_structurally_but_join_rejects_them() {
         let mut b = builder("unsupported");
         header(&mut b, "DOC", DATE, "1.2");
-        begin(&mut b, Kind::Content, Some(Role::Content));
+        begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
         begin(
             &mut b,
-            Kind::DatatypeDefinitionEnumeration,
-            Some(Role::Datatypes),
+            NodeKind::DatatypeDefinitionEnumeration,
+            Some(AssociationKind::Datatypes),
         );
         metadata(&mut b, "ENUM");
         end(&mut b);
         end(&mut b);
-        begin(&mut b, Kind::ToolExtension, Some(Role::ToolExtensions));
+        begin(
+            &mut b,
+            NodeKind::ToolExtension,
+            Some(AssociationKind::ToolExtensions),
+        );
         emit(
             &mut b,
             Event::Payload {
@@ -2255,7 +2392,7 @@ mod tests {
             let store = Store::join(resources).unwrap();
             assert_eq!(
                 store
-                    .of_kind(Kind::SpecObject)
+                    .of_kind(NodeKind::SpecObject)
                     .map(|(_, n)| n.string(A::Identifier).unwrap())
                     .collect::<Vec<_>>(),
                 if reverse {

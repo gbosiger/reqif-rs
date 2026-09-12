@@ -16,7 +16,7 @@ use reqif_core::{
     model::{
         kinds::{
             ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as N,
-            ReqIfValueKind as V,
+            ReqIfNonAbstractNodeKind, ReqIfValueKind as V,
         },
         schema::ReqIfAssociationSpec,
     },
@@ -143,7 +143,13 @@ fn emit_inner(
                 declarations.push(declaration);
             }
         }
-        frontend.node(table, span, NodeClass::Concrete(N::Root), None, &mut sink)
+        frontend.node(
+            table,
+            span,
+            NodeClass::Concrete(ReqIfNonAbstractNodeKind::new(N::Root).expect("concrete kind")),
+            None,
+            &mut sink,
+        )
     })();
     result.map_err(|error| vec![error])
 }
@@ -252,7 +258,13 @@ impl Frontend<'_> {
     ) -> Result<(), Diagnostic> {
         sink.emit(Event::BeginNode { class, role }, span.clone())?;
         for (key, item) in table.iter() {
-            if self.compact && class == NodeClass::Concrete(N::Root) && compact_family(key) {
+            if self.compact
+                && class
+                    == NodeClass::Concrete(
+                        ReqIfNonAbstractNodeKind::new(N::Root).expect("concrete kind"),
+                    )
+                && compact_family(key)
+            {
                 continue;
             }
             let field_span = item.span().unwrap_or_else(|| span.clone());
@@ -295,10 +307,7 @@ impl Frontend<'_> {
                     .key(key)
                     .and_then(|key| key.span())
                     .unwrap_or(field_span);
-                return Err(self.error(
-                    key_span,
-                    format!("unknown field `{key}` on {:?}", class.base()),
-                ));
+                return Err(self.error(key_span, format!("unknown field `{key}` on {class:?}")));
             }
         }
         if self.compact
@@ -308,7 +317,9 @@ impl Frontend<'_> {
             let locator = source_locator(self.source, span.clone())?;
             sink.emit(
                 Event::BeginNode {
-                    class: NodeClass::Concrete(N::AlternativeId),
+                    class: NodeClass::Concrete(
+                        ReqIfNonAbstractNodeKind::new(N::AlternativeId).expect("concrete kind"),
+                    ),
                     role: Some(R::AlternativeId),
                 },
                 span.clone(),
@@ -323,10 +334,15 @@ impl Frontend<'_> {
             sink.emit(Event::EndNode, span.clone())?;
         }
         // Each fragment is a balanced root session, including header-only input.
-        if class == NodeClass::Concrete(N::Root) && !table.contains_key("content") {
+        if class
+            == NodeClass::Concrete(ReqIfNonAbstractNodeKind::new(N::Root).expect("concrete kind"))
+            && !table.contains_key("content")
+        {
             sink.emit(
                 Event::BeginNode {
-                    class: NodeClass::Concrete(N::Content),
+                    class: NodeClass::Concrete(
+                        ReqIfNonAbstractNodeKind::new(N::Content).expect("concrete kind"),
+                    ),
                     role: Some(R::Content),
                 },
                 span.clone(),
@@ -402,7 +418,9 @@ impl Frontend<'_> {
                 self.children(
                     item,
                     field_span,
-                    NodeClass::Concrete(class),
+                    NodeClass::Concrete(class.try_into().map_err(|_| {
+                        self.error(span.clone(), format!("abstract family kind {class:?}"))
+                    })?),
                     association,
                     sink,
                 )?;
@@ -412,7 +430,9 @@ impl Frontend<'_> {
             let class = if target == N::AttributeDefinition {
                 NodeClass::AttributeDefinition
             } else {
-                NodeClass::Concrete(target)
+                NodeClass::Concrete(target.try_into().map_err(|_| {
+                    self.error(span.clone(), format!("abstract child kind {target:?}"))
+                })?)
             };
             self.children(item, span, class, association, sink)
         }

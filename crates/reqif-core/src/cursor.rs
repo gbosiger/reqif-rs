@@ -1,5 +1,7 @@
-use crate::model::kinds::*;
-use crate::model::schema::{ReqIfAttributeSpec, ReqIfNonAbstractNodeKind};
+use crate::model::{
+    ReqIfAssociationKind, ReqIfAttributeKind, ReqIfAttributeSpec, ReqIfNodeKind,
+    ReqIfNonAbstractNodeKind,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchemaCursorError {
@@ -117,7 +119,7 @@ impl Default for SchemaCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::nodes::*;
+    use crate::model::spec::*;
     use ReqIfAssociationKind as R;
     use ReqIfNodeKind as N;
 

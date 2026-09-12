@@ -73,10 +73,11 @@ struct Annotation {
 
 use crate::{
     events::{Event, NodeClass},
-    model::kinds::{
-        ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as K, ReqIfValueKind as V,
+    model::{
+        ReqIfAssociationKind as AssociationKind, ReqIfAttributeKind as AttributeKind,
+        ReqIfNodeKind as NodeKind, ReqIfNonAbstractNodeKind, ReqIfPayloadKind,
+        ReqIfValueKind as ValueKind,
     },
-    model::schema::ReqIfNonAbstractNodeKind,
     source::LoadedSource,
     store::{Diagnostic, Location, ResourceBuilder, ResourceStore},
 };
@@ -116,7 +117,7 @@ pub fn add_source_locator(
     declaration: &mut Declaration,
 ) -> Result<(), Diagnostic> {
     if declaration_kind(source, declaration)
-        .is_ok_and(|kind| kind.association(R::AlternativeId).is_some())
+        .is_ok_and(|kind| kind.association(AssociationKind::AlternativeId).is_some())
     {
         let span = declaration.value.span.clone();
         if let AuthoringValueKind::Table(fields) = &mut declaration.value.kind
@@ -223,8 +224,12 @@ fn spelling(name: impl std::fmt::Debug) -> String {
     result
 }
 
-fn select(base: K, role: R, target: K) -> Option<ReqIfNonAbstractNodeKind> {
-    K::concrete().find(|kind| {
+fn select(
+    base: NodeKind,
+    role: AssociationKind,
+    target: NodeKind,
+) -> Option<ReqIfNonAbstractNodeKind> {
+    NodeKind::concrete().find(|kind| {
         kind.is_a(base)
             && kind
                 .association(role)
@@ -234,23 +239,26 @@ fn select(base: K, role: R, target: K) -> Option<ReqIfNonAbstractNodeKind> {
 
 /// Returns the model kind selected by a generic declaration's authoring family.
 /// Attribute definitions remain abstract until their datatype is resolved at join.
-pub fn declaration_kind(source: &LoadedSource, declaration: &Declaration) -> Result<K, Diagnostic> {
+pub fn declaration_kind(
+    source: &LoadedSource,
+    declaration: &Declaration,
+) -> Result<NodeKind, Diagnostic> {
     family(source, declaration)
 }
 
-fn family(source: &LoadedSource, declaration: &Declaration) -> Result<K, Diagnostic> {
+fn family(source: &LoadedSource, declaration: &Declaration) -> Result<NodeKind, Diagnostic> {
     Ok(match declaration.family.as_str() {
         "datatype" => {
             let fields = table(source, &declaration.value)?;
             let value = required(source, &declaration.value, &fields, "kind")?;
             match text(source, value)? {
-                "string" => K::DatatypeDefinitionString,
-                "xhtml" => K::DatatypeDefinitionXhtml,
-                "boolean" => K::DatatypeDefinitionBoolean,
-                "integer" => K::DatatypeDefinitionInteger,
-                "real" => K::DatatypeDefinitionReal,
-                "date" => K::DatatypeDefinitionDate,
-                "enumeration" => K::DatatypeDefinitionEnumeration,
+                "string" => NodeKind::DatatypeDefinitionString,
+                "xhtml" => NodeKind::DatatypeDefinitionXhtml,
+                "boolean" => NodeKind::DatatypeDefinitionBoolean,
+                "integer" => NodeKind::DatatypeDefinitionInteger,
+                "real" => NodeKind::DatatypeDefinitionReal,
+                "date" => NodeKind::DatatypeDefinitionDate,
+                "enumeration" => NodeKind::DatatypeDefinitionEnumeration,
                 other => {
                     return Err(error(
                         source,
@@ -260,15 +268,15 @@ fn family(source: &LoadedSource, declaration: &Declaration) -> Result<K, Diagnos
                 }
             }
         }
-        "attribute-definition" => K::AttributeDefinition,
-        "spec-object-type" => K::SpecObjectType,
-        "specification-type" => K::SpecificationType,
-        "spec-relation-type" => K::SpecRelationType,
-        "relation-group-type" => K::RelationGroupType,
-        "spec-object" => K::SpecObject,
-        "specification" => K::Specification,
-        "spec-hierarchy" => K::SpecHierarchy,
-        "spec-relation" => K::SpecRelation,
+        "attribute-definition" => NodeKind::AttributeDefinition,
+        "spec-object-type" => NodeKind::SpecObjectType,
+        "specification-type" => NodeKind::SpecificationType,
+        "spec-relation-type" => NodeKind::SpecRelationType,
+        "relation-group-type" => NodeKind::RelationGroupType,
+        "spec-object" => NodeKind::SpecObject,
+        "specification" => NodeKind::Specification,
+        "spec-hierarchy" => NodeKind::SpecHierarchy,
+        "spec-relation" => NodeKind::SpecRelation,
         other => {
             return Err(error(
                 source,
@@ -282,7 +290,7 @@ fn family(source: &LoadedSource, declaration: &Declaration) -> Result<K, Diagnos
 struct Resolver {
     sources: Vec<LoadedSource>,
     declarations: Vec<(usize, Declaration)>,
-    ids: BTreeMap<String, (K, Location)>,
+    ids: BTreeMap<String, (NodeKind, Location)>,
     indices: BTreeMap<String, usize>,
     defaults: BTreeMap<String, (usize, AuthoringValue)>,
     keys: BTreeMap<String, BTreeMap<String, String>>,
@@ -307,8 +315,8 @@ impl Resolver {
         builder: &mut ResourceBuilder,
         resource: usize,
         value: &AuthoringValue,
-        kind: K,
-        attr: A,
+        kind: NodeKind,
+        attr: AttributeKind,
     ) -> Result<(), Diagnostic> {
         let source = &self.sources[resource];
         let spec = kind.attribute(attr).ok_or_else(|| {
@@ -321,12 +329,12 @@ impl Resolver {
         let AuthoringValueKind::Scalar(mut scalar) = value.kind.clone() else {
             return Err(error(source, value, "expected scalar attribute"));
         };
-        if spec.datatype == V::DateTime
+        if spec.datatype == ValueKind::DateTime
             && let Value::String(s) = scalar
         {
             scalar = Value::DateTime(s);
         }
-        if spec.datatype == V::Float
+        if spec.datatype == ValueKind::Float
             && let Value::Integer(n) = scalar
         {
             scalar = Value::Float(n as f64);
@@ -347,8 +355,8 @@ impl Resolver {
         builder: &mut ResourceBuilder,
         resource: usize,
         at: &AuthoringValue,
-        kind: K,
-        attr: A,
+        kind: NodeKind,
+        attr: AttributeKind,
         fallback: Value<'static>,
     ) -> Result<(), Diagnostic> {
         if let Some((r, value)) = self.defaults.get(&spelling(attr)) {
@@ -364,7 +372,7 @@ impl Resolver {
         }
     }
 
-    fn definition_kind(&self, id: &str) -> Result<K, Diagnostic> {
+    fn definition_kind(&self, id: &str) -> Result<NodeKind, Diagnostic> {
         let (r, declaration) = &self.declarations[self.indices[id]];
         let source = &self.sources[*r];
         let fields = table(source, &declaration.value)?;
@@ -372,7 +380,9 @@ impl Resolver {
         let name = text(source, dt)?;
         self.ids
             .get(name)
-            .and_then(|(k, _)| select(K::AttributeDefinition, R::Type, *k).map(Into::into))
+            .and_then(|(k, _)| {
+                select(NodeKind::AttributeDefinition, AssociationKind::Type, *k).map(Into::into)
+            })
             .ok_or_else(|| error(source, dt, format!("missing or wrong datatype {name:?}")))
     }
 
@@ -384,15 +394,19 @@ impl Resolver {
         definition: &str,
     ) -> Result<(), Diagnostic> {
         let def_kind = self.definition_kind(definition)?;
-        let kind = select(K::AttributeValue, R::Definition, def_kind)
-            .ok_or_else(|| error(&self.sources[r], value, "unsupported value family"))?;
+        let kind = select(
+            NodeKind::AttributeValue,
+            AssociationKind::Definition,
+            def_kind,
+        )
+        .ok_or_else(|| error(&self.sources[r], value, "unsupported value family"))?;
         self.emit(
             builder,
             r,
             value,
             Event::BeginNode {
-                class: NodeClass::Concrete(kind.into()),
-                role: Some(R::Values),
+                class: NodeClass::Concrete(kind),
+                role: Some(AssociationKind::Values),
             },
         )?;
         self.emit(
@@ -400,19 +414,22 @@ impl Resolver {
             r,
             value,
             Event::Reference {
-                role: R::Definition,
+                role: AssociationKind::Definition,
                 identifier: definition,
             },
         )?;
-        if kind.kind() == K::AttributeValueXhtml {
+        if kind.kind() == NodeKind::AttributeValueXhtml {
             let content = text(&self.sources[r], value)?;
             self.emit(
                 builder,
                 r,
                 value,
                 Event::BeginNode {
-                    class: NodeClass::Concrete(K::XhtmlContent),
-                    role: Some(R::TheValue),
+                    class: NodeClass::Concrete(
+                        ReqIfNonAbstractNodeKind::new(NodeKind::XhtmlContent)
+                            .expect("concrete kind"),
+                    ),
+                    role: Some(AssociationKind::TheValue),
                 },
             )?;
             self.emit(
@@ -420,25 +437,25 @@ impl Resolver {
                 r,
                 value,
                 Event::Payload {
-                    kind: crate::model::schema::ReqIfPayloadKind::Xhtml,
+                    kind: ReqIfPayloadKind::Xhtml,
                     content,
                 },
             )?;
             self.emit(builder, r, value, Event::EndNode)?;
-        } else if kind.kind() == K::AttributeValueEnumeration {
+        } else if kind.kind() == NodeKind::AttributeValueEnumeration {
             for entry in array(&self.sources[r], value)? {
                 self.emit(
                     builder,
                     r,
                     entry,
                     Event::Reference {
-                        role: R::Values,
+                        role: AssociationKind::Values,
                         identifier: text(&self.sources[r], entry)?,
                     },
                 )?;
             }
         } else {
-            self.attribute(builder, r, value, kind.into(), A::TheValue)?;
+            self.attribute(builder, r, value, kind.into(), AttributeKind::TheValue)?;
         }
         self.emit(builder, r, value, Event::EndNode)
     }
@@ -461,19 +478,27 @@ impl Resolver {
             r,
             value,
             Event::BeginNode {
-                class: NodeClass::Concrete(K::EnumValue),
-                role: Some(R::SpecifiedValues),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::EnumValue).expect("concrete kind"),
+                ),
+                role: Some(AssociationKind::SpecifiedValues),
             },
         )?;
         for (name, field) in &fields {
             if *name == "id" {
-                self.attribute(builder, r, field, K::EnumValue, A::Identifier)?;
+                self.attribute(
+                    builder,
+                    r,
+                    field,
+                    NodeKind::EnumValue,
+                    AttributeKind::Identifier,
+                )?;
             } else if matches!(*name, "alternative_id" | "key" | "other_content") {
-            } else if let Some(attribute) = K::EnumValue
+            } else if let Some(attribute) = NodeKind::EnumValue
                 .attributes()
                 .find(|attribute| spelling(attribute.kind) == *name)
             {
-                self.attribute(builder, r, field, K::EnumValue, attribute.kind)?;
+                self.attribute(builder, r, field, NodeKind::EnumValue, attribute.kind)?;
             } else {
                 return Err(error(
                     source,
@@ -487,8 +512,8 @@ impl Resolver {
                 builder,
                 r,
                 value,
-                K::EnumValue,
-                A::LastChange,
+                NodeKind::EnumValue,
+                AttributeKind::LastChange,
                 Value::DateTime(EPOCH.into()),
             )?;
         }
@@ -517,11 +542,19 @@ impl Resolver {
             r,
             value,
             Event::BeginNode {
-                class: NodeClass::Concrete(K::AlternativeId),
-                role: Some(R::AlternativeId),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::AlternativeId).expect("concrete kind"),
+                ),
+                role: Some(AssociationKind::AlternativeId),
             },
         )?;
-        self.attribute(builder, r, alternative, K::AlternativeId, A::Identifier)?;
+        self.attribute(
+            builder,
+            r,
+            alternative,
+            NodeKind::AlternativeId,
+            AttributeKind::Identifier,
+        )?;
         self.emit(builder, r, value, Event::EndNode)?;
 
         self.emit(
@@ -529,12 +562,20 @@ impl Resolver {
             r,
             value,
             Event::BeginNode {
-                class: NodeClass::Concrete(K::EmbeddedValue),
-                role: Some(R::Properties),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::EmbeddedValue).expect("concrete kind"),
+                ),
+                role: Some(AssociationKind::Properties),
             },
         )?;
-        self.attribute(builder, r, key, K::EmbeddedValue, A::Key)?;
-        self.attribute(builder, r, other_content, K::EmbeddedValue, A::OtherContent)?;
+        self.attribute(builder, r, key, NodeKind::EmbeddedValue, AttributeKind::Key)?;
+        self.attribute(
+            builder,
+            r,
+            other_content,
+            NodeKind::EmbeddedValue,
+            AttributeKind::OtherContent,
+        )?;
         self.emit(builder, r, value, Event::EndNode)?;
         self.emit(builder, r, value, Event::EndNode)
     }
@@ -607,8 +648,10 @@ impl Resolver {
             node_r,
             node_value,
             Event::BeginNode {
-                class: NodeClass::Concrete(K::SpecHierarchy),
-                role: Some(R::Children),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::SpecHierarchy).expect("concrete kind"),
+                ),
+                role: Some(AssociationKind::Children),
             },
         )?;
         let (identifier_r, identifier) = self
@@ -620,8 +663,8 @@ impl Resolver {
             builder,
             identifier_r,
             identifier,
-            K::SpecHierarchy,
-            A::Identifier,
+            NodeKind::SpecHierarchy,
+            AttributeKind::Identifier,
         )?;
         if fields
             .as_ref()
@@ -631,8 +674,8 @@ impl Resolver {
                 builder,
                 node_r,
                 node_value,
-                K::SpecHierarchy,
-                A::LastChange,
+                NodeKind::SpecHierarchy,
+                AttributeKind::LastChange,
                 Value::DateTime(EPOCH.into()),
             )?;
         }
@@ -646,7 +689,7 @@ impl Resolver {
             object_r,
             object_value,
             Event::Reference {
-                role: R::Object,
+                role: AssociationKind::Object,
                 identifier: object,
             },
         )?;
@@ -677,16 +720,19 @@ impl Resolver {
                         field_r,
                         field,
                         Event::BeginNode {
-                            class: NodeClass::Concrete(K::AlternativeId),
-                            role: Some(R::AlternativeId),
+                            class: NodeClass::Concrete(
+                                ReqIfNonAbstractNodeKind::new(NodeKind::AlternativeId)
+                                    .expect("concrete kind"),
+                            ),
+                            role: Some(AssociationKind::AlternativeId),
                         },
                     )?;
                     self.attribute(
                         builder,
                         field_r,
                         identifier,
-                        K::AlternativeId,
-                        A::Identifier,
+                        NodeKind::AlternativeId,
+                        AttributeKind::Identifier,
                     )?;
                     self.emit(builder, field_r, field, Event::EndNode)?;
                     continue;
@@ -698,7 +744,7 @@ impl Resolver {
                             field_r,
                             definition,
                             Event::Reference {
-                                role: R::EditableAttributes,
+                                role: AssociationKind::EditableAttributes,
                                 identifier: text(field_source, definition)?,
                             },
                         )?;
@@ -706,14 +752,26 @@ impl Resolver {
                     continue;
                 }
                 if key == "last_change" {
-                    self.attribute(builder, field_r, field, K::SpecHierarchy, A::LastChange)?;
+                    self.attribute(
+                        builder,
+                        field_r,
+                        field,
+                        NodeKind::SpecHierarchy,
+                        AttributeKind::LastChange,
+                    )?;
                     continue;
                 }
-                if let Some(attribute) = K::SpecHierarchy
+                if let Some(attribute) = NodeKind::SpecHierarchy
                     .attributes()
                     .find(|attribute| spelling(attribute.kind) == key)
                 {
-                    self.attribute(builder, field_r, field, K::SpecHierarchy, attribute.kind)?;
+                    self.attribute(
+                        builder,
+                        field_r,
+                        field,
+                        NodeKind::SpecHierarchy,
+                        attribute.kind,
+                    )?;
                     continue;
                 }
                 return Err(error(
@@ -732,16 +790,19 @@ impl Resolver {
                     node_r,
                     node_value,
                     Event::BeginNode {
-                        class: NodeClass::Concrete(K::AlternativeId),
-                        role: Some(R::AlternativeId),
+                        class: NodeClass::Concrete(
+                            ReqIfNonAbstractNodeKind::new(NodeKind::AlternativeId)
+                                .expect("concrete kind"),
+                        ),
+                        role: Some(AssociationKind::AlternativeId),
                     },
                 )?;
                 self.attribute(
                     builder,
                     node_r,
                     &alternative,
-                    K::AlternativeId,
-                    A::Identifier,
+                    NodeKind::AlternativeId,
+                    AttributeKind::Identifier,
                 )?;
                 self.emit(builder, node_r, node_value, Event::EndNode)?;
             }
@@ -776,7 +837,7 @@ impl Resolver {
         builder: &mut ResourceBuilder,
         r: usize,
         declaration: &Declaration,
-        role: R,
+        role: AssociationKind,
     ) -> Result<(), Diagnostic> {
         let source = &self.sources[r];
         let at = &declaration.value;
@@ -784,7 +845,7 @@ impl Resolver {
         let id_value = required(source, at, &fields, "id")?;
         let id = text(source, id_value)?;
         let mut kind = family(source, declaration)?;
-        if kind == K::AttributeDefinition {
+        if kind == NodeKind::AttributeDefinition {
             kind = self.definition_kind(id)?;
         }
         self.emit(
@@ -792,7 +853,9 @@ impl Resolver {
             r,
             at,
             Event::BeginNode {
-                class: NodeClass::Concrete(kind.into()),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(kind).expect("concrete kind"),
+                ),
                 role: Some(role),
             },
         )?;
@@ -803,10 +866,12 @@ impl Resolver {
                 .map(|(r, v)| (*r, v))
                 .unwrap_or((r, *value));
             if *key == "id" {
-                self.attribute(builder, r, value, kind, A::Identifier)?;
+                self.attribute(builder, r, value, kind, AttributeKind::Identifier)?;
                 continue;
             }
-            if *key == "alternative_id" && kind.association(R::AlternativeId).is_some() {
+            if *key == "alternative_id"
+                && kind.association(AssociationKind::AlternativeId).is_some()
+            {
                 let source = &self.sources[field_r];
                 let identifier = if matches!(value.kind, AuthoringValueKind::Table(_)) {
                     let fields = table(source, value)?;
@@ -823,40 +888,43 @@ impl Resolver {
                     field_r,
                     value,
                     Event::BeginNode {
-                        class: NodeClass::Concrete(K::AlternativeId),
-                        role: Some(R::AlternativeId),
+                        class: NodeClass::Concrete(
+                            ReqIfNonAbstractNodeKind::new(NodeKind::AlternativeId)
+                                .expect("concrete kind"),
+                        ),
+                        role: Some(AssociationKind::AlternativeId),
                     },
                 )?;
                 self.attribute(
                     builder,
                     field_r,
                     identifier,
-                    K::AlternativeId,
-                    A::Identifier,
+                    NodeKind::AlternativeId,
+                    AttributeKind::Identifier,
                 )?;
                 self.emit(builder, field_r, value, Event::EndNode)?;
                 continue;
             }
-            if (*key == "kind" && kind.is_a(K::DatatypeDefinition))
-                || (*key == "key" && kind.is_a(K::AttributeDefinition))
+            if (*key == "kind" && kind.is_a(NodeKind::DatatypeDefinition))
+                || (*key == "key" && kind.is_a(NodeKind::AttributeDefinition))
             {
                 continue;
             }
-            if *key == "attributes" && kind.is_a(K::SpecType) {
+            if *key == "attributes" && kind.is_a(NodeKind::SpecType) {
                 for entry in array(source, value)? {
                     let def_id = text(source, entry)?;
                     let (def_r, def) = &self.declarations[self.indices[def_id]];
-                    self.lower(builder, *def_r, def, R::SpecAttributes)?;
+                    self.lower(builder, *def_r, def, AssociationKind::SpecAttributes)?;
                 }
                 continue;
             }
-            if *key == "specified_values" && kind == K::DatatypeDefinitionEnumeration {
+            if *key == "specified_values" && kind == NodeKind::DatatypeDefinitionEnumeration {
                 for entry in array(source, value)? {
                     self.enumeration_literal(builder, field_r, entry)?;
                 }
                 continue;
             }
-            if *key == "values" && kind.is_a(K::SpecElementWithAttributes) {
+            if *key == "values" && kind.is_a(NodeKind::SpecElementWithAttributes) {
                 let type_value = required(source, at, &fields, "type")?;
                 let type_id = text(source, type_value)?;
                 let keys = self.keys.get(type_id).ok_or_else(|| {
@@ -883,7 +951,7 @@ impl Resolver {
                 }
                 continue;
             }
-            if *key == "children" && kind == K::Specification {
+            if *key == "children" && kind == NodeKind::Specification {
                 let generated_source = fields
                     .get("type")
                     .and_then(|value| text(source, value).ok())
@@ -899,8 +967,8 @@ impl Resolver {
                 !a.association_type.is_composite()
                     && (spelling(a.role) == *key
                         || (*key == "datatype"
-                            && kind.is_a(K::AttributeDefinition)
-                            && a.role == R::Type))
+                            && kind.is_a(NodeKind::AttributeDefinition)
+                            && a.role == AssociationKind::Type))
             }) {
                 self.emit(
                     builder,
@@ -919,13 +987,13 @@ impl Resolver {
                 ));
             }
         }
-        if kind.is_a(K::Identifiable) && !fields.contains_key("last_change") {
+        if kind.is_a(NodeKind::Identifiable) && !fields.contains_key("last_change") {
             self.default_attribute(
                 builder,
                 r,
                 at,
                 kind,
-                A::LastChange,
+                AttributeKind::LastChange,
                 Value::DateTime(EPOCH.into()),
             )?;
         }
@@ -934,12 +1002,12 @@ impl Resolver {
                 continue;
             }
             let fallback = match (spec.kind, spec.datatype) {
-                (A::MaxLength, _) => Some(Value::Integer(i64::MAX)),
-                (A::Min, V::Integer) => Some(Value::Integer(i64::MIN)),
-                (A::Max, V::Integer) => Some(Value::Integer(i64::MAX)),
-                (A::Min, V::Float) => Some(Value::Float(-f64::MAX)),
-                (A::Max, V::Float) => Some(Value::Float(f64::MAX)),
-                (A::Accuracy, _) => Some(Value::Integer(16)),
+                (AttributeKind::MaxLength, _) => Some(Value::Integer(i64::MAX)),
+                (AttributeKind::Min, ValueKind::Integer) => Some(Value::Integer(i64::MIN)),
+                (AttributeKind::Max, ValueKind::Integer) => Some(Value::Integer(i64::MAX)),
+                (AttributeKind::Min, ValueKind::Float) => Some(Value::Float(-f64::MAX)),
+                (AttributeKind::Max, ValueKind::Float) => Some(Value::Float(f64::MAX)),
+                (AttributeKind::Accuracy, _) => Some(Value::Integer(16)),
                 _ => None,
             };
             if let Some(value) = fallback {
@@ -1552,7 +1620,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
     for (r, resource) in resources.iter_mut().enumerate() {
         source_existing_objects[r] = resource
             .declarations()
-            .filter(|(_, kind, _)| *kind == K::SpecObject)
+            .filter(|(_, kind, _)| *kind == NodeKind::SpecObject)
             .map(|(id, _, location)| {
                 (
                     id.to_owned(),
@@ -1739,7 +1807,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             ),
         );
         resolver.indices.insert(id.into(), index);
-        if kind == K::DatatypeDefinitionEnumeration
+        if kind == NodeKind::DatatypeDefinitionEnumeration
             && let Some(specified_values) = fields.get("specified_values")
         {
             for literal in array(source, specified_values)? {
@@ -1758,7 +1826,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 resolver.ids.insert(
                     literal_id.into(),
                     (
-                        K::EnumValue,
+                        NodeKind::EnumValue,
                         Location {
                             path: source.path().into(),
                             span: Some(literal_id_value.span.clone()),
@@ -1771,7 +1839,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
     let mut owners = BTreeMap::new();
     for (r, declaration) in &resolver.declarations {
         let source = &resolver.sources[*r];
-        if !family(source, declaration)?.is_a(K::SpecType) {
+        if !family(source, declaration)?.is_a(NodeKind::SpecType) {
             continue;
         }
         let fields = table(source, &declaration.value)?;
@@ -1850,7 +1918,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         if !resolver
             .ids
             .get(type_id)
-            .is_some_and(|(kind, _)| *kind == K::SpecObjectType)
+            .is_some_and(|(kind, _)| *kind == NodeKind::SpecObjectType)
         {
             return Err(error(
                 source,
@@ -1881,7 +1949,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 if !resolver
                     .ids
                     .get(relation_type_id)
-                    .is_some_and(|(kind, _)| *kind == K::SpecRelationType)
+                    .is_some_and(|(kind, _)| *kind == NodeKind::SpecRelationType)
                 {
                     return Err(error(
                         source,
@@ -1943,7 +2011,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             if !resolver
                 .ids
                 .get(id)
-                .is_some_and(|(kind, _)| *kind == K::SpecRelationType)
+                .is_some_and(|(kind, _)| *kind == NodeKind::SpecRelationType)
             {
                 return Err(error(
                     source,
@@ -1973,7 +2041,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         if !resolver
             .ids
             .get(type_id)
-            .is_some_and(|(kind, _)| *kind == K::SpecObjectType)
+            .is_some_and(|(kind, _)| *kind == NodeKind::SpecObjectType)
         {
             return Err(error(
                 source,
@@ -2001,7 +2069,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                     format!("unknown annotation attribute key {key:?}"),
                 )
             })?;
-            if resolver.definition_kind(definition)? != K::AttributeDefinitionString {
+            if resolver.definition_kind(definition)? != NodeKind::AttributeDefinitionString {
                 return Err(error(
                     source,
                     value,
@@ -2115,7 +2183,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         resolver.ids.insert(
             id.to_owned(),
             (
-                K::SpecObject,
+                NodeKind::SpecObject,
                 Location {
                     path: source.path().into(),
                     span: Some(id_value.span.clone()),
@@ -2166,7 +2234,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 resolver.ids.insert(
                     relation_id.clone(),
                     (
-                        K::SpecRelation,
+                        NodeKind::SpecRelation,
                         Location {
                             path: source.path().into(),
                             span: Some(target.span.clone()),
@@ -2278,7 +2346,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
     let declared_objects: std::collections::BTreeSet<_> = resolver
         .ids
         .iter()
-        .filter(|(_, (kind, _))| *kind == K::SpecObject)
+        .filter(|(_, (kind, _))| *kind == NodeKind::SpecObject)
         .map(|(id, _)| id.clone())
         .collect();
     for (r, annotation) in annotations {
@@ -2387,7 +2455,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 resolver.ids.insert(
                     id.clone(),
                     (
-                        K::SpecObject,
+                        NodeKind::SpecObject,
                         Location {
                             path: source.path().into(),
                             span: Some(annotation.span.clone()),
@@ -2445,7 +2513,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 resolver.ids.insert(
                     relation_id,
                     (
-                        K::SpecRelation,
+                        NodeKind::SpecRelation,
                         Location {
                             path: source.path().into(),
                             span: Some(annotation.span.clone()),
@@ -2487,7 +2555,9 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             r,
             &at,
             Event::BeginNode {
-                class: NodeClass::Concrete(K::Root),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::Root).expect("concrete kind"),
+                ),
                 role: None,
             },
         )?;
@@ -2497,22 +2567,30 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 r,
                 &at,
                 Event::BeginNode {
-                    class: NodeClass::Concrete(K::Header),
-                    role: Some(R::Header),
+                    class: NodeClass::Concrete(
+                        ReqIfNonAbstractNodeKind::new(NodeKind::Header).expect("concrete kind"),
+                    ),
+                    role: Some(AssociationKind::Header),
                 },
             )?;
             for (attr, value) in [
-                (A::Identifier, Value::String("DOC-REQIF".into())),
-                (A::Title, Value::String("Requirements".into())),
-                (A::CreationTime, Value::DateTime(EPOCH.into())),
+                (AttributeKind::Identifier, Value::String("DOC-REQIF".into())),
+                (AttributeKind::Title, Value::String("Requirements".into())),
+                (AttributeKind::CreationTime, Value::DateTime(EPOCH.into())),
                 (
-                    A::ReqIfVersion,
+                    AttributeKind::ReqIfVersion,
                     Value::String(crate::model::REQIF_SPEC_VERSION.into()),
                 ),
-                (A::ReqIfToolId, Value::String("cargo-reqif2".into())),
-                (A::SourceToolId, Value::String("cargo-reqif2".into())),
+                (
+                    AttributeKind::ReqIfToolId,
+                    Value::String("cargo-reqif2".into()),
+                ),
+                (
+                    AttributeKind::SourceToolId,
+                    Value::String("cargo-reqif2".into()),
+                ),
             ] {
-                resolver.default_attribute(&mut builder, r, &at, K::Header, attr, value)?;
+                resolver.default_attribute(&mut builder, r, &at, NodeKind::Header, attr, value)?;
             }
             resolver.emit(&mut builder, r, &at, Event::EndNode)?;
         }
@@ -2521,8 +2599,10 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             r,
             &at,
             Event::BeginNode {
-                class: NodeClass::Concrete(K::Content),
-                role: Some(R::Content),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::Content).expect("concrete kind"),
+                ),
+                role: Some(AssociationKind::Content),
             },
         )?;
         for (dr, declaration) in &resolver.declarations {
@@ -2530,7 +2610,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 continue;
             }
             let kind = family(&resolver.sources[r], declaration)?;
-            let role = K::Content
+            let role = NodeKind::Content
                 .associations()
                 .find(|a| a.association_type.is_composite() && kind.is_a(a.target))
                 .unwrap()
@@ -2552,25 +2632,35 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
     for (r, config) in profiles.values() {
         let fields = table(&resolver.sources[*r], config)?;
         for (value_key, type_key, family, role) in [
-            ("values", "type", "spec-object", R::SpecObjects),
+            (
+                "values",
+                "type",
+                "spec-object",
+                AssociationKind::SpecObjects,
+            ),
             (
                 "relation_values",
                 "relation_type",
                 "spec-relation",
-                R::SpecRelations,
+                AssociationKind::SpecRelations,
             ),
         ] {
             let Some(values) = fields.get(value_key) else {
                 continue;
             };
             let mut builder = ResourceBuilder::new(resolver.sources[*r].clone());
-            for (kind, role) in [(K::Root, None), (K::Content, Some(R::Content))] {
+            for (kind, role) in [
+                (NodeKind::Root, None),
+                (NodeKind::Content, Some(AssociationKind::Content)),
+            ] {
                 resolver.emit(
                     &mut builder,
                     *r,
                     config,
                     Event::BeginNode {
-                        class: NodeClass::Concrete(kind),
+                        class: NodeClass::Concrete(
+                            ReqIfNonAbstractNodeKind::new(kind).expect("concrete kind"),
+                        ),
                         role,
                     },
                 )?;
@@ -2732,7 +2822,7 @@ mod tests {
         );
         let def_id = store.find("AD").unwrap();
         let def = store.node(def_id).unwrap();
-        assert_eq!(def.kind(), K::AttributeDefinitionString);
+        assert_eq!(def.kind(), NodeKind::AttributeDefinitionString);
         assert_eq!(def.parent(), store.find("SOT"));
         assert_eq!(def.location().path.to_str(), Some("definition.toml"));
         assert_eq!(def.location().span, Some(1..8));
@@ -2744,7 +2834,7 @@ mod tests {
         assert_eq!(
             def.attributes()
                 .iter()
-                .find(|a| a.kind == A::Identifier)
+                .find(|a| a.kind == AttributeKind::Identifier)
                 .unwrap()
                 .location
                 .span,
@@ -2757,32 +2847,39 @@ mod tests {
         let header = store.node(store.find("DOC-REQIF").unwrap()).unwrap();
         assert_eq!(header.location().span, Some(0..0));
         assert_eq!(header.location().path.to_str(), Some("object.rs"));
-        assert_eq!(header.string(A::CreationTime), Some(EPOCH));
+        assert_eq!(header.string(AttributeKind::CreationTime), Some(EPOCH));
         assert_eq!(
             store
                 .node(store.find("DT").unwrap())
                 .unwrap()
-                .attribute(A::MaxLength),
+                .attribute(AttributeKind::MaxLength),
             Some(&Value::Integer(i64::MAX))
         );
     }
 
     #[test]
     fn xhtml_is_datatype_driven_and_retains_literal_provenance() {
-        let store = Store::join(fragments("xhtml", s("<p>A &amp; <em>B</em></p>"))).unwrap();
-        assert_eq!(store.of_kind(K::AttributeDefinitionXhtml).count(), 1);
-        let (_, value) = store.of_kind(K::AttributeValueXhtml).next().unwrap();
-        assert_eq!(value.reference(R::Definition), store.find("AD"));
-        assert_eq!(value.children()[0].role, R::TheValue);
+        let store = Store::join(fragments(
+            "xhtml",
+            s("<p>AttributeKind &amp; <em>B</em></p>"),
+        ))
+        .unwrap();
+        assert_eq!(store.of_kind(NodeKind::AttributeDefinitionXhtml).count(), 1);
+        let (_, value) = store.of_kind(NodeKind::AttributeValueXhtml).next().unwrap();
+        assert_eq!(
+            value.reference(AssociationKind::Definition),
+            store.find("AD")
+        );
+        assert_eq!(value.children()[0].role, AssociationKind::TheValue);
         let payload = &store.node(value.children()[0].node).unwrap().payloads()[0];
         assert_eq!(
             payload.content,
-            "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>A &amp; <em>B</em></p></div>"
+            "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>AttributeKind &amp; <em>B</em></p></div>"
         );
         assert_eq!(payload.location.path.to_str(), Some("object.rs"));
         assert_eq!(payload.location.span, Some(2..4));
         let store = Store::join(fragments("string", s("<p>not markup</p>"))).unwrap();
-        assert_eq!(store.of_kind(K::XhtmlContent).count(), 0);
+        assert_eq!(store.of_kind(NodeKind::XhtmlContent).count(), 0);
         for bad in [
             "<p>",
             "<script/>",
@@ -2812,20 +2909,20 @@ mod tests {
             (
                 "boolean",
                 scalar(Value::Boolean(true), 2..4),
-                K::AttributeValueBoolean,
+                NodeKind::AttributeValueBoolean,
             ),
             (
                 "integer",
                 scalar(Value::Integer(42), 2..4),
-                K::AttributeValueInteger,
+                NodeKind::AttributeValueInteger,
             ),
             (
                 "real",
                 scalar(Value::Float(4.2), 2..4),
-                K::AttributeValueReal,
+                NodeKind::AttributeValueReal,
             ),
-            ("date", s(EPOCH), K::AttributeValueDate),
-            ("string", s(EPOCH), K::AttributeValueString),
+            ("date", s(EPOCH), NodeKind::AttributeValueDate),
+            ("string", s(EPOCH), NodeKind::AttributeValueString),
         ] {
             let store = Store::join(fragments(name, value)).unwrap();
             assert_eq!(store.of_kind(kind).count(), 1);
@@ -2969,14 +3066,14 @@ mod tests {
             store
                 .node(store.find("DOC-REQIF").unwrap())
                 .unwrap()
-                .string(A::Title),
+                .string(AttributeKind::Title),
             Some("Shared")
         );
         assert_eq!(
             store
                 .node(store.find("AD").unwrap())
                 .unwrap()
-                .string(A::LastChange),
+                .string(AttributeKind::LastChange),
             Some("2026-01-01T00:00:00Z")
         );
         let mut resources = fragments("string", s("value"));
@@ -2993,23 +3090,27 @@ mod tests {
         let mut builder = ResourceBuilder::new(source.clone());
         for event in [
             Event::BeginNode {
-                class: NodeClass::Concrete(K::Root),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::Root).expect("concrete kind"),
+                ),
                 role: None,
             },
             Event::BeginNode {
-                class: NodeClass::Concrete(K::Header),
-                role: Some(R::Header),
+                class: NodeClass::Concrete(
+                    ReqIfNonAbstractNodeKind::new(NodeKind::Header).expect("concrete kind"),
+                ),
+                role: Some(AssociationKind::Header),
             },
         ] {
             builder.emit_from(&source, event, 0..0).unwrap();
         }
         for (kind, value) in [
-            (A::Identifier, Value::String("EXPLICIT".into())),
-            (A::CreationTime, Value::DateTime(EPOCH.into())),
-            (A::Title, Value::String("Explicit".into())),
-            (A::ReqIfVersion, Value::String("1.2".into())),
-            (A::ReqIfToolId, Value::String("test".into())),
-            (A::SourceToolId, Value::String("test".into())),
+            (AttributeKind::Identifier, Value::String("EXPLICIT".into())),
+            (AttributeKind::CreationTime, Value::DateTime(EPOCH.into())),
+            (AttributeKind::Title, Value::String("Explicit".into())),
+            (AttributeKind::ReqIfVersion, Value::String("1.2".into())),
+            (AttributeKind::ReqIfToolId, Value::String("test".into())),
+            (AttributeKind::SourceToolId, Value::String("test".into())),
         ] {
             builder
                 .emit_from(&source, Event::Attribute { kind, value }, 0..0)
@@ -3086,15 +3187,21 @@ mod tests {
     fn annotation_profiles_and_stable_identifiers() {
         let store = Store::join(annotated()).unwrap();
         let coverage = store
-            .of_kind(K::SpecObject)
+            .of_kind(NodeKind::SpecObject)
             .map(|(_, n)| n)
-            .find(|n| n.string(A::Identifier) != Some("REQ"))
+            .find(|n| n.string(AttributeKind::Identifier) != Some("REQ"))
             .unwrap();
         let values = coverage
             .children()
             .iter()
-            .filter(|c| c.role == R::Values)
-            .map(|c| store.node(c.node).unwrap().string(A::TheValue).unwrap())
+            .filter(|c| c.role == AssociationKind::Values)
+            .map(|c| {
+                store
+                    .node(c.node)
+                    .unwrap()
+                    .string(AttributeKind::TheValue)
+                    .unwrap()
+            })
             .collect::<Vec<_>>();
         assert!(values.contains(&"REQ"));
         assert!(values.contains(&"object.rs::module::function"));
@@ -3103,7 +3210,7 @@ mod tests {
             .children()
             .iter()
             .map(|c| store.node(c.node).unwrap())
-            .find(|n| n.string(A::TheValue) == Some("implementation"))
+            .find(|n| n.string(AttributeKind::TheValue) == Some("implementation"))
             .unwrap();
         assert_eq!(configured.location().path.to_str(), Some("coverage.toml"));
         assert_eq!(configured.attributes()[0].location.span, Some(2..4));
@@ -3177,18 +3284,24 @@ mod tests {
 
         let store = Store::join(resources).unwrap();
         let generated = store
-            .of_kind(K::SpecObject)
-            .find(|(_, node)| node.string(A::Identifier) != Some("REQ"))
+            .of_kind(NodeKind::SpecObject)
+            .find(|(_, node)| node.string(AttributeKind::Identifier) != Some("REQ"))
             .unwrap()
             .1;
         let value = generated
             .children()
             .iter()
             .map(|child| store.node(child.node).unwrap())
-            .find(|value| value.kind() == K::AttributeValueEnumeration)
+            .find(|value| value.kind() == NodeKind::AttributeValueEnumeration)
             .unwrap();
-        assert_eq!(value.reference(R::Definition), store.find("STATUS"));
-        assert_eq!(value.reference(R::Values), store.find("STATUS-ACTIVE"));
+        assert_eq!(
+            value.reference(AssociationKind::Definition),
+            store.find("STATUS")
+        );
+        assert_eq!(
+            value.reference(AssociationKind::Values),
+            store.find("STATUS-ACTIVE")
+        );
     }
 
     fn candidate(path: &str) -> Declaration {
@@ -3258,7 +3371,7 @@ mod tests {
         assert_eq!(
             Store::join(resources)
                 .unwrap()
-                .of_kind(K::SpecObject)
+                .of_kind(NodeKind::SpecObject)
                 .count(),
             1
         );
@@ -3384,13 +3497,23 @@ mod tests {
                 resources[0].authoring.declarations[1].value.span = 2..9;
             }
             let store = Store::join(resources).unwrap();
-            let (rel_id, relation) = store.of_kind(K::SpecRelation).next().unwrap();
-            let evidence_id = relation.reference(R::Source).unwrap();
+            let (rel_id, relation) = store.of_kind(NodeKind::SpecRelation).next().unwrap();
+            let evidence_id = relation.reference(AssociationKind::Source).unwrap();
             let evidence = store.node(evidence_id).unwrap();
-            assert_eq!(relation.reference(R::Target), store.find("REQ"));
-            assert_eq!(relation.reference(R::Type), store.find("SRT-IMPLEMENTS"));
-            assert_eq!(evidence.reference(R::Type), store.find("COVERAGE"));
-            let ids = [evidence, relation].map(|n| n.string(A::Identifier).unwrap().to_owned());
+            assert_eq!(
+                relation.reference(AssociationKind::Target),
+                store.find("REQ")
+            );
+            assert_eq!(
+                relation.reference(AssociationKind::Type),
+                store.find("SRT-IMPLEMENTS")
+            );
+            assert_eq!(
+                evidence.reference(AssociationKind::Type),
+                store.find("COVERAGE")
+            );
+            let ids = [evidence, relation]
+                .map(|n| n.string(AttributeKind::Identifier).unwrap().to_owned());
             assert!(ids[0].starts_with("C_"));
             assert!(ids[1].starts_with("R_"));
             primary_ids.push(ids);
@@ -3398,11 +3521,11 @@ mod tests {
                 let alt = node
                     .children()
                     .iter()
-                    .find(|c| c.role == R::AlternativeId)
+                    .find(|c| c.role == AssociationKind::AlternativeId)
                     .unwrap();
                 let alt = store.node(alt.node).unwrap();
                 let locator = "reqif-rust:module::function";
-                assert_eq!(alt.string(A::Identifier), Some(locator));
+                assert_eq!(alt.string(AttributeKind::Identifier), Some(locator));
                 assert_eq!(alt.parent(), Some(id));
                 assert_eq!(alt.location(), node.location());
                 assert!(store.find(locator).is_none());
@@ -3410,12 +3533,15 @@ mod tests {
             let value = relation
                 .children()
                 .iter()
-                .find(|c| c.role == R::Values)
+                .find(|c| c.role == AssociationKind::Values)
                 .unwrap();
             let value = store.node(value.node).unwrap();
-            assert_eq!(value.string(A::TheValue), Some("trace"));
+            assert_eq!(value.string(AttributeKind::TheValue), Some("trace"));
             assert_eq!(value.location().path.to_str(), Some("coverage.toml"));
-            assert_eq!(value.reference(R::Definition), store.find("REL-KIND"));
+            assert_eq!(
+                value.reference(AssociationKind::Definition),
+                store.find("REL-KIND")
+            );
         }
         assert_eq!(primary_ids[0], primary_ids[1]);
         for reverse in [false, true] {
@@ -3488,9 +3614,12 @@ mod tests {
             };
             fields.push(("alternative_id".into(), alternative));
             let store = Store::join(resources).unwrap();
-            assert_eq!(store.of_kind(K::AlternativeId).count(), 1);
-            let alt = store.of_kind(K::AlternativeId).next().unwrap().1;
-            assert_eq!(alt.string(A::Identifier), Some("external:anything"));
+            assert_eq!(store.of_kind(NodeKind::AlternativeId).count(), 1);
+            let alt = store.of_kind(NodeKind::AlternativeId).next().unwrap().1;
+            assert_eq!(
+                alt.string(AttributeKind::Identifier),
+                Some("external:anything")
+            );
             assert_eq!(alt.parent(), store.find("REQ"));
             assert!(store.find("external:anything").is_none());
         }
@@ -3536,21 +3665,21 @@ mod tests {
                 let AuthoringValueKind::Table(fields) = &mut declaration.value.kind else {
                     unreachable!()
                 };
-                // A shared external identifier must neither collide nor replace
+                // AttributeKind shared external identifier must neither collide nor replace
                 // the globally indexed identifiers of its owners.
                 fields.push(("alternative_id".into(), t(vec![("identifier", s("REQ"))])));
             }
         }
         let store = Store::join(resources).unwrap();
-        assert_eq!(store.of_kind(K::AlternativeId).count(), 9);
+        assert_eq!(store.of_kind(NodeKind::AlternativeId).count(), 9);
         assert_eq!(
             store.node(store.find("REQ").unwrap()).unwrap().kind(),
-            K::SpecObject
+            NodeKind::SpecObject
         );
-        for (_, node) in store.of_kind(K::AlternativeId) {
+        for (_, node) in store.of_kind(NodeKind::AlternativeId) {
             let owner = store.node(node.parent().unwrap()).unwrap();
-            assert!(owner.kind().is_a(K::Identifiable));
-            assert_eq!(node.string(A::Identifier), Some("REQ"));
+            assert!(owner.kind().is_a(NodeKind::Identifiable));
+            assert_eq!(node.string(AttributeKind::Identifier), Some("REQ"));
         }
     }
 
@@ -3583,7 +3712,10 @@ mod tests {
                     fails(resources, expected);
                 } else {
                     let store = Store::join(resources).unwrap();
-                    assert_eq!(store.of_kind(K::SpecRelation).count(), usize::from(used));
+                    assert_eq!(
+                        store.of_kind(NodeKind::SpecRelation).count(),
+                        usize::from(used)
+                    );
                 }
             }
         }
@@ -3685,7 +3817,7 @@ mod tests {
             .declarations
             .retain(|declaration| declaration.family != "annotation-use");
         let store = Store::join(resources).unwrap();
-        assert_eq!(store.of_kind(K::SpecObject).count(), 1);
+        assert_eq!(store.of_kind(NodeKind::SpecObject).count(), 1);
         assert!(store.find("PROFILE").is_none());
     }
 
@@ -3839,8 +3971,8 @@ mod tests {
         };
         let first = Store::join(inputs()).unwrap();
         let ids = first
-            .of_kind(K::SpecHierarchy)
-            .map(|(_, n)| n.string(A::Identifier).unwrap().to_owned())
+            .of_kind(NodeKind::SpecHierarchy)
+            .map(|(_, n)| n.string(AttributeKind::Identifier).unwrap().to_owned())
             .collect::<Vec<_>>();
         assert_ne!(ids[0], ids[1]);
         let mut resources = inputs();
@@ -3892,14 +4024,17 @@ mod tests {
             ],
         ));
         let store = Store::join(resources).unwrap();
-        let hierarchy = store.of_kind(K::SpecHierarchy).next().unwrap().1;
+        let hierarchy = store.of_kind(NodeKind::SpecHierarchy).next().unwrap().1;
         assert_eq!(hierarchy.parent(), store.find("SPEC"));
-        assert_eq!(hierarchy.reference(R::Object), store.find("REQ"));
+        assert_eq!(
+            hierarchy.reference(AssociationKind::Object),
+            store.find("REQ")
+        );
         assert_eq!(
             store
                 .node(store.find("REL").unwrap())
                 .unwrap()
-                .reference(R::Target),
+                .reference(AssociationKind::Target),
             store.find("REQ")
         );
         let mut resources = fragments("string", s("value"));
@@ -3924,7 +4059,7 @@ mod tests {
             store
                 .node(store.find("SPEC").unwrap())
                 .unwrap()
-                .reference(R::Type),
+                .reference(AssociationKind::Type),
             store.find("REQIF-SPECIFICATION-TYPE")
         );
     }
@@ -3939,7 +4074,7 @@ mod tests {
         assert_eq!(
             Store::join(resources)
                 .unwrap()
-                .of_kind(K::AttributeValueInteger)
+                .of_kind(NodeKind::AttributeValueInteger)
                 .count(),
             1
         );

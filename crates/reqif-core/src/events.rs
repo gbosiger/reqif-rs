@@ -5,8 +5,8 @@ use std::{borrow::Cow, ops::Range};
 
 use crate::{
     model::{
-        kinds::{ReqIfAssociationKind, ReqIfAttributeKind, ReqIfNodeKind, ReqIfValueKind},
-        schema::{ReqIfAssociationSpec, ReqIfAttributeSpec, ReqIfPayloadKind},
+        ReqIfAssociationKind, ReqIfAssociationSpec, ReqIfAttributeKind, ReqIfAttributeSpec,
+        ReqIfNodeKind, ReqIfNonAbstractNodeKind, ReqIfPayloadKind, ReqIfValueKind,
     },
     store::Diagnostic,
 };
@@ -15,14 +15,14 @@ use crate::{
 /// from the referenced datatype at join, never exposed in a validated document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeClass {
-    Concrete(ReqIfNodeKind),
+    Concrete(ReqIfNonAbstractNodeKind),
     AttributeDefinition,
 }
 
 impl NodeClass {
-    pub const fn base(self) -> ReqIfNodeKind {
+    pub(crate) fn schema_kind(self) -> ReqIfNodeKind {
         match self {
-            Self::Concrete(kind) => kind,
+            Self::Concrete(kind) => kind.kind(),
             Self::AttributeDefinition => ReqIfNodeKind::AttributeDefinition,
         }
     }
@@ -31,7 +31,7 @@ impl NodeClass {
         match self {
             Self::Concrete(class) => class.attribute(kind),
             Self::AttributeDefinition => ReqIfNodeKind::concrete()
-                .filter(|class| class.is_a(self.base()))
+                .filter(|class| class.is_a(ReqIfNodeKind::AttributeDefinition))
                 .find_map(|class| class.attribute(kind)),
         }
     }
@@ -42,7 +42,7 @@ impl NodeClass {
         match self {
             Self::Concrete(class) => class.association(role),
             Self::AttributeDefinition => ReqIfNodeKind::concrete()
-                .filter(|class| class.is_a(self.base()))
+                .filter(|class| class.is_a(ReqIfNodeKind::AttributeDefinition))
                 .find_map(|class| class.association(role)),
         }
     }

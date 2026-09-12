@@ -13,11 +13,11 @@ use mlua::{
 use reqif_core::{
     events::Value,
     model::{
+        kinds::ReqIfPayloadKind as PayloadKind,
         kinds::{
             ReqIfAssociationKind as Role, ReqIfAttributeKind as AttributeKind,
             ReqIfNodeKind as Kind,
         },
-        schema::ReqIfPayloadKind as PayloadKind,
     },
     store::{Location, Node, Store},
 };
