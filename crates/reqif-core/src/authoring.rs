@@ -1,6 +1,17 @@
 //! Generic, spanned authoring syntax shared by compact TOML and Rust.
 //! These records are syntax, not a second ReqIF structural schema.
 use crate::events::Value;
+use crate::{
+    events::{Event, NodeClass},
+    model::{
+        ReqIfAssociationKind as AssociationKind, ReqIfAttributeKind as AttributeKind,
+        ReqIfNodeKind as NodeKind, ReqIfNonAbstractNodeKind as NonAbstractNodeKind,
+        ReqIfPayloadKind, ReqIfValueKind as ValueKind,
+    },
+    source::LoadedSource,
+    store::{Diagnostic, Location, ResourceBuilder, ResourceStore},
+};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,18 +81,6 @@ struct Annotation {
     modules: Vec<String>,
     span: Range<usize>,
 }
-
-use crate::{
-    events::{Event, NodeClass},
-    model::{
-        ReqIfAssociationKind as AssociationKind, ReqIfAttributeKind as AttributeKind,
-        ReqIfNodeKind as NodeKind, ReqIfNonAbstractNodeKind, ReqIfPayloadKind,
-        ReqIfValueKind as ValueKind,
-    },
-    source::LoadedSource,
-    store::{Diagnostic, Location, ResourceBuilder, ResourceStore},
-};
-use std::collections::{BTreeMap, HashMap};
 
 const EPOCH: &str = "1970-01-01T00:00:00Z";
 type Fields<'a> = BTreeMap<&'a str, &'a AuthoringValue>;
@@ -226,13 +225,13 @@ fn spelling(name: impl std::fmt::Debug) -> String {
 
 fn select(
     base: NodeKind,
-    role: AssociationKind,
+    association: AssociationKind,
     target: NodeKind,
-) -> Option<ReqIfNonAbstractNodeKind> {
+) -> Option<NonAbstractNodeKind> {
     NodeKind::concrete().find(|kind| {
         kind.is_a(base)
             && kind
-                .association(role)
+                .association(association)
                 .is_some_and(|s| target.is_a(s.target))
     })
 }
@@ -289,7 +288,7 @@ fn family(source: &LoadedSource, declaration: &Declaration) -> Result<NodeClass,
         Ok(NodeClass::UnresolvedAttributeDefinition)
     } else {
         Ok(NodeClass::Concrete(
-            ReqIfNonAbstractNodeKind::new(kind).expect("authoring family must be concrete"),
+            NonAbstractNodeKind::new(kind).expect("authoring family must be concrete"),
         ))
     }
 }
@@ -379,7 +378,7 @@ impl Resolver {
         }
     }
 
-    fn definition_kind(&self, id: &str) -> Result<ReqIfNonAbstractNodeKind, Diagnostic> {
+    fn definition_kind(&self, id: &str) -> Result<NonAbstractNodeKind, Diagnostic> {
         let (r, declaration) = &self.declarations[self.indices[id]];
         let source = &self.sources[*r];
         let fields = table(source, &declaration.value)?;
@@ -431,8 +430,7 @@ impl Resolver {
                 value,
                 Event::BeginNode {
                     class: NodeClass::Concrete(
-                        ReqIfNonAbstractNodeKind::new(NodeKind::XhtmlContent)
-                            .expect("concrete kind"),
+                        NonAbstractNodeKind::new(NodeKind::XhtmlContent).expect("concrete kind"),
                     ),
                     role: Some(AssociationKind::TheValue),
                 },
@@ -484,7 +482,7 @@ impl Resolver {
             value,
             Event::BeginNode {
                 class: NodeClass::Concrete(
-                    ReqIfNonAbstractNodeKind::new(NodeKind::EnumValue).expect("concrete kind"),
+                    NonAbstractNodeKind::new(NodeKind::EnumValue).expect("concrete kind"),
                 ),
                 role: Some(AssociationKind::SpecifiedValues),
             },
@@ -548,7 +546,7 @@ impl Resolver {
             value,
             Event::BeginNode {
                 class: NodeClass::Concrete(
-                    ReqIfNonAbstractNodeKind::new(NodeKind::AlternativeId).expect("concrete kind"),
+                    NonAbstractNodeKind::new(NodeKind::AlternativeId).expect("concrete kind"),
                 ),
                 role: Some(AssociationKind::AlternativeId),
             },
@@ -568,7 +566,7 @@ impl Resolver {
             value,
             Event::BeginNode {
                 class: NodeClass::Concrete(
-                    ReqIfNonAbstractNodeKind::new(NodeKind::EmbeddedValue).expect("concrete kind"),
+                    NonAbstractNodeKind::new(NodeKind::EmbeddedValue).expect("concrete kind"),
                 ),
                 role: Some(AssociationKind::Properties),
             },
@@ -654,7 +652,7 @@ impl Resolver {
             node_value,
             Event::BeginNode {
                 class: NodeClass::Concrete(
-                    ReqIfNonAbstractNodeKind::new(NodeKind::SpecHierarchy).expect("concrete kind"),
+                    NonAbstractNodeKind::new(NodeKind::SpecHierarchy).expect("concrete kind"),
                 ),
                 role: Some(AssociationKind::Children),
             },
@@ -726,7 +724,7 @@ impl Resolver {
                         field,
                         Event::BeginNode {
                             class: NodeClass::Concrete(
-                                ReqIfNonAbstractNodeKind::new(NodeKind::AlternativeId)
+                                NonAbstractNodeKind::new(NodeKind::AlternativeId)
                                     .expect("concrete kind"),
                             ),
                             role: Some(AssociationKind::AlternativeId),
@@ -796,7 +794,7 @@ impl Resolver {
                     node_value,
                     Event::BeginNode {
                         class: NodeClass::Concrete(
-                            ReqIfNonAbstractNodeKind::new(NodeKind::AlternativeId)
+                            NonAbstractNodeKind::new(NodeKind::AlternativeId)
                                 .expect("concrete kind"),
                         ),
                         role: Some(AssociationKind::AlternativeId),
@@ -896,7 +894,7 @@ impl Resolver {
                     value,
                     Event::BeginNode {
                         class: NodeClass::Concrete(
-                            ReqIfNonAbstractNodeKind::new(NodeKind::AlternativeId)
+                            NonAbstractNodeKind::new(NodeKind::AlternativeId)
                                 .expect("concrete kind"),
                         ),
                         role: Some(AssociationKind::AlternativeId),
@@ -2080,7 +2078,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 )
             })?;
             if resolver.definition_kind(definition)?
-                != ReqIfNonAbstractNodeKind::new(NodeKind::AttributeDefinitionString)
+                != NonAbstractNodeKind::new(NodeKind::AttributeDefinitionString)
                     .expect("concrete kind")
             {
                 return Err(error(
@@ -2569,7 +2567,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             &at,
             Event::BeginNode {
                 class: NodeClass::Concrete(
-                    ReqIfNonAbstractNodeKind::new(NodeKind::Root).expect("concrete kind"),
+                    NonAbstractNodeKind::new(NodeKind::Root).expect("concrete kind"),
                 ),
                 role: None,
             },
@@ -2581,7 +2579,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 &at,
                 Event::BeginNode {
                     class: NodeClass::Concrete(
-                        ReqIfNonAbstractNodeKind::new(NodeKind::Header).expect("concrete kind"),
+                        NonAbstractNodeKind::new(NodeKind::Header).expect("concrete kind"),
                     ),
                     role: Some(AssociationKind::Header),
                 },
@@ -2613,7 +2611,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             &at,
             Event::BeginNode {
                 class: NodeClass::Concrete(
-                    ReqIfNonAbstractNodeKind::new(NodeKind::Content).expect("concrete kind"),
+                    NonAbstractNodeKind::new(NodeKind::Content).expect("concrete kind"),
                 ),
                 role: Some(AssociationKind::Content),
             },
@@ -2672,7 +2670,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                     config,
                     Event::BeginNode {
                         class: NodeClass::Concrete(
-                            ReqIfNonAbstractNodeKind::new(kind).expect("concrete kind"),
+                            NonAbstractNodeKind::new(kind).expect("concrete kind"),
                         ),
                         role,
                     },
@@ -3104,13 +3102,13 @@ mod tests {
         for event in [
             Event::BeginNode {
                 class: NodeClass::Concrete(
-                    ReqIfNonAbstractNodeKind::new(NodeKind::Root).expect("concrete kind"),
+                    NonAbstractNodeKind::new(NodeKind::Root).expect("concrete kind"),
                 ),
                 role: None,
             },
             Event::BeginNode {
                 class: NodeClass::Concrete(
-                    ReqIfNonAbstractNodeKind::new(NodeKind::Header).expect("concrete kind"),
+                    NonAbstractNodeKind::new(NodeKind::Header).expect("concrete kind"),
                 ),
                 role: Some(AssociationKind::Header),
             },

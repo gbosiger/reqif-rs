@@ -1,97 +1,21 @@
 use crate::model::kinds::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ReqIfCardinality {
-    // 0..1
-    Optional,
-    // 1
-    Required,
-    // 0..*
-    OptionalMany,
-    // 1..*
-    RequiredMany,
-}
-
-impl ReqIfCardinality {
-    pub fn min_occurs(self) -> usize {
-        match self {
-            Self::Optional | Self::OptionalMany => 0,
-            Self::Required | Self::RequiredMany => 1,
-        }
-    }
-
-    pub fn max_occurs(self) -> Option<usize> {
-        match self {
-            Self::Optional | Self::Required => Some(1),
-            Self::OptionalMany | Self::RequiredMany => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ReqIfAssociationType {
-    Composite,
-    LocalReference,
-    GlobalReference,
-}
-
-impl ReqIfAssociationType {
-    pub fn is_composite(self) -> bool {
-        matches!(self, Self::Composite)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ReqIfAttributeSpec {
     pub kind: ReqIfAttributeKind,
-    pub cardinality: ReqIfCardinality,
+    pub cardinality: ReqIfCardinalityKind,
     pub datatype: ReqIfValueKind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ReqIfAssociationSpec {
-    pub role: ReqIfAssociationKind,
+    pub kind: ReqIfAssociationKind,
     pub target: ReqIfNodeKind,
-    pub association_type: ReqIfAssociationType,
-    pub cardinality: ReqIfCardinality,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct NodeSpec {
-    pub is_abstract: bool,
-    pub base: Option<ReqIfNodeKind>,
-    pub associations: &'static [ReqIfAssociationSpec],
-    pub attributes: &'static [ReqIfAttributeSpec],
-    pub payload: ReqIfPayloadKind,
-}
-
-impl ReqIfNonAbstractNodeKind {
-    pub fn is_a(self, expected: ReqIfNodeKind) -> bool {
-        self.kind().is_a(expected)
-    }
-
-    pub fn association(self, role: ReqIfAssociationKind) -> Option<ReqIfAssociationSpec> {
-        self.kind().association(role)
-    }
-
-    pub fn attribute(self, attribute: ReqIfAttributeKind) -> Option<ReqIfAttributeSpec> {
-        self.kind().attribute(attribute)
-    }
+    pub association_type: ReqIfAssociationTypeKind,
+    pub cardinality: ReqIfCardinalityKind,
 }
 
 impl ReqIfNodeKind {
-    pub(crate) fn concrete() -> impl Iterator<Item = ReqIfNonAbstractNodeKind> {
-        Self::CONCRETE_REGISTRY.iter().copied()
-    }
-
-    pub const fn is_abstract(self) -> bool {
-        self.spec().is_abstract
-    }
-
-    pub(crate) fn base(self) -> Option<Self> {
-        self.spec().base
-    }
-
     pub(crate) fn payload(self) -> ReqIfPayloadKind {
         self.spec().payload
     }

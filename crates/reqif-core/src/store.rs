@@ -8,7 +8,7 @@ use crate::{
     events::{Event, EventSink, NodeClass, Value},
     model::{
         ReqIfAssociationKind as AssociationKind, ReqIfAttributeKind as AttributeKind,
-        ReqIfCardinality, ReqIfNodeKind as NodeKind, ReqIfNonAbstractNodeKind,
+        ReqIfCardinalityKind, ReqIfNodeKind as NodeKind, ReqIfNonAbstractNodeKind,
         ReqIfPayloadKind as PayloadKind,
     },
     source::LoadedSource,
@@ -633,7 +633,7 @@ fn accepts_child(owner: NodeClass, role: AssociationKind, child: NodeClass) -> b
 }
 
 fn check_single(
-    cardinality: ReqIfCardinality,
+    cardinality: ReqIfCardinalityKind,
     first: Option<&Location>,
     location: &Location,
     property: String,

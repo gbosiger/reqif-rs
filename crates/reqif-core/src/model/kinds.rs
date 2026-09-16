@@ -1,6 +1,5 @@
 pub use crate::model::spec::ReqIfNodeKind;
 
-/// A property's identity is independent of its target node kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReqIfAssociationKind {
     Header,
@@ -68,52 +67,53 @@ pub enum ReqIfValueKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ReqIfNonAbstractNodeKind(ReqIfNodeKind);
+pub enum ReqIfCardinalityKind {
+    // 0..1
+    Optional,
+    // 1
+    Required,
+    // 0..*
+    OptionalMany,
+    // 1..*
+    RequiredMany,
+}
 
-impl ReqIfNonAbstractNodeKind {
-    pub const fn new(kind: ReqIfNodeKind) -> Option<Self> {
-        if kind.is_abstract() {
-            None
-        } else {
-            Some(Self(kind))
+impl ReqIfCardinalityKind {
+    pub fn min_occurs(self) -> usize {
+        match self {
+            Self::Optional | Self::OptionalMany => 0,
+            Self::Required | Self::RequiredMany => 1,
         }
     }
 
-    pub const fn kind(self) -> ReqIfNodeKind {
-        self.0
+    pub fn max_occurs(self) -> Option<usize> {
+        match self {
+            Self::Optional | Self::Required => Some(1),
+            Self::OptionalMany | Self::RequiredMany => None,
+        }
     }
 }
 
-/// Select the concrete attribute-definition class for a datatype class.
-///
-/// This is the shared model rule used by syntax adapters and the batch join;
-/// the datatype reference, not the authored value's literal shape, selects the
-/// definition family.
-pub fn attribute_definition_kind(datatype: ReqIfNodeKind) -> Option<ReqIfNonAbstractNodeKind> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReqIfAssociationTypeKind {
+    Composite,
+    LocalReference,
+    GlobalReference,
+}
+
+impl ReqIfAssociationTypeKind {
+    pub fn is_composite(self) -> bool {
+        matches!(self, Self::Composite)
+    }
+}
+
+pub fn attribute_definition_kind(datatype: ReqIfNodeKind) -> Option<ReqIfNodeKind> {
     ReqIfNodeKind::concrete().find(|kind| {
         kind.is_a(ReqIfNodeKind::AttributeDefinition)
             && kind
                 .association(ReqIfAssociationKind::Type)
                 .is_some_and(|spec| datatype.is_a(spec.target))
     })
-}
-
-impl TryFrom<ReqIfNodeKind> for ReqIfNonAbstractNodeKind {
-    type Error = ReqIfNodeKind;
-
-    fn try_from(kind: ReqIfNodeKind) -> Result<Self, Self::Error> {
-        if kind.is_abstract() {
-            Err(kind)
-        } else {
-            Ok(Self(kind))
-        }
-    }
-}
-
-impl From<ReqIfNonAbstractNodeKind> for ReqIfNodeKind {
-    fn from(kind: ReqIfNonAbstractNodeKind) -> Self {
-        kind.0
-    }
 }
 
 /// Payloads are not ordinary scalar attributes. XML handling must preserve
@@ -128,9 +128,10 @@ pub enum ReqIfPayloadKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::schema::{ReqIfAssociationType, ReqIfCardinality as C};
     use ReqIfAssociationKind as R;
+    use ReqIfAssociationTypeKind;
     use ReqIfAttributeKind as A;
+    use ReqIfCardinalityKind as C;
     use ReqIfNodeKind as N;
 
     #[test]
@@ -378,11 +379,9 @@ mod tests {
             assert!(definition.accepts(R::Type, datatype.try_into().unwrap()));
             assert!(definition.contains(R::DefaultValue, value.try_into().unwrap()));
             assert!(value.accepts(R::Definition, definition.try_into().unwrap()));
-            assert!(
-                !value
-                    .associations()
-                    .any(|a| a.target == N::SpecElementWithAttributes)
-            );
+            assert!(!value
+                .associations()
+                .any(|a| a.target == N::SpecElementWithAttributes));
         }
     }
 
@@ -394,14 +393,14 @@ mod tests {
         assert_ne!(source.role, target.role);
         assert_eq!(
             source.association_type,
-            ReqIfAssociationType::GlobalReference
+            ReqIfAssociationKind::GlobalReference
         );
         assert_eq!(
             N::SpecRelation
                 .association(R::Type)
                 .unwrap()
                 .association_type,
-            ReqIfAssociationType::LocalReference
+            ReqIfAssociationKind::LocalReference
         );
         assert_eq!(
             N::AttributeValueXhtml
@@ -429,7 +428,7 @@ mod tests {
         );
         for role in [R::SourceSpecification, R::TargetSpecification] {
             let spec = N::RelationGroup.association(role).unwrap();
-            assert_eq!(spec.association_type, ReqIfAssociationType::GlobalReference);
+            assert_eq!(spec.association_type, ReqIfAssociationKind::GlobalReference);
             assert_eq!(spec.cardinality, C::Required);
         }
         assert_eq!(N::XhtmlContent.payload(), ReqIfPayloadKind::Xhtml);
