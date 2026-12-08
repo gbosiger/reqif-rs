@@ -1,30 +1,29 @@
-# Compile-Time Model
+# Model Metadata
 
-`reqif-core::model` is the sole structural authority. The node registry generates
-marker types, `ReqIfNodeKind`, and descriptors. Classes declare one direct base and
-only their local attributes and associations; inherited properties are resolved
-centrally.
+`reqif-core::model` is the structural authority. Its static schema generates
+`ReqIfNodeKind`, the concrete-kind registry, and class descriptors. Classes
+declare at most one direct base and only their local attributes and associations.
+Schema queries resolve inherited properties.
 
-Constant checks reject inheritance cycles, concrete base classes, duplicate or
+Workspace tests check for inheritance cycles, concrete base classes, duplicate or
 redeclared inherited properties, invalid reference targets, associations without
-concrete targets, and mismatched default-value/definition families.
+concrete targets, and mismatched default-value and definition families.
 
-Clients can declare checked schema edges:
+Adapters can ask whether a containment role accepts a concrete kind:
 
 ```rust
 use reqif_core::model::{
-    kinds::ReqIfAssociationKind as R,
-    nodes::{ReqIfContent, ReqIfDatatypeDefinitionString},
-    schema::SchemaEdge,
+    ReqIfAssociationKind as Role, ReqIfNodeKind as Kind, ReqIfNonAbstractNodeKind,
 };
 
-const STRING_DATATYPE: SchemaEdge<ReqIfContent, ReqIfDatatypeDefinitionString> =
-    SchemaEdge::new(R::Datatypes);
+let string_datatype = ReqIfNonAbstractNodeKind::new(Kind::DatatypeDefinitionString)
+    .expect("string datatypes are concrete");
+assert!(Kind::Content.contains(Role::Datatypes, string_datatype));
 ```
 
-A wrong role or target fails compilation in const context. These checks establish
-model consistency; they cannot validate runtime document values or prove normative
-ReqIF conformance.
+This query checks class compatibility. Counts, required properties, reference
+resolution, and datatype constraints are checked on actual documents by the
+builder and join. Neither layer establishes full ReqIF conformance.
 
 `SchemaCursor` uses the same metadata for dynamic paths. It accepts concrete
 subclasses in abstract containment slots and retains incoming roles, but does not

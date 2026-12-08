@@ -2,6 +2,7 @@
 name = "reqif-lua"
 version = "0.1.0"
 edition = "2024"
+rust-version.workspace = true
 description = "Sandboxed Lua policy evaluation for reqif-core documents"
 
 [dependencies]

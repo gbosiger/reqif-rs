@@ -2,6 +2,7 @@
 name = "reqif-lua-policy-demo"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [package.metadata.req]

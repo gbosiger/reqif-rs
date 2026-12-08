@@ -95,6 +95,92 @@ reqif.report{
     assert_eq!(diagnostics[0].related.len(), 2);
 }
 
+fn store_with_alternative_ids() -> Store {
+    let fragments = [
+        (
+            "first.toml",
+            r#"[reqif]
+spec-object-type = [{id = "SOT"}]
+spec-object = [{id = "REQ-1", type = "SOT"}]
+"#,
+        ),
+        (
+            "second.toml",
+            r#"[reqif]
+spec-object = [
+  {id = "REQ-2", type = "SOT", alternative_id = "REQ-1"},
+  {id = "REQ-3", type = "SOT", alternative_id = "ALT-ONLY"},
+]
+"#,
+        ),
+    ];
+    let resources = fragments
+        .into_iter()
+        .map(|(path, text)| reqif_toml::load(LoadedSource::new(path.into(), text.into())).unwrap())
+        .collect();
+    Store::join(resources).unwrap()
+}
+
+#[test]
+fn alternative_id_collision_keeps_canonical_report_locations() {
+    let store = store_with_alternative_ids();
+    let location = store.node(store.find("REQ-1").unwrap()).unwrap().location();
+    assert_eq!(location.path, Path::new("first.toml"));
+
+    let diagnostics = LuaPolicy::new(
+        "canonical locations",
+        r#"
+local requirement = reqif.find("REQ-1")
+assert(requirement.id == "REQ-1")
+assert(reqif.find("REQ-2").alternative_ids[1] == "REQ-1")
+reqif.report{
+  severity = "warning", rule = "canonical", message = "check requirement",
+  subject = requirement, related = {"REQ-1"},
+}
+"#,
+    )
+    .run(&store)
+    .unwrap();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].subject.as_deref(), Some("REQ-1"));
+    assert_eq!(diagnostics[0].location.as_ref(), Some(location));
+    assert_eq!(diagnostics[0].related, std::slice::from_ref(location));
+}
+
+#[test]
+fn alternative_id_only_is_unknown_to_identifier_lookups() {
+    let store = store_with_alternative_ids();
+    LuaPolicy::new(
+        "alternative ID is metadata",
+        r#"
+assert(reqif.find("REQ-3").alternative_ids[1] == "ALT-ONLY")
+assert(reqif.find("ALT-ONLY") == nil)
+assert(reqif.value("ALT-ONLY", "ATTR") == nil)
+"#,
+    )
+    .run(&store)
+    .unwrap();
+
+    for (script, expected) in [
+        (r#"reqif.incoming("ALT-ONLY")"#, "unknown ReqIF identifier"),
+        (r#"reqif.outgoing("ALT-ONLY")"#, "unknown ReqIF identifier"),
+        (
+            r#"reqif.report{severity="warning", rule="lookup", message="check", subject="ALT-ONLY"}"#,
+            "unknown report identifier",
+        ),
+        (
+            r#"reqif.report{severity="warning", rule="lookup", message="check", related={"ALT-ONLY"}}"#,
+            "unknown report identifier",
+        ),
+    ] {
+        let error = LuaPolicy::new("unknown alternative ID", script)
+            .run(&store)
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains(expected) && message.contains("ALT-ONLY"));
+    }
+}
+
 #[test]
 fn malformed_and_unknown_reports_fail_execution() {
     let store = store();

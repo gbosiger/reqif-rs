@@ -25,6 +25,6 @@
 - [Internals](internals/README.md)
     - [Loading and Validation](internals/loading.md)
     - [Parser Adapters](internals/adapters.md)
-    - [Compile-Time Model](internals/model.md)
+    - [Model Metadata](internals/model.md)
     - [Incremental Source Stores](internals/incremental.md)
 - [Development](development.md)

@@ -290,7 +290,7 @@ registrations fail. Generated annotation objects cannot become annotation target
 Optional `id_prefix` derives the generated object ID from the prefix and final Rust
 item name, uppercasing the item while preserving underscores; omitted prefixes retain
 stable `C_<uuid>` IDs. Collisions fail.
-See root `README.md` for a complete usable shared-definition and annotation example.
+See `examples/coverage-demo` for a complete shared-definition and annotation example.
 
 Project `macros` entries match exact paths or explicitly registered bare names;
 list qualified paths without leading `::`, though uses may include it.
@@ -377,7 +377,7 @@ duplicates, and `multi_valued` for ordinary and default values.
 `reqif-core::model` is the sole structural authority. The TOML adapter walks a
 generic span-preserving `toml_edit` syntax tree; it must not introduce ReqIF-shaped
 DTOs or a second structural schema. `reqif-toml/src/bindings.rs` supplies authoring
-spellings/aliases and family discriminators only. Const checks verify family
+spellings/aliases and family discriminators only. Binding tests verify family
 subclasses, effective containment slots, and inferred definition containment;
 scalar types, required properties, cardinalities, and association shape come from
 the core model. Compact TOML/YAML, Markdown, and native Rust retain generic spanned
@@ -395,7 +395,7 @@ provenance. A failed emit poisons the builder; `finish` cannot return partial
 success. The TOML adapter exposes `emit` and `emit_at` separately from `load`, so
 syntax emission to a recording sink is not evidence of instance validity.
 
-Nested untagged definitions emit builder-only `NodeClass::AttributeDefinition`.
+Nested untagged definitions emit builder-only `NodeClass::UnresolvedAttributeDefinition`.
 At join, the referenced datatype selects a concrete definition class using the
 model's `Type` association, even across resources. Join rechecks its concrete
 shape and targets before exposing a validated node. Do not add a parallel
@@ -405,9 +405,9 @@ The builder and join use inherited model metadata for structural checks.
 `Store::join` additionally validates identifiers, references, timestamps, attribute
 ownership, duplicate values, string and numeric constraints, and XHTML for the
 supported subset.
-Reference resolution consults concrete-kind association metadata, not three
-dedicated const schema edges. Other families still require semantic validation
-before enabling them at join; structural emission alone does not enable support.
+Reference resolution consults concrete-kind association metadata. Other families
+still require semantic validation at join; structural emission alone does not
+enable support.
 
 Legacy containment must be expressed through nested TOML tables, not declaration-order
 conventions between sibling arrays. Compact ownership uses explicit `attributes`
@@ -415,10 +415,9 @@ references instead. `crates/reqif-toml/tests/authoring.rs` parses
 this example as generic TOML and checks enumeration-literal and
 attribute-definition ownership. It does not load the draft into a validated store.
 
-The static schema in `reqif-core` is checked at compile time. Its marker types
-and const `SchemaEdge` declarations check class/role compatibility, not the
-contents of user-authored documents. Identifier resolution, occurrence counts,
-datatype bounds, and other instance constraints still require runtime validation.
+The static schema in `reqif-core` generates descriptors and a concrete-kind
+registry. Tests check schema consistency; the builder and join check
+class/role compatibility and validate authored document instances.
 Legacy structural input requires explicit `last_change` and header
 `creation_time` as RFC3339 strings. This larger draft omits timestamps and the
 enumeration literal's required `properties`/`other_content`, so it is not accepted
@@ -565,7 +564,8 @@ documentation-fence and project-annotation spans in the original Rust source.
 Use the read-only generic query API: `of_kind` selects an exact concrete kind,
 `find` returns an identifier's handle, `node` retrieves its record, `reference`
 follows a resolved role, and `string` reads a textual scalar. Traverse containment
-through `children`; handles are arena-local. See `README.md` for a query example.
+through `children`; handles are arena-local. See `book/src/reference/querying.md`
+for a query example.
 Keep custom checks and output adapters separate from loading. SQL/SQLite remains
 deferred; Lua policy is a post-join read-only layer, not a loader or mutable adapter.
 Measure concurrency and memory
@@ -573,3 +573,11 @@ costs before adding interning or alternative storage; bounded workers do not bou
 total document memory. Compact resolution retains syntax and clones owned
 sources/values during lowering; do not promise zero-copy or bounded-memory
 performance without measurements.
+
+<!-- worktree-tickets -->
+## Worktree Tickets
+
+Use the project work-prepare, work-execute, and work-commit skills; each selects
+relevant references from `.workkit/docs/`. `CONVENTION.md` is an index, not a
+required full-context read. Run `./.workkit/work --help` for commands.
+Preserve ticket IDs in commits.

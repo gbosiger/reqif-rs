@@ -35,8 +35,70 @@ impl ResourceLoader for TomlLoader {
 }
 
 /// Builds an unjoined resource from one TOML source.
+///
 /// Compact declarations retain native values and spans for resolution at join.
 /// Authored nodes supporting AlternativeId receive source locators unless explicit.
+///
+/// # Examples
+///
+/// Load two compact TOML fragments, then follow a relation whose target is
+/// declared in the other fragment. The supplied paths identify the sources in
+/// diagnostics and locators; this example keeps both fragments in memory.
+///
+/// ```
+/// use reqif_core::{
+///     model::kinds::{ReqIfAssociationKind as R, ReqIfAttributeKind as A},
+///     source::LoadedSource,
+///     store::{Diagnostic, Store},
+/// };
+/// use reqif_toml::load;
+///
+/// fn main() -> Result<(), Vec<Diagnostic>> {
+///     let system = load(LoadedSource::new(
+///         "system.toml".into(),
+///         r#"
+/// [reqif]
+/// spec-object-type = [{ id = "SOT-REQ" }]
+/// spec-relation-type = [{ id = "SRT-REFINES" }]
+/// spec-object = [{ id = "REQ-SYSTEM", type = "SOT-REQ" }]
+/// "#
+///         .into(),
+///     ))?;
+///     let design = load(LoadedSource::new(
+///         "design.toml".into(),
+///         r#"
+/// [reqif]
+/// spec-object = [{ id = "REQ-DESIGN", type = "SOT-REQ" }]
+///
+/// [[reqif.spec-relation]]
+/// id = "REL-REFINES"
+/// type = "SRT-REFINES"
+/// source = "REQ-DESIGN"
+/// target = "REQ-SYSTEM"
+/// "#
+///         .into(),
+///     ))?;
+///
+///     let store = Store::join(vec![system, design])?;
+///     let relation = store
+///         .find("REL-REFINES")
+///         .and_then(|id| store.node(id))
+///         .expect("the relation was declared above");
+///     let target = relation
+///         .reference(R::Target)
+///         .and_then(|id| store.node(id))
+///         .expect("the joined relation has a resolved target");
+///
+///     assert_eq!(target.string(A::Identifier), Some("REQ-SYSTEM"));
+///     Ok(())
+/// }
+/// ```
+///
+/// # Errors
+///
+/// Returns diagnostics for invalid TOML or resource construction errors.
+/// [`Store::join`](reqif_core::store::Store::join) reports errors that require
+/// resolving or validating the assembled document.
 pub fn load(source: LoadedSource) -> Result<ResourceStore, Vec<Diagnostic>> {
     let mut builder = ResourceBuilder::new(source.clone());
     let mut declarations = Vec::new();

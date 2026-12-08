@@ -227,18 +227,29 @@ impl ResourceStore {
         self.discard
     }
 
-    fn declaration(&self, identifier: &str) -> Option<&Node<NodeClass>> {
-        self.arena.iter().find(|node| {
-            node.class.schema_kind().is_a(NodeKind::Identifiable)
-                && node.string(AttributeKind::Identifier) == Some(identifier)
-        })
+    fn declaration(&self, identifier: &str) -> Option<(NodeId, &Node<NodeClass>)> {
+        self.arena
+            .iter()
+            .enumerate()
+            .find(|(_, node)| {
+                let kind = node.class.schema_kind();
+                (kind == NodeKind::Header || kind.is_a(NodeKind::Identifiable))
+                    && node.string(AttributeKind::Identifier) == Some(identifier)
+            })
+            .map(|(index, node)| (NodeId(index), node))
     }
 
     pub(crate) fn validate_profile_values(
         &self,
         resources: &[ResourceStore],
     ) -> Result<(), Diagnostic> {
-        let find = |id: &str| resources.iter().find_map(|r| r.declaration(id));
+        let find = |id: &str| {
+            resources.iter().enumerate().find_map(|(index, resource)| {
+                resource
+                    .declaration(id)
+                    .map(|(node_id, node)| ((index, node_id), node))
+            })
+        };
         let mut errors = Vec::new();
         for node in &self.arena {
             for attr in &node.attributes {
@@ -254,14 +265,52 @@ impl ResourceStore {
                 .references
                 .iter()
                 .find(|r| r.role == AssociationKind::Definition)
-                && let Some(definition) = find(&definition.identifier)
+                && let Some((_, definition)) = find(&definition.identifier)
                 && let Some(datatype) = definition
                     .references
                     .iter()
                     .find(|r| r.role == AssociationKind::Type)
-                && let Some(datatype) = find(&datatype.identifier)
+                && let Some((datatype_id, datatype)) = find(&datatype.identifier)
             {
-                validate_value(node, datatype, &mut errors);
+                let kind = node.class.schema_kind();
+                if kind == NodeKind::AttributeValueEnumeration {
+                    let expected = kind
+                        .association(AssociationKind::Values)
+                        .expect("enumeration values have a literal association")
+                        .target;
+                    validate_enumeration_value(
+                        node,
+                        definition,
+                        |selection| {
+                            let Some(((resource, _), literal)) = find(&selection.identifier) else {
+                                return Err(diagnostic(
+                                    &selection.location,
+                                    format!(
+                                        "missing {expected:?} reference {:?}; external references are not supported",
+                                        selection.identifier
+                                    ),
+                                ));
+                            };
+                            let actual = literal.class.schema_kind();
+                            if !actual.is_a(expected) {
+                                return Err(related(
+                                    &selection.location,
+                                    &literal.location,
+                                    format!(
+                                        "reference {:?} has wrong kind: expected {expected:?}, found {actual:?}",
+                                        selection.identifier
+                                    ),
+                                ));
+                            }
+                            // Parent handles are local until join remaps the arenas.
+                            let owner = literal.parent.map(|parent| (resource, parent));
+                            Ok(Some((&literal.location, owner == Some(datatype_id))))
+                        },
+                        &mut errors,
+                    );
+                } else {
+                    validate_value(node, datatype, &mut errors);
+                }
             }
         }
         errors.into_iter().next().map_or(Ok(()), Err)
@@ -328,6 +377,7 @@ pub struct ResourceBuilder {
     stack: Vec<NodeId>,
     errors: Vec<Diagnostic>,
     session_language: Option<Location>,
+    session_content: Option<Location>,
 }
 
 impl ResourceBuilder {
@@ -369,6 +419,7 @@ impl ResourceBuilder {
             stack: Vec::new(),
             errors: Vec::new(),
             session_language: None,
+            session_content: None,
         }
     }
 
@@ -404,6 +455,7 @@ impl ResourceBuilder {
                         ));
                     }
                     self.session_language = None;
+                    self.session_content = None;
                     NodeId(0)
                 }
                 Some(parent) => {
@@ -433,9 +485,16 @@ impl ResourceBuilder {
                                 .expect("concrete kind"),
                         )
                     {
+                        check_single(
+                            spec.cardinality,
+                            self.session_content.as_ref(),
+                            &location,
+                            format!("role {role:?}"),
+                        )?;
+                        self.session_content = Some(location.clone());
                         NodeId(1)
                     } else {
-                        // Root shell cardinalities are document-wide, not fragment-wide.
+                        // Header cardinality is document-wide, not fragment-wide.
                         if parent != NodeId(0) {
                             check_single(
                                 spec.cardinality,
@@ -1109,8 +1168,12 @@ impl Store {
                         validate_enumeration_value(
                             node,
                             &arena[definition.0],
-                            datatype,
-                            &arena,
+                            |selection| {
+                                Ok(selection.resolved.map(|id| {
+                                    let literal = &arena[id.0];
+                                    (&literal.location, literal.parent == Some(datatype))
+                                }))
+                            },
                             &mut errors,
                         );
                     } else {
@@ -1457,11 +1520,12 @@ fn validate_value<C>(node: &Node<C>, datatype: &Node<C>, errors: &mut Vec<Diagno
     }
 }
 
-fn validate_enumeration_value(
+// Joined values already reported unresolved or wrong-kind references. Their
+// lookup returns Ok(None) for those selections to avoid repeating diagnostics.
+fn validate_enumeration_value<'a>(
     node: &Node<NodeClass>,
     definition: &Node<NodeClass>,
-    datatype: NodeId,
-    arena: &[Node<NodeClass>],
+    resolve: impl Fn(&Reference) -> Result<Option<(&'a Location, bool)>, Diagnostic>,
     errors: &mut Vec<Diagnostic>,
 ) {
     let selections: Vec<_> = node
@@ -1488,17 +1552,17 @@ fn validate_enumeration_value(
                 format!("duplicate enumeration value {:?}", selection.identifier),
             ));
         }
-        if let Some(literal) = selection.resolved
-            && arena[literal.0].parent != Some(datatype)
-        {
-            errors.push(related(
+        match resolve(selection) {
+            Ok(Some((literal, false))) => errors.push(related(
                 &selection.location,
-                &arena[literal.0].location,
+                literal,
                 format!(
                     "enumeration value {:?} does not belong to the definition's datatype",
                     selection.identifier
                 ),
-            ));
+            )),
+            Ok(_) => {}
+            Err(error) => errors.push(error),
         }
     }
 }
@@ -1963,6 +2027,31 @@ mod tests {
             assert_eq!(error.location.unwrap().span, None);
             assert!(b.finish().is_err());
         }
+    }
+
+    #[test]
+    fn duplicate_content_in_a_root_session_poisons_the_builder() {
+        let mut builder = builder("duplicate-content");
+        let content = Event::BeginNode {
+            class: NodeClass::Concrete(
+                ReqIfNonAbstractNodeKind::new(NodeKind::Content).expect("Content is concrete"),
+            ),
+            role: Some(AssociationKind::Content),
+        };
+        builder.emit(content.clone(), 1..2).unwrap();
+        end(&mut builder);
+
+        let error = builder.emit(content, 3..4).unwrap_err();
+        assert!(error.message.contains("duplicate role Content"), "{error}");
+        assert_eq!(
+            error
+                .location
+                .as_ref()
+                .and_then(|location| location.span.clone()),
+            Some(3..4)
+        );
+        assert_eq!(error.related[0].span, Some(1..2));
+        assert_eq!(builder.finish().err().unwrap().first(), Some(&error));
     }
 
     #[test]

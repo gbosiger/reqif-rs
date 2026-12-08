@@ -1,9 +1,11 @@
 # Incremental Source Stores
 
-This is the staged plan for moving from one fully joined heap model toward
-immutable, incrementally reusable source stores. The current heap-based loader
-and XML exporter remain the reference implementation until the later phases
-are proven equivalent.
+This is a proposal for immutable, incrementally reusable source stores. The
+current loader already builds source-local `ResourceStore` fragments, keeping
+model events as owned arena records and retaining compact authoring syntax for
+batch lowering. It has no persistent source cache or project archive. Use the
+current heap join and XML exporter as the reference implementation. The case for
+adding storage or changing the source boundary depends on workload measurements.
 
 ## Design Principles
 
@@ -41,17 +43,18 @@ Only the resolved project view or lowering pass should emit
 definition from the literal value, and they must not require declarations to be
 in a particular file or order.
 
-The current `UnresolvedAttributeDefinition` event state remains a transitional
-representation for syntax-only emission and generic builder tests. The normal
-`load` path should progressively move resolution before event emission. Once
-all consumers use the project-level resolution boundary, the temporary event
-variant can be removed.
+Today both structural TOML loading and syntax-only emission use
+`UnresolvedAttributeDefinition` for definitions whose datatype is still
+symbolic. The builder retains that state and `Store::join` resolves it from
+the referenced datatype. A project-index design could move this resolution
+before event emission; removing the event variant would require a compatibility
+decision for adapter callers.
 
 ## Phase 1: Name The Source Boundary
 
-Identify the normalized data produced for one source before the current batch
-join. Introduce an explicit `SourceModel` or `SourceStore` type without
-changing behavior.
+Inventory the normalized syntax and arena records already produced in one
+`ResourceStore` before the batch join. Identify whether a different representation
+is needed for reuse, without changing loading behavior.
 
 ```text
 source -> parser -> SourceStore -> current heap join -> Store -> XML

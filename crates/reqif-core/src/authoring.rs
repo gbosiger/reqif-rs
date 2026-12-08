@@ -3835,6 +3835,135 @@ mod tests {
     }
 
     #[test]
+    fn unused_profile_enumerations_obey_the_ordinary_selection_rules() {
+        let datatype = |id, entries: &[&str]| {
+            d(
+                "datatype",
+                vec![
+                    ("id", s(id)),
+                    ("kind", s("enumeration")),
+                    (
+                        "specified_values",
+                        a(entries
+                            .iter()
+                            .enumerate()
+                            .map(|(index, id)| {
+                                t(vec![
+                                    ("id", s(id)),
+                                    ("key", scalar(Value::Integer(index as i64), 2..4)),
+                                    ("other_content", s("")),
+                                ])
+                            })
+                            .collect()),
+                    ),
+                ],
+            )
+        };
+        for field in ["values", "relation_values"] {
+            for legacy_datatypes in [false, true] {
+                for (selection, multi_valued, expected) in [
+                    (&["MISSING"][..], false, Some("missing EnumValue reference")),
+                    (&["DT"][..], false, Some("wrong kind")),
+                    (&["FOREIGN"][..], false, Some("does not belong")),
+                    (
+                        &["OPEN", "OPEN"][..],
+                        true,
+                        Some("duplicate enumeration value"),
+                    ),
+                    (
+                        &["OPEN", "CLOSED"][..],
+                        false,
+                        Some("single-valued enumeration"),
+                    ),
+                    (&["OPEN"][..], false, None),
+                    (&["OPEN", "CLOSED"][..], true, None),
+                ] {
+                    let selections = selection
+                        .iter()
+                        .enumerate()
+                        .map(|(index, id)| string(*id, (5 + index)..(6 + index)))
+                        .collect();
+                    let attributes = |selected_field| {
+                        a(if field == selected_field {
+                            vec![s("AD")]
+                        } else {
+                            Vec::new()
+                        })
+                    };
+                    let profile = resource(
+                        "profile.toml",
+                        vec![d(
+                            "annotations",
+                            vec![(
+                                "trace",
+                                t(vec![
+                                    ("macros", a(vec![s("trace")])),
+                                    ("type", s("OBJECT")),
+                                    ("relation_type", s("RELATION")),
+                                    (field, t(vec![("status", a(selections))])),
+                                ]),
+                            )],
+                        )],
+                    );
+                    let types = resource(
+                        "types.toml",
+                        vec![
+                            d(
+                                "attribute-definition",
+                                vec![
+                                    ("id", s("AD")),
+                                    ("key", s("status")),
+                                    ("datatype", s("DT")),
+                                    ("multi_valued", scalar(Value::Boolean(multi_valued), 2..4)),
+                                ],
+                            ),
+                            d(
+                                "spec-object-type",
+                                vec![("id", s("OBJECT")), ("attributes", attributes("values"))],
+                            ),
+                            d(
+                                "spec-relation-type",
+                                vec![
+                                    ("id", s("RELATION")),
+                                    ("attributes", attributes("relation_values")),
+                                ],
+                            ),
+                        ],
+                    );
+                    let status = resource("status.toml", vec![datatype("DT", &["OPEN", "CLOSED"])]);
+                    let foreign =
+                        resource("foreign.toml", vec![datatype("OTHER-DT", &["FOREIGN"])]);
+                    let datatypes = if legacy_datatypes {
+                        resolve(vec![status, foreign]).unwrap()
+                    } else {
+                        vec![status, foreign]
+                    };
+                    let mut resources = vec![profile, types];
+                    resources.extend(datatypes);
+                    if let Some(expected) = expected {
+                        let errors = fails(resources, expected);
+                        let at = errors[0].location.as_ref().unwrap();
+                        assert_eq!(at.path.to_str(), Some("profile.toml"));
+                        let start = 4 + selection.len();
+                        assert_eq!(at.span, Some(start..start + 1));
+                    } else {
+                        let store = Store::join(resources).unwrap();
+                        for kind in [
+                            NodeKind::SpecObject,
+                            NodeKind::SpecRelation,
+                            NodeKind::AttributeValueEnumeration,
+                        ] {
+                            assert_eq!(store.of_kind(kind).count(), 0, "{kind:?}");
+                        }
+                        assert!(store.find("PROFILE").is_none());
+                        assert!(store.find("OPEN").is_some());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn annotation_targets_cannot_depend_on_annotation_order() {
         let generated = stable_id("C", &["implements", "object.rs::module::function", "REQ"]);
         let mut resources = annotated();
