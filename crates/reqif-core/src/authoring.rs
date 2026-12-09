@@ -97,9 +97,7 @@ pub fn source_locator(source: &LoadedSource, span: Range<usize>) -> Result<Strin
             "invalid source span",
         ));
     }
-    let prefix = &source.buffer()[..span.start];
-    let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
-    let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+    let (line, column) = source.line_column(span.start);
     let mut locator = String::from("reqif-source:");
     encode_locator_component(
         &mut locator,
