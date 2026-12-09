@@ -90,6 +90,80 @@ fn documentation_fences_lower_to_declarations_with_locators() {
 }
 
 #[test]
+fn documentation_fence_preserves_inline_backticks_and_source_spans() {
+    let text = concat!(
+        "/// ```reqif-spec\r\n",
+        "/// id = \"A\"\r\n",
+        "/// type = \"REQ\"\r\n",
+        "/// values = { text = \"Café shall display ``` verbatim.\" }\r\n",
+        "/// ```\r\n",
+        "struct A;\r\n",
+    );
+    let resource = reqif_rust::load(source("backticks.rs", text)).unwrap();
+    assert_eq!(resource.authoring.declarations.len(), 1);
+    let declaration = &resource.authoring.declarations[0].value;
+    let opener = text.find("```reqif-spec").unwrap();
+    assert_eq!(declaration.span, opener..opener);
+    let value = field(field(declaration, "values"), "text");
+    assert_eq!(string(value), "Café shall display ``` verbatim.");
+    assert_eq!(
+        &text[value.span.clone()],
+        "\"Café shall display ``` verbatim.\""
+    );
+}
+
+#[test]
+fn documentation_fences_ignore_prose_and_other_code_blocks() {
+    let text = r#"
+/// To document a requirement, write ```reqif-spec
+///
+/// ````markdown
+/// An example with inline ``` backticks.
+/// ```reqif-spec
+/// this is only an example
+/// ```
+/// ````
+///
+/// ```markdown
+/// Another example with inline ``` backticks.
+/// ```reqif-spec
+/// this is also only an example
+/// ```
+///
+/// ```reqif-spec
+/// id = "A"
+/// type = "REQ"
+/// ```
+struct A;
+"#;
+    let resource = reqif_rust::load(source("examples.rs", text)).unwrap();
+    assert_eq!(resource.authoring.declarations.len(), 1);
+    let declaration = &resource.authoring.declarations[0].value;
+    assert_eq!(string(field(declaration, "id")), "A");
+    let opener = text.rfind("```reqif-spec").unwrap();
+    assert_eq!(declaration.span, opener..opener);
+}
+
+#[test]
+fn documentation_fence_locator_uses_the_opener_line_in_a_block_comment() {
+    let text = r#"
+/** In prose, ```reqif-spec is an example.
+
+```reqif-spec
+id = "A"
+type = "REQ"
+```
+*/
+struct A;
+"#;
+    let resource = reqif_rust::load(source("block.rs", text)).unwrap();
+    assert_eq!(resource.authoring.declarations.len(), 1);
+    let declaration = &resource.authoring.declarations[0].value;
+    let opener = text.rfind("```reqif-spec").unwrap();
+    assert_eq!(declaration.span, opener..opener);
+}
+
+#[test]
 fn documentation_fences_declare_specifications_and_hierarchy() {
     let text = r#"
 /// ```reqif-spec
@@ -179,7 +253,7 @@ fn source_hierarchy_keeps_candidate_owner_and_does_not_infer_external_modules() 
 
 #[test]
 fn documentation_fence_errors_and_unsupported_sites_are_handled() {
-    let unterminated = "/// ```reqif-spec\n/// id = \"A\"\nstruct A;";
+    let unterminated = "/// ```reqif-spec\n/// id = \"A\"\n/// ``` trailing text\nstruct A;";
     let Err(errors) = reqif_rust::load(source("bad.rs", unterminated)) else {
         panic!("expected an unterminated fence error")
     };

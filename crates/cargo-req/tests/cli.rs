@@ -147,6 +147,75 @@ fn yaml_and_markdown_inputs_are_dispatched_and_marker_free_markdown_is_omitted()
 }
 
 #[test]
+fn compact_formats_share_model_types_values_and_diagnostics() {
+    let dir = project("");
+    let schema = r#"
+[reqif]
+datatype = [{id = "DT", kind = "string"}]
+attribute-definition = [{id = "AD", key = "text", datatype = "DT"}]
+spec-object-type = [{id = "TYPE", attributes = ["AD"]}]
+"#;
+    fs::write(dir.path().join("types.toml"), schema).unwrap();
+    let fixtures = [
+        (
+            "object.toml",
+            "TOML-REQ",
+            "[reqif]\nspec-object = [{id = 'TOML-REQ', type = 'TYPE', values = {text = 'Café'}}]\n",
+        ),
+        (
+            "object.yaml",
+            "YAML-REQ",
+            "reqif:\n  spec-object:\n    - id: YAML-REQ\n      type: TYPE\n      values: {text: 'Café'}\n",
+        ),
+        (
+            "object.md",
+            "MD-REQ",
+            "# Café\n\n```{reqif-spec}\nid: MD-REQ\ntype: TYPE\nvalues: {text: 'Café'}\n```\n",
+        ),
+        (
+            "object.rs",
+            "RUST-REQ",
+            "/// ```reqif-spec\n/// id = 'RUST-REQ'\n/// type = 'TYPE'\n/// values = {text = 'Café'}\n/// ```\nfn requirement() {}\n",
+        ),
+    ];
+    let mut args = vec!["export", "--input", "types.toml"];
+    for (name, _, source) in fixtures {
+        fs::write(dir.path().join(name), source).unwrap();
+        args.extend(["--input", name]);
+    }
+    let xml = success(&cli(dir.path(), &args));
+    let store = Store::join(vec![
+        reqif_xml::load(LoadedSource::new("mixed.reqif".into(), xml)).unwrap(),
+    ])
+    .unwrap();
+    assert_eq!(store.of_kind(K::SpecObject).count(), fixtures.len());
+    for (name, id, source) in fixtures {
+        let object = store.node(store.find(id).unwrap()).unwrap();
+        assert_eq!(object.reference(R::Type), store.find("TYPE"));
+        let child = object
+            .children()
+            .iter()
+            .find(|c| c.role == R::Values)
+            .unwrap();
+        let value = store.node(child.node).unwrap();
+        assert_eq!(value.kind(), K::AttributeValueString);
+        assert_eq!(value.reference(R::Definition), store.find("AD"));
+        assert_eq!(value.string(A::TheValue), Some("Café"));
+
+        let invalid = source.replace("text", "unknown");
+        fs::write(dir.path().join(name), &invalid).unwrap();
+        let output = cli(
+            dir.path(),
+            &["check", "--input", "types.toml", "--input", name],
+        );
+        let value_start = invalid.rfind("'Café'").unwrap();
+        let value_end = value_start + "'Café'".len();
+        failure(&output, &format!("{name}:{value_start}..{value_end}"));
+        failure(&output, "unknown attribute key \"unknown\"");
+    }
+}
+
+#[test]
 fn lua_subcommand_runs_explicit_script_and_skips_metadata_policies() {
     let dir =
         project("[workspace.metadata.req]\nfiles = [\"header.toml\"]\npolicies = [\"fail.lua\"]");

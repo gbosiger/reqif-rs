@@ -24,6 +24,34 @@ fn output(store: &Store) -> String {
     String::from_utf8(out).unwrap()
 }
 
+#[test]
+fn compact_objects_can_reference_imported_types_without_compact_values() {
+    let xml = fixture();
+    let compact = "[reqif]\nspec-object = [{id = 'NEW-REQ', type = 'TYPE'}]\n";
+    let store = Store::join(vec![
+        load(source(&xml)).unwrap(),
+        reqif_toml::load(LoadedSource::new("compact.toml".into(), compact.into())).unwrap(),
+    ])
+    .unwrap();
+    let object = store.node(store.find("NEW-REQ").unwrap()).unwrap();
+    assert_eq!(object.reference(R::Type), store.find("TYPE"));
+
+    let compact = compact.replace("type = 'TYPE'", "type = 'TYPE', values = {text = 'value'}");
+    let diagnostics = Store::join(vec![
+        load(source(&xml)).unwrap(),
+        reqif_toml::load(LoadedSource::new("compact.toml".into(), compact.clone())).unwrap(),
+    ])
+    .err()
+    .expect("an imported type must not expose implicit compact keys");
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("has no compact attribute keys"))
+        .expect("missing compact-key diagnostic");
+    let location = diagnostic.location.as_ref().unwrap();
+    assert_eq!(location.path, std::path::Path::new("compact.toml"));
+    assert_eq!(&compact[location.span.clone().unwrap()], "'TYPE'");
+}
+
 fn xhtml_document() -> Store {
     let toml = r#"
 [[reqif.datatype]]
