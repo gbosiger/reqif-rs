@@ -7,18 +7,16 @@ fragments, joins them into one document, and follows a relation to a requirement
 in the other fragment. It uses `reqif-toml` to load each `LoadedSource` and
 `reqif-core` to join the resources and query the resulting `Store`.
 
-In a Cargo project with access to the repository, add both crates from the same
-Git URL and revision. If GitHub requires authentication, configure your Git
-credential helper and set `CARGO_NET_GIT_FETCH_WITH_CLI=true` when running Cargo.
+Add both crates from the same Git URL and tag:
 
 ```toml
 [dependencies]
-reqif-core = { git = "https://github.com/gbosiger/reqif-rs.git", rev = "5bd329bb9ea124dd3a165885f9493e4c5cc8722c" }
-reqif-toml = { git = "https://github.com/gbosiger/reqif-rs.git", rev = "5bd329bb9ea124dd3a165885f9493e4c5cc8722c" }
+reqif-core = { git = "https://github.com/gbosiger/reqif-rs.git", tag = "v0.1.0" }
+reqif-toml = { git = "https://github.com/gbosiger/reqif-rs.git", tag = "v0.1.0" }
 ```
 
-For a local checkout that contains the revision, replace the `git` URL in **both**
-entries with `file:///absolute/path/to/reqif-rs` and keep the same `rev`.
+For a local checkout that contains the tag, replace the `git` URL in **both**
+entries with `file:///absolute/path/to/reqif-rs` and keep the same `tag`.
 Copy the example into `src/main.rs` and run `cargo run`. From the ReqIF workspace,
 `cargo test -p reqif-toml --doc --locked` runs the example as a doctest.
 To read it locally, run `cargo doc -p reqif-toml --no-deps --locked` and open
@@ -30,7 +28,7 @@ diagnostic for `design.toml` at the target value and no validated store.
 `Diagnostic::location` gives the original source path and, when available, a
 UTF-8 byte range into the original input.
 
-[load-example]: https://github.com/gbosiger/reqif-rs/blob/5bd329bb9ea124dd3a165885f9493e4c5cc8722c/crates/reqif-toml/src/lib.rs#L42-L95
+[load-example]: https://github.com/gbosiger/reqif-rs/blob/v0.1.0/crates/reqif-toml/src/lib.rs
 
 ## Consumer and adapter entry points
 

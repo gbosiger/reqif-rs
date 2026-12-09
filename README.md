@@ -53,3 +53,11 @@ cargo fmt --all -- --check
 ```
 
 See [CONTRIBUTORS.md](CONTRIBUTORS.md) for project contributors.
+
+## License
+
+Project-owned material is available under either the [MIT license](LICENSE-MIT)
+or the [Apache License 2.0](LICENSE-APACHE), at your option. The vendored
+[S-Core metamodel and derived artifacts](examples/s-core-demo/upstream/README.md),
+[Worktree Tickets toolkit](.workkit/LICENSE), and
+[Rust skill](.agents/skills/rust-best-practices/LICENSE) retain their own terms.

@@ -24,6 +24,12 @@ cargo req --package reqif-coverage-demo check
 
 The installed binary can also be invoked directly as `cargo-req`.
 
+To install version 0.1.0 from the Git tag instead of a checkout:
+
+```sh
+cargo install --locked --git https://github.com/gbosiger/reqif-rs.git --tag v0.1.0 cargo-req
+```
+
 ## A Minimal Document
 
 Create `requirements.toml` in a directory of your choice. The explicit `--input`
