@@ -270,6 +270,53 @@ fn roundtrip_and_resolved_references() {
 }
 
 #[test]
+fn model_identifier_whitespace_is_normalized_without_trimming_strings() {
+    let xml = fixture()
+        .replace("IDENTIFIER=\"DOC\"", "IDENTIFIER=\"  DOC  \"")
+        .replace("IDENTIFIER=\"TYPE\"", "IDENTIFIER=\" &#9;TYPE&#13;\n \"")
+        .replace(
+            "<SPEC-OBJECT-TYPE-REF>TYPE",
+            "<SPEC-OBJECT-TYPE-REF>\n &#9;TYPE&#13; ",
+        )
+        .replace("external id", " &#9;external id&#13; ")
+        .replace("THE-VALUE=\"value\"", "THE-VALUE=\" &#9;value&#13; \"");
+    let first = store(&xml);
+    assert!(first.find("DOC").is_some());
+    let obj = first.node(first.find("OBJ").unwrap()).unwrap();
+    assert_eq!(obj.reference(R::Type), Some(first.find("TYPE").unwrap()));
+
+    let exported = output(&first);
+    assert!(exported.contains("IDENTIFIER=\"DOC\""));
+    assert!(exported.contains("IDENTIFIER=\"TYPE\""));
+    assert!(exported.contains("<SPEC-OBJECT-TYPE-REF>TYPE</SPEC-OBJECT-TYPE-REF>"));
+    let second = store(&exported);
+    let alternative = second.of_kind(N::AlternativeId).next().unwrap().1;
+    assert_eq!(alternative.string(A::Identifier), Some(" \texternal id\r "));
+    assert!(
+        second
+            .of_kind(N::AttributeValueString)
+            .any(|(_, node)| node.string(A::TheValue) == Some(" \tvalue\r "))
+    );
+}
+
+#[test]
+fn invalid_model_identifiers_report_original_attribute_value_bytes() {
+    for raw in [" &#9;bad&#32;id&#13; ", " &#160;TYPE "] {
+        let xml = fixture().replace("IDENTIFIER=\"TYPE\"", &format!("IDENTIFIER=\"{raw}\""));
+        let errors = Store::join(vec![load(source(&xml)).unwrap()])
+            .err()
+            .unwrap();
+        let diagnostic = errors
+            .iter()
+            .find(|error| error.message.contains("not a valid XML NCName"))
+            .expect(raw);
+        let location = diagnostic.location.as_ref().unwrap();
+        assert_eq!(location.path.to_str(), Some("test.reqif"));
+        assert_eq!(&xml[location.span.clone().unwrap()], raw);
+    }
+}
+
+#[test]
 fn every_exported_reference_resolves_to_a_unique_declaration_of_the_correct_kind() {
     for first in [
         store(&fixture()),
@@ -359,6 +406,48 @@ fn namespace_prefixes_are_accepted() {
         .replace('<', "<r:")
         .replace("<r:/r:", "</r:");
     assert_eq!(output(&store(&xml)), output(&store(&fixture())));
+}
+
+#[test]
+fn only_the_root_schema_location_hint_is_ignored() {
+    let base = fixture();
+    let expected = output(&store(&base));
+    for prefix in ["xsi", "hint"] {
+        let xml = base.replace(
+            "<REQ-IF ",
+            &format!(
+                "<REQ-IF xmlns:{prefix}='http://www.w3.org/2001/XMLSchema-instance' \
+                 {prefix}:schemaLocation='{NAMESPACE} missing-reqif-schema.xsd' "
+            ),
+        );
+        assert_eq!(output(&store(&xml)), expected);
+    }
+
+    for xml in [
+        base.replace("<REQ-IF ", "<REQ-IF schemaLocation='ignored' "),
+        base.replace(
+            "<REQ-IF ",
+            "<REQ-IF xmlns:xsi='urn:wrong' xsi:schemaLocation='ignored' ",
+        ),
+        base.replace(
+            "<REQ-IF ",
+            "<REQ-IF xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' \
+             xsi:noNamespaceSchemaLocation='ignored' ",
+        ),
+        base.replace(
+            "<REQ-IF-HEADER ",
+            "<REQ-IF-HEADER xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' \
+             xsi:schemaLocation='ignored' ",
+        ),
+        base.replace(
+            "<THE-HEADER>",
+            "<THE-HEADER xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance' \
+             xsi:schemaLocation='ignored'>",
+        ),
+    ] {
+        let errors = load(source(&xml)).err().expect(&xml);
+        assert!(errors[0].message.contains("unknown"), "{errors:?}");
+    }
 }
 
 #[test]

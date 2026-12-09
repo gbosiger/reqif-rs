@@ -3,13 +3,13 @@
   "id": "E-b8f299af",
   "kind": "epic",
   "title": "Prove exchange and project integration",
-  "status": "backlog",
+  "status": "wip",
   "parent": null,
   "depends_on": [],
-  "implementer": null,
-  "reviewer": null,
-  "branch": null,
-  "base_branch": null
+  "implementer": "agent",
+  "reviewer": "agent",
+  "branch": "feature/E-b8f299af-prove-exchange-and-project-integration",
+  "base_branch": "feature/E-a7e9b086-make-the-core-model-a-reliable-library-boundary"
 }
 ---
 # Prove exchange and project integration

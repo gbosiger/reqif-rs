@@ -804,6 +804,55 @@ resolver = "2"
 }
 
 #[test]
+fn workspace_source_scanning_applies_to_selected_packages_only() {
+    let dir = project("");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"
+[workspace]
+members = ["root", "included", "unrelated"]
+resolver = "2"
+
+[workspace.metadata.req]
+sources = true
+"#,
+    )
+    .unwrap();
+    for (name, metadata) in [
+        (
+            "root",
+            "root = true\nfiles = [\"types.toml\"]\nincludes = [\"included\"]",
+        ),
+        ("included", "files = []\nsources = false"),
+        ("unrelated", "files = []"),
+    ] {
+        let package = dir.path().join(name);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[package.metadata.req]\n{metadata}\n"),
+        )
+        .unwrap();
+        fs::write(
+            package.join("src/lib.rs"),
+            format!(
+                "/// ```reqif-spec\n/// id = \"REQ-{name}\"\n/// type = \"TYPE\"\n/// ```\npub fn example() {{}}\n"
+            ),
+        )
+        .unwrap();
+    }
+    fs::write(
+        dir.path().join("root/types.toml"),
+        "[reqif]\nspec-object-type = [{id = \"TYPE\"}]\nspecification = [{id = \"SPEC\", children = [\"REQ-root\", \"REQ-included\"]}]\n",
+    )
+    .unwrap();
+    let xml = success(&cli(dir.path(), &["--package", "root", "export"]));
+    assert!(xml.contains("IDENTIFIER=\"REQ-root\""));
+    assert!(xml.contains("IDENTIFIER=\"REQ-included\""));
+    assert!(!xml.contains("IDENTIFIER=\"REQ-unrelated\""));
+}
+
+#[test]
 fn package_include_errors_are_reported() {
     for (includes, expected) in [
         ("[\"missing\"]", "missing workspace package"),

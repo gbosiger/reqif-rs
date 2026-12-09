@@ -248,6 +248,7 @@ struct Inputs {
 fn add_package_files(
     package: &Package,
     req: &ReqMetadata,
+    scan_sources: bool,
     paths: &mut Vec<PathBuf>,
     packages: &mut std::collections::HashMap<PathBuf, String>,
     policies: &mut Vec<PathBuf>,
@@ -264,7 +265,7 @@ fn add_package_files(
         paths.push(path);
     }
     policies.extend(req.policies.iter().map(|policy| base.join(policy)));
-    if req.sources {
+    if scan_sources {
         let mut discovered = Vec::new();
         source_files(base, &mut discovered)?;
         for target in &package.targets {
@@ -302,11 +303,13 @@ fn root_document(
     configs: &std::collections::HashMap<String, ReqMetadata>,
     packages: &std::collections::HashMap<String, &Package>,
     workspace_policies: &[PathBuf],
+    workspace_sources: bool,
 ) -> Result<DocumentInputs, Box<dyn Error>> {
     struct Collected {
         paths: Vec<PathBuf>,
         packages: std::collections::HashMap<PathBuf, String>,
         policies: Vec<PathBuf>,
+        workspace_sources: bool,
     }
 
     fn visit(
@@ -337,6 +340,7 @@ fn root_document(
         add_package_files(
             package,
             config,
+            collected.workspace_sources || config.sources,
             &mut collected.paths,
             &mut collected.packages,
             &mut collected.policies,
@@ -364,6 +368,7 @@ fn root_document(
         paths: Vec::new(),
         packages: std::collections::HashMap::new(),
         policies: workspace_policies.to_vec(),
+        workspace_sources,
     };
     visit(
         root.name.as_str(),
@@ -458,7 +463,15 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
         if !roots.is_empty() {
             let documents = roots
                 .into_iter()
-                .map(|root| root_document(root, &configs, &packages, &workspace_policies))
+                .map(|root| {
+                    root_document(
+                        root,
+                        &configs,
+                        &packages,
+                        &workspace_policies,
+                        workspace_req.sources,
+                    )
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             if documents.iter().any(|document| document.paths.is_empty()) {
                 return Err("no requirement resources configured for selected package".into());
@@ -781,8 +794,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     .filter(|parent| !parent.as_os_str().is_empty())
                     .unwrap_or(Path::new("."));
                 let mut file = tempfile::NamedTempFile::new_in(parent)?;
-                reqif_xml::write(&store, &mut file)?;
-                file.flush()?;
+                {
+                    let mut buffered = io::BufWriter::with_capacity(64 * 1024, file.as_file_mut());
+                    reqif_xml::write(&store, &mut buffered)?;
+                    buffered.flush()?;
+                }
                 file.persist(output)?;
             }
         }

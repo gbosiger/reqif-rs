@@ -26,6 +26,7 @@ use std::{
 
 pub const NAMESPACE: &str = "http://www.omg.org/spec/ReqIF/20110401/reqif.xsd";
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
 // XML spellings only: scalar types and association shape come from core.
 const NAMES: &[(N, &str)] = &[
@@ -134,6 +135,11 @@ fn header_element(kind: N, attr: A) -> bool {
 }
 fn xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
+}
+fn trim_xml_id(text: &str) -> &str {
+    // XML Schema collapses ID and IDREF whitespace; any interior whitespace
+    // still makes an NCName invalid, so only boundary whitespace can be accepted.
+    text.trim_matches([' ', '\t', '\r', '\n'])
 }
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
@@ -411,6 +417,9 @@ impl Frontend<'_> {
             return Err(bad());
         }
         let value = match spec.datatype {
+            V::String if attr == A::Identifier && kind != N::AlternativeId => {
+                Value::String(trim_xml_id(text).into())
+            }
             V::String => Value::String(text.into()),
             V::DateTime => Value::DateTime(text.trim_matches([' ', '\t', '\r', '\n']).into()),
             V::Integer => Value::Integer(
@@ -454,6 +463,10 @@ impl Frontend<'_> {
             node.range(),
         )?;
         for a in node.attributes() {
+            if kind == N::Root && a.namespace() == Some(XSI_NS) && a.name() == "schemaLocation" {
+                // This hint is not model data and is never resolved.
+                continue;
+            }
             let attr = ATTRS
                 .iter()
                 .find(|&&(attr, spelling)| {
@@ -568,7 +581,7 @@ impl Frontend<'_> {
                     sink.emit(
                         Event::Reference {
                             role,
-                            identifier: identifier.trim_matches([' ', '\t', '\r', '\n']),
+                            identifier: trim_xml_id(&identifier),
                         },
                         span,
                     )?;
