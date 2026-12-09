@@ -183,6 +183,10 @@ impl ResourceStore {
         }
     }
 
+    /// Appends declarations and modules in order.
+    ///
+    /// Supplied source origin and hierarchy settings replace the corresponding
+    /// settings on this fragment. Omitted settings leave them unchanged.
     pub fn append_authoring(&mut self, mut authoring: crate::authoring::AuthoringResource) {
         self.authoring
             .declarations
@@ -194,6 +198,25 @@ impl ResourceStore {
         if authoring.source_hierarchy.is_some() {
             self.authoring.source_hierarchy = authoring.source_hierarchy;
         }
+    }
+
+    /// Reports whether a syntax adapter collected any authoring declarations.
+    ///
+    /// This does not inspect the event-built arena or resolve pending profiles.
+    pub fn has_authoring_declarations(&self) -> bool {
+        !self.authoring.declarations.is_empty()
+    }
+
+    /// Sets the fragment's origin for a generated source hierarchy.
+    pub fn set_source_origin(&mut self, origin: crate::authoring::SourceResource) {
+        self.authoring.source = Some(origin);
+    }
+
+    /// Requests a generated source hierarchy when these fragments are joined.
+    ///
+    /// Set this on one fragment per document.
+    pub fn request_source_hierarchy(&mut self, hierarchy: crate::authoring::SourceHierarchy) {
+        self.authoring.source_hierarchy = Some(hierarchy);
     }
 
     pub(crate) fn declarations(&self) -> impl Iterator<Item = (&str, NodeKind, &Location)> {

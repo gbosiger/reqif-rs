@@ -654,7 +654,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 let marker_free = matches!(
                     path.extension().and_then(|ext| ext.to_str()),
                     Some("rs" | "md")
-                ) && resource.authoring.declarations.is_empty();
+                ) && !resource.has_authoring_declarations();
                 if !marker_free {
                     let kind = match path.extension().and_then(|ext| ext.to_str()) {
                         Some("rs") => Some(reqif_core::authoring::SourceResourceKind::Rust),
@@ -666,7 +666,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                         _ => None,
                     };
                     if let Some(kind) = kind {
-                        resource.authoring.source = Some(reqif_core::authoring::SourceResource {
+                        resource.set_source_origin(reqif_core::authoring::SourceResource {
                             package: document
                                 .packages
                                 .get(path)
@@ -688,7 +688,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             let first = resources
                 .first_mut()
                 .ok_or("source hierarchy requires at least one loaded resource")?;
-            first.authoring.source_hierarchy = Some(reqif_core::authoring::SourceHierarchy {
+            first.request_source_hierarchy(reqif_core::authoring::SourceHierarchy {
                 name: document.name.clone(),
             });
         }

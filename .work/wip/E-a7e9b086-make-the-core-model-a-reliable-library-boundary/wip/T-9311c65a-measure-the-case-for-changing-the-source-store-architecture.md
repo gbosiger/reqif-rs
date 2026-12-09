@@ -3,13 +3,13 @@
   "id": "T-9311c65a",
   "kind": "task",
   "title": "Measure the case for changing the source-store architecture",
-  "status": "backlog",
+  "status": "wip",
   "parent": "E-a7e9b086",
   "depends_on": [
     "T-51e46be0"
   ],
-  "implementer": null,
-  "reviewer": null,
+  "implementer": "agent",
+  "reviewer": "agent",
   "branch": null,
   "base_branch": null
 }

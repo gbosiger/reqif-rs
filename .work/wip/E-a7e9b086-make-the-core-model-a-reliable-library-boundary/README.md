@@ -3,13 +3,13 @@
   "id": "E-a7e9b086",
   "kind": "epic",
   "title": "Make the core model a reliable library boundary",
-  "status": "backlog",
+  "status": "wip",
   "parent": null,
   "depends_on": [],
-  "implementer": null,
-  "reviewer": null,
-  "branch": null,
-  "base_branch": null
+  "implementer": "agent",
+  "reviewer": "agent",
+  "branch": "feature/E-a7e9b086-make-the-core-model-a-reliable-library-boundary",
+  "base_branch": "feature/E-435e4894-establish-a-public-project-baseline"
 }
 ---
 # Make the core model a reliable library boundary

@@ -9,7 +9,8 @@ use std::ops::Range;
 
 use reqif_core::{
     authoring::{
-        AuthoringValue, AuthoringValueKind, Declaration, add_source_locator, source_locator,
+        AuthoringResource, AuthoringValue, AuthoringValueKind, Declaration, add_source_locator,
+        source_locator,
     },
     events::{Event, EventSink, NodeClass, OffsetSink, Value},
     loader::ResourceLoader,
@@ -104,7 +105,10 @@ pub fn load(source: LoadedSource) -> Result<ResourceStore, Vec<Diagnostic>> {
     let mut declarations = Vec::new();
     emit_inner(&source, 0, &mut builder, Some(&mut declarations))?;
     let mut resource = builder.finish()?;
-    resource.authoring.declarations.extend(declarations);
+    resource.append_authoring(AuthoringResource {
+        declarations,
+        ..AuthoringResource::default()
+    });
     Ok(resource)
 }
 
@@ -121,11 +125,23 @@ pub fn emit(source: &LoadedSource, sink: &mut impl EventSink) -> Result<(), Vec<
 /// and event spans are translated once; diagnostics returned by the sink already
 /// have original-source locations and are forwarded unchanged.
 /// No source locators are synthesized from the extracted buffer.
+///
+/// # Errors
+///
+/// Returns diagnostics for invalid input, an offset that cannot represent the
+/// full source range, or an event rejected by `sink`.
 pub fn emit_at(
     source: &LoadedSource,
     offset: usize,
     sink: &mut impl EventSink,
 ) -> Result<(), Vec<Diagnostic>> {
+    if offset.checked_add(source.buffer().len()).is_none() {
+        return Err(vec![Diagnostic::at(
+            source.path(),
+            None,
+            format!("TOML fragment range overflows at source offset {offset}"),
+        )]);
+    }
     emit_inner(source, offset, sink, None)
 }
 

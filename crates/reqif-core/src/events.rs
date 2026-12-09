@@ -114,6 +114,8 @@ pub trait EventSink {
 
 /// Translates every event's location uniformly, including future node families.
 /// The adapter remains responsible for translating its own syntax diagnostics.
+/// Events with translated offsets outside the `usize` range are rejected before
+/// calling the wrapped sink.
 pub struct OffsetSink<'a, S: EventSink + ?Sized> {
     pub sink: &'a mut S,
     pub offset: usize,
@@ -121,7 +123,14 @@ pub struct OffsetSink<'a, S: EventSink + ?Sized> {
 
 impl<S: EventSink + ?Sized> EventSink for OffsetSink<'_, S> {
     fn emit(&mut self, event: Event<'_>, span: Range<usize>) -> Result<(), Diagnostic> {
-        self.sink
-            .emit(event, span.start + self.offset..span.end + self.offset)
+        let offset = self.offset;
+        let shift = |position: usize| {
+            position.checked_add(offset).ok_or_else(|| Diagnostic {
+                message: format!("event span {span:?} overflows at source offset {offset}"),
+                location: None,
+                related: Vec::new(),
+            })
+        };
+        self.sink.emit(event, shift(span.start)?..shift(span.end)?)
     }
 }

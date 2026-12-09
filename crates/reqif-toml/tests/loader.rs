@@ -1,5 +1,5 @@
 use reqif_core::{
-    events::{Event, EventSink, NodeClass, Value},
+    events::{Event, EventSink, NodeClass, OffsetSink, Value},
     loader::ResourceLoader,
     model::kinds::{ReqIfAssociationKind as R, ReqIfAttributeKind as A, ReqIfNodeKind as N},
     source::LoadedSource,
@@ -672,6 +672,35 @@ fn semantic_constraints_are_checked_when_joining() {
         ])
         .is_err()
     );
+}
+
+#[test]
+fn extracted_offsets_must_fit_before_emitting() {
+    let mut sink = OwnedRecording::default();
+    for text in [HEADER, "[reqif"] {
+        let errors = emit_at(&source("embedded.toml", text), usize::MAX, &mut sink).unwrap_err();
+        assert!(errors[0].message.contains("offset"), "{errors:?}");
+        let location = errors[0].location.as_ref().unwrap();
+        assert_eq!(location.path, Path::new("embedded.toml"));
+        assert_eq!(location.span, None);
+        assert!(sink.nodes.is_empty());
+    }
+
+    let mut offset_sink = OffsetSink {
+        sink: &mut sink,
+        offset: usize::MAX,
+    };
+    let error = offset_sink
+        .emit(
+            Event::BeginNode {
+                class: NodeClass::Concrete(N::Root.try_into().unwrap()),
+                role: None,
+            },
+            0..1,
+        )
+        .unwrap_err();
+    assert!(error.message.contains("offset"), "{error}");
+    assert!(sink.nodes.is_empty());
 }
 
 #[test]
