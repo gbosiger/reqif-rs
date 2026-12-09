@@ -256,6 +256,142 @@ policies = ["workspace.lua"]
 }
 
 #[test]
+fn metadata_workspace_exports_cross_package_relation_and_preserves_output_on_policy_error() {
+    let dir = project("");
+    let workspace = dir.path().canonicalize().unwrap();
+    let root = workspace.as_path();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"app\", \"shared\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    for (name, metadata) in [
+        (
+            "app",
+            "root = true\nfiles = [\"requirements.toml\"]\nincludes = [\"shared\"]",
+        ),
+        (
+            "shared",
+            "files = [\"requirements.toml\"]\npolicies = [\"trace.lua\"]",
+        ),
+    ] {
+        let package = root.join(name);
+        fs::create_dir(&package).unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n[package.metadata.req]\n{metadata}\n"
+            ),
+        )
+        .unwrap();
+        fs::write(package.join("lib.rs"), "").unwrap();
+    }
+    fs::write(
+        root.join("app/requirements.toml"),
+        format!(
+            r#"{HEADER}
+[[reqif.spec-object-type]]
+id = "SOT-REQ"
+
+[[reqif.spec-relation-type]]
+id = "SRT-REFINES"
+
+[[reqif.spec-object]]
+id = "REQ-APP"
+type = "SOT-REQ"
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("shared/requirements.toml"),
+        r#"[[reqif.spec-object]]
+id = "REQ-SHARED"
+type = "SOT-REQ"
+
+[[reqif.spec-relation]]
+id = "REL-REFINES"
+type = "SRT-REFINES"
+source = "REQ-SHARED"
+target = "REQ-APP"
+"#,
+    )
+    .unwrap();
+
+    let policy = root.join("shared/trace.lua");
+    let trace_check = r#"
+local refinements = reqif.outgoing("REQ-SHARED", "SRT-REFINES")
+assert(#refinements == 1 and refinements[1].target == "REQ-APP")
+"#;
+    fs::write(&policy, trace_check).unwrap();
+    let check = success(&cli(root, &["--package", "app", "check"]));
+    assert!(
+        check.contains("2 resource(s): 2 requirement object(s)"),
+        "{check}"
+    );
+    assert!(check.contains("1 Lua policy script(s)"), "{check}");
+
+    let export = ["--package", "app", "export", "--output", "product.reqif"];
+    success(&cli(root, &export));
+    let output_path = root.join("product.reqif");
+    let xml = fs::read_to_string(&output_path).unwrap();
+    let store = Store::join(vec![
+        reqif_xml::load(LoadedSource::new("product.reqif".into(), xml.clone())).unwrap(),
+    ])
+    .unwrap();
+    assert_eq!(store.of_kind(K::SpecObject).count(), 2);
+    assert_eq!(store.of_kind(K::SpecRelation).count(), 1);
+    let relation = store.node(store.find("REL-REFINES").unwrap()).unwrap();
+    for (role, kind, id) in [
+        (R::Type, K::SpecRelationType, "SRT-REFINES"),
+        (R::Source, K::SpecObject, "REQ-SHARED"),
+        (R::Target, K::SpecObject, "REQ-APP"),
+    ] {
+        let referenced = relation.reference(role).unwrap();
+        assert_eq!(Some(referenced), store.find(id), "{role:?}");
+        assert_eq!(store.node(referenced).unwrap().kind(), kind, "{id}");
+    }
+
+    // A write before policy failure would now change the file.
+    let app = root.join("app/requirements.toml");
+    let edited = fs::read_to_string(&app)
+        .unwrap()
+        .replace("title = \"CLI test\"", "title = \"Edited product\"");
+    assert!(edited.contains("title = \"Edited product\""));
+    fs::write(&app, edited).unwrap();
+    fs::write(
+        &policy,
+        format!(
+            r#"{trace_check}
+reqif.report{{
+  severity = "error", rule = "trace-review", subject = refinements[1].id,
+  message = "cross-package refinement requires approval"
+}}
+"#
+        ),
+    )
+    .unwrap();
+    let failed = cli(root, &export);
+    failure(&failed, "Lua policy validation failed");
+    let stderr = String::from_utf8(failed.stderr).unwrap();
+    let location = format!(
+        "{}: {}:",
+        policy.display(),
+        root.join("shared/requirements.toml").display()
+    );
+    assert!(
+        stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix(&location))
+            .filter_map(|located| located.split_once(": "))
+            .any(|(_, message)| message
+                == "error[trace-review] REL-REFINES: cross-package refinement requires approval"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read(output_path).unwrap(), xml.as_bytes());
+}
+
+#[test]
 fn clap_rejects_zero_jobs_and_unknown_formats() {
     let dir = project("");
     let output = cli(dir.path(), &["check", "--jobs", "0"]);
@@ -850,6 +986,70 @@ sources = true
     assert!(xml.contains("IDENTIFIER=\"REQ-root\""));
     assert!(xml.contains("IDENTIFIER=\"REQ-included\""));
     assert!(!xml.contains("IDENTIFIER=\"REQ-unrelated\""));
+}
+
+#[test]
+fn selected_roots_load_configured_files_before_sorted_scans() {
+    let dir = project("");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"root\", \"included\"]\nresolver = \"2\"\n[workspace.metadata.req]\nsources = true\n",
+    )
+    .unwrap();
+    for (name, metadata) in [
+        (
+            "root",
+            "root = true\nfiles = [\"types.toml\"]\nincludes = [\"included\"]",
+        ),
+        (
+            "included",
+            "files = [\"explicit.toml\", \"../root/src/lib.rs\"]",
+        ),
+    ] {
+        let package = dir.path().join(name);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[package.metadata.req]\n{metadata}\n"),
+        )
+        .unwrap();
+        fs::write(
+            package.join("src/lib.rs"),
+            format!(
+                "/// ```reqif-spec\n/// id = \"REQ-{name}\"\n/// type = \"TYPE\"\n/// ```\npub fn example() {{}}\n"
+            ),
+        )
+        .unwrap();
+    }
+    for (file, contents) in [
+        (
+            "root/types.toml",
+            "[reqif]\nspec-object-type = [{id = \"TYPE\"}]\n",
+        ),
+        (
+            "included/explicit.toml",
+            "[reqif]\nspec-object = [{id = \"REQ-explicit\", type = \"TYPE\"}]\n",
+        ),
+        (
+            "root/src/extra.rs",
+            "/// ```reqif-spec\n/// id = \"REQ-extra\"\n/// type = \"TYPE\"\n/// ```\nfn extra() {}\n",
+        ),
+    ] {
+        fs::write(dir.path().join(file), contents).unwrap();
+    }
+    let xml = success(&cli(dir.path(), &["--package", "root", "export"]));
+    let store = Store::join(vec![
+        reqif_xml::load(LoadedSource::new("order.reqif".into(), xml)).unwrap(),
+    ])
+    .unwrap();
+    let order: Vec<_> = store
+        .of_kind(K::SpecObject)
+        .map(|(_, node)| node.string(A::Identifier).unwrap())
+        .collect();
+    assert_eq!(
+        order,
+        ["REQ-explicit", "REQ-root", "REQ-included", "REQ-extra"]
+    );
 }
 
 #[test]

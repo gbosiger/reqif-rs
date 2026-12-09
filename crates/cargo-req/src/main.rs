@@ -250,6 +250,7 @@ fn add_package_files(
     req: &ReqMetadata,
     scan_sources: bool,
     paths: &mut Vec<PathBuf>,
+    discovered: &mut Vec<(PathBuf, String)>,
     packages: &mut std::collections::HashMap<PathBuf, String>,
     policies: &mut Vec<PathBuf>,
 ) -> Result<(), Box<dyn Error>> {
@@ -266,20 +267,18 @@ fn add_package_files(
     }
     policies.extend(req.policies.iter().map(|policy| base.join(policy)));
     if scan_sources {
-        let mut discovered = Vec::new();
-        source_files(base, &mut discovered)?;
+        let mut member_sources = Vec::new();
+        source_files(base, &mut member_sources)?;
         for target in &package.targets {
             if !target.is_custom_build() && target.src_path.extension() == Some("rs") {
-                discovered.push(target.src_path.clone().into_std_path_buf());
+                member_sources.push(target.src_path.clone().into_std_path_buf());
             }
         }
-        discovered.sort();
-        for path in discovered {
-            packages
-                .entry(path.clone())
-                .or_insert_with(|| package.name.to_string());
-            paths.push(path);
-        }
+        discovered.extend(
+            member_sources
+                .into_iter()
+                .map(|path| (path, package.name.to_string())),
+        );
     }
     Ok(())
 }
@@ -307,6 +306,7 @@ fn root_document(
 ) -> Result<DocumentInputs, Box<dyn Error>> {
     struct Collected {
         paths: Vec<PathBuf>,
+        discovered: Vec<(PathBuf, String)>,
         packages: std::collections::HashMap<PathBuf, String>,
         policies: Vec<PathBuf>,
         workspace_sources: bool,
@@ -342,6 +342,7 @@ fn root_document(
             config,
             collected.workspace_sources || config.sources,
             &mut collected.paths,
+            &mut collected.discovered,
             &mut collected.packages,
             &mut collected.policies,
         )?;
@@ -366,6 +367,7 @@ fn root_document(
     }
     let mut collected = Collected {
         paths: Vec::new(),
+        discovered: Vec::new(),
         packages: std::collections::HashMap::new(),
         policies: workspace_policies.to_vec(),
         workspace_sources,
@@ -378,6 +380,13 @@ fn root_document(
         &mut HashSet::new(),
         &mut collected,
     )?;
+    collected
+        .discovered
+        .sort_by(|(left, _), (right, _)| left.cmp(right));
+    for (path, package) in collected.discovered {
+        collected.packages.entry(path.clone()).or_insert(package);
+        collected.paths.push(path);
+    }
     Ok(DocumentInputs {
         paths: unique_paths(collected.paths)?,
         packages: collected.packages,

@@ -38,8 +38,10 @@ not count as requirement resources. Explicit `--input` bypasses metadata policie
 
 `sources = true` scans only physical `.rs` files under `src`, `tests`, `examples`,
 and `benches`, plus Cargo target entry files except build scripts. YAML and
-Markdown are never scanned and must be listed in `files`. Paths are sorted and
-deduplicated canonically after configured files.
+Markdown are never scanned and must be listed in `files`. The root and included
+packages contribute configured files in traversal order. Scanned paths are then
+appended in lexical order across those packages. Canonical duplicates keep the
+first occurrence, so an explicit file takes precedence over a scan of that file.
 
 Workspace-level `sources = true` enables scanning for each package participating
 in the selected document, including its explicitly included packages. It does
