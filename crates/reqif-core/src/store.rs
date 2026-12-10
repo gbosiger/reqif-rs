@@ -165,6 +165,8 @@ pub struct ResourceStore {
     pub source: LoadedSource,
     pub authoring: crate::authoring::AuthoringResource,
     arena: Vec<Node<NodeClass>>,
+    // Keyed by arena index and reference position. Untyped references need no entry.
+    typed_references: BTreeMap<(usize, usize), ReqIfNonAbstractNodeKind>,
     discard: bool,
 }
 
@@ -178,6 +180,7 @@ impl ResourceStore {
         Self {
             source,
             arena,
+            typed_references: BTreeMap::new(),
             authoring: Default::default(),
             discard: false,
         }
@@ -368,6 +371,12 @@ impl ResourceStore {
                 self.arena.push(node);
             }
         }
+        self.typed_references.extend(
+            other
+                .typed_references
+                .into_iter()
+                .map(|((index, reference), kind)| ((remap(NodeId(index)).0, reference), kind)),
+        );
     }
 }
 
@@ -412,9 +421,20 @@ impl ResourceBuilder {
         event: Event<'_>,
         span: Range<usize>,
     ) -> Result<(), Diagnostic> {
+        self.emit_at(event, span, None, Some(source))
+    }
+
+    fn emit_at(
+        &mut self,
+        event: Event<'_>,
+        span: Range<usize>,
+        target_kind: Option<ReqIfNonAbstractNodeKind>,
+        source: Option<&LoadedSource>,
+    ) -> Result<(), Diagnostic> {
         if let Some(error) = self.errors.first() {
             return Err(error.clone());
         }
+        let source = source.unwrap_or(&self.resource.source);
         let result = if source.buffer().get(span.clone()).is_none() {
             Err(Diagnostic::at(
                 source.path(),
@@ -428,6 +448,7 @@ impl ResourceBuilder {
                     path: source.path().into(),
                     span: Some(span),
                 },
+                target_kind,
             )
         };
         if let Err(error) = &result {
@@ -460,7 +481,12 @@ impl ResourceBuilder {
         }
     }
 
-    fn apply(&mut self, event: Event<'_>, location: Location) -> Result<(), Diagnostic> {
+    fn apply(
+        &mut self,
+        event: Event<'_>,
+        location: Location,
+        target_kind: Option<ReqIfNonAbstractNodeKind>,
+    ) -> Result<(), Diagnostic> {
         let arena = &mut self.resource.arena;
         if let Event::BeginNode { class, role } = event {
             let parent = self.stack.last().copied();
@@ -624,6 +650,11 @@ impl ResourceBuilder {
                     &location,
                     format!("role {role:?}"),
                 )?;
+                if let Some(kind) = target_kind {
+                    self.resource
+                        .typed_references
+                        .insert((id.0, node.references.len()), kind);
+                }
                 node.references.push(Reference {
                     role,
                     identifier: identifier.into(),
@@ -678,28 +709,22 @@ impl ResourceBuilder {
 
 impl EventSink for ResourceBuilder {
     fn emit(&mut self, event: Event<'_>, span: Range<usize>) -> Result<(), Diagnostic> {
-        if let Some(error) = self.errors.first() {
-            return Err(error.clone());
-        }
-        let result = if self.resource.source.buffer().get(span.clone()).is_none() {
-            Err(Diagnostic::at(
-                self.resource.source.path(),
-                None,
-                format!("invalid source byte span {span:?}"),
-            ))
-        } else {
-            self.apply(
-                event,
-                Location {
-                    path: self.resource.source.path().into(),
-                    span: Some(span),
-                },
-            )
-        };
-        if let Err(error) = &result {
-            self.errors.insert(0, error.clone());
-        }
-        result
+        self.emit_at(event, span, None, None)
+    }
+
+    fn emit_typed_reference(
+        &mut self,
+        role: AssociationKind,
+        identifier: &str,
+        target_kind: ReqIfNonAbstractNodeKind,
+        span: Range<usize>,
+    ) -> Result<(), Diagnostic> {
+        self.emit_at(
+            Event::Reference { role, identifier },
+            span,
+            Some(target_kind),
+            None,
+        )
     }
 }
 
@@ -815,6 +840,7 @@ impl Store {
         let resources = crate::authoring::resolve(resources)?;
         let mut errors = Vec::new();
         let mut sources = Vec::new();
+        let mut typed_references = BTreeMap::new();
         let mut arena = shells(Location {
             path: resources
                 .first()
@@ -866,6 +892,12 @@ impl Store {
                     arena.push(node);
                 }
             }
+            typed_references.extend(
+                resource
+                    .typed_references
+                    .into_iter()
+                    .map(|((index, reference), kind)| ((remap(NodeId(index)).0, reference), kind)),
+            );
             sources.push(resource.source);
         }
 
@@ -1053,31 +1085,38 @@ impl Store {
                     ));
                     continue;
                 };
-                match identifiers.get(&reference.identifier).copied() {
-                    Some(target) if matches!(arena[target.0].class, NodeClass::Concrete(target_kind) if target_kind.is_a(spec.target)) =>
-                    {
-                        arena[index].references[ref_index].resolved = Some(target);
-                    }
-                    // Its failed inference already supplies the primary diagnostic.
-                    Some(target)
-                        if arena[target.0].class == NodeClass::UnresolvedAttributeDefinition => {}
-                    Some(target) => errors.push(related(
-                        &reference.location,
-                        &arena[target.0].location,
-                        format!(
-                            "reference {:?} has wrong kind: expected {:?}, found {:?}",
-                            reference.identifier,
-                            spec.target,
-                            arena[target.0].class.schema_kind()
-                        ),
-                    )),
-                    None => errors.push(diagnostic(
+                let Some(&target) = identifiers.get(&reference.identifier) else {
+                    errors.push(diagnostic(
                         &reference.location,
                         format!(
                             "missing {:?} reference {:?}; external references are not supported",
                             spec.target, reference.identifier
                         ),
-                    )),
+                    ));
+                    continue;
+                };
+                let target_node = &arena[target.0];
+                let NodeClass::Concrete(target_kind) = target_node.class else {
+                    // Its failed inference already supplies the primary diagnostic.
+                    continue;
+                };
+                let exact_kind = typed_references.get(&(index, ref_index)).copied();
+                let wrong_kind = exact_kind
+                    .filter(|&expected| expected != target_kind)
+                    .map(ReqIfNonAbstractNodeKind::kind)
+                    .or_else(|| (!target_kind.is_a(spec.target)).then_some(spec.target));
+                if let Some(expected) = wrong_kind {
+                    errors.push(related(
+                        &reference.location,
+                        &target_node.location,
+                        format!(
+                            "reference {:?} has wrong kind: expected {expected:?}, found {:?}",
+                            reference.identifier,
+                            target_kind.kind()
+                        ),
+                    ));
+                } else {
+                    arena[index].references[ref_index].resolved = Some(target);
                 }
             }
         }
@@ -1783,6 +1822,63 @@ mod tests {
             Ok(_) => panic!("expected invalid document"),
             Err(errors) => errors,
         }
+    }
+
+    #[test]
+    fn offset_sink_preserves_typed_reference_and_shifts_its_location() {
+        let mut b = builder("objects");
+        begin(&mut b, NodeKind::Content, Some(AssociationKind::Content));
+        begin(
+            &mut b,
+            NodeKind::SpecObject,
+            Some(AssociationKind::SpecObjects),
+        );
+        metadata(&mut b, "REQ");
+        crate::events::OffsetSink {
+            sink: &mut b,
+            offset: 4,
+        }
+        .emit_typed_reference(
+            AssociationKind::Type,
+            "TYPE",
+            ReqIfNonAbstractNodeKind::new(NodeKind::SpecRelationType).unwrap(),
+            2..6,
+        )
+        .unwrap();
+        end(&mut b);
+        end(&mut b);
+
+        let errors = errors(vec![document(2), types("DT", false), finish(b)]);
+        assert_eq!(
+            errors,
+            vec![related(
+                &Location {
+                    path: "objects".into(),
+                    span: Some(6..10),
+                },
+                &Location {
+                    path: "types".into(),
+                    span: Some(0..1),
+                },
+                "reference \"TYPE\" has wrong kind: expected SpecRelationType, found SpecObjectType",
+            )]
+        );
+    }
+
+    #[test]
+    fn failed_typed_reference_poisons_builder() {
+        let mut b = builder("objects");
+        let error = b
+            .emit_typed_reference(
+                AssociationKind::Type,
+                "TYPE",
+                ReqIfNonAbstractNodeKind::new(NodeKind::SpecObjectType).unwrap(),
+                3..7,
+            )
+            .unwrap_err();
+        assert!(error.message.contains("unknown role Type"));
+        assert_eq!(b.emit(Event::EndNode, 0..1), Err(error.clone()));
+        assert_eq!(b.finish().err().unwrap().first(), Some(&error));
     }
 
     #[test]
