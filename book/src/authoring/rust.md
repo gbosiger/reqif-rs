@@ -30,6 +30,9 @@ The source is parsed without compilation or macro expansion. One fence is allowe
 per supported site. Other fences and documentation are ignored.
 Put the opening marker and the closing backticks on their own Rustdoc lines.
 Inline backticks inside a TOML value remain part of that value.
+Literal `#[doc = "..."]` and raw-string `#[doc = r#"..."#]` attributes can also
+provide a fence. The decoded text is parsed as TOML, and declaration and value
+locations refer to the original Rust bytes, including any escape sequences.
 
 Supported sites include ordinary items and impl methods. Fields, variants,
 parameters, expressions, trait methods, foreign items, associated const/type
