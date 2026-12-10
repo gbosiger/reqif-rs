@@ -222,6 +222,10 @@ impl ResourceStore {
         self.authoring.source_hierarchy = Some(hierarchy);
     }
 
+    pub(crate) fn has_model_data(&self) -> bool {
+        self.arena.len() > 2 || !self.arena[0].attributes.is_empty()
+    }
+
     pub(crate) fn declarations(&self) -> impl Iterator<Item = (&str, NodeKind, &Location)> {
         self.arena.iter().filter_map(|node| {
             let kind = node.class.schema_kind();

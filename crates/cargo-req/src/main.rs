@@ -8,7 +8,7 @@ use std::{
 };
 
 use cargo_metadata::{MetadataCommand, Package};
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use reqif_core::{
     loader::{LoadRequest, ResourceLoader, load_resources},
     model::kinds::ReqIfNodeKind,
@@ -72,7 +72,7 @@ fn main() -> ExitCode {
         args.remove(1);
     }
     // Clap propagates global values by replacement, not by appending across
-    // subcommands. Collect this repeatable option at both levels explicitly.
+    // subcommands. Collect repeatable options at both levels explicitly.
     let mut command = Cli::command();
     for name in ["input", "package"] {
         command = command.mut_arg(name, |arg| arg.global(false));
@@ -83,7 +83,9 @@ fn main() -> ExitCode {
             .clone();
         command = command.mut_subcommands(|subcommand| subcommand.arg(arg.clone()));
     }
-    let matches = command.get_matches_from(args);
+    let matches = command
+        .try_get_matches_from_mut(args)
+        .unwrap_or_else(|error| error.exit());
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     if let Some((_, subcommand)) = matches.subcommand()
         && let Some(inputs) = subcommand.get_many::<PathBuf>("input")
@@ -94,6 +96,23 @@ fn main() -> ExitCode {
         && let Some(packages) = subcommand.get_many::<String>("package")
     {
         cli.package.extend(packages.cloned());
+    }
+    // Clap checks conflicts within each command level. Check the merged selectors
+    // before explicit input or package discovery can take precedence.
+    let mut selectors = [
+        (!cli.input.is_empty(), "--input"),
+        (!cli.package.is_empty(), "--package"),
+        (cli.workspace, "--workspace"),
+    ]
+    .into_iter()
+    .filter_map(|(selected, name)| selected.then_some(name));
+    if let (Some(first), Some(second)) = (selectors.next(), selectors.next()) {
+        command
+            .error(
+                ErrorKind::ArgumentConflict,
+                format!("the argument '{first}' cannot be used with '{second}'"),
+            )
+            .exit();
     }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,

@@ -14,6 +14,9 @@ Important options can appear before or after the subcommand:
 - `--format xml` selects the export format.
 - `--output PATH` selects a file or multi-root directory; `-` means stdout.
 
+Choose only one of `--input`, `--package`, and `--workspace`, even if the
+options are on opposite sides of the subcommand.
+
 Supported inputs are `.toml`, `.yaml`, `.yml`, `.md`, `.rs`, `.reqif`, and `.xml`.
 YAML is compact authoring input, and Markdown extracts recognized ReqIF fences
 without rendering other content. Marker-free Markdown and Rust resources are

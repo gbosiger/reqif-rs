@@ -1656,7 +1656,8 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 "source hierarchy generation was enabled more than once",
             ));
         }
-        candidate_only[r] = !authoring.declarations.is_empty()
+        candidate_only[r] = !resource.has_model_data()
+            && !authoring.declarations.is_empty()
             && authoring.declarations.iter().all(|declaration| {
                 matches!(
                     declaration.family.as_str(),
@@ -2344,12 +2345,12 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         ));
         first_compact.get_or_insert(r);
     }
-    if first_compact.is_none() && annotations.is_empty() && source_hierarchy.is_none() {
-        for (index, resource) in resources.iter_mut().enumerate() {
-            if candidate_only[index] && !selected_candidates[index] {
-                resource.discard();
-            }
+    for (index, resource) in resources.iter_mut().enumerate() {
+        if candidate_only[index] && !selected_candidates[index] {
+            resource.discard();
         }
+    }
+    if first_compact.is_none() && source_hierarchy.is_none() {
         return Ok(());
     }
     // Generated coverage objects must not become targets of later annotations.
@@ -2545,20 +2546,38 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             }
         }
     }
-    if let Some(hierarchy) = source_hierarchy {
-        let owner = hierarchy.0;
+    if let Some((requester, hierarchy)) = source_hierarchy {
+        let first_retained = resources
+            .iter()
+            .position(|resource| !resource.is_discarded())
+            .ok_or_else(|| {
+                Diagnostic::at(
+                    resolver.sources[requester].path(),
+                    Some(0..0),
+                    "source hierarchy requires at least one loaded resource",
+                )
+            })?;
+        // The request applies to the whole document, even if its fragment had
+        // only unregistered candidates and will not be joined.
+        let owner = if resources[requester].is_discarded() {
+            first_retained
+        } else {
+            requester
+        };
         generate_source_hierarchy(
             &mut resolver,
             &source_resources,
             &source_modules,
             &source_existing_objects,
-            hierarchy,
+            (owner, hierarchy),
         )?;
-        selected_candidates[owner] = true;
-        first_compact.get_or_insert(0);
+        first_compact.get_or_insert(first_retained);
     }
     let auto_header = first_compact.filter(|_| !resources.iter().any(ResourceStore::has_header));
     for (r, resource) in resources.iter_mut().enumerate() {
+        if resource.is_discarded() {
+            continue;
+        }
         let mut builder = ResourceBuilder::new(resource.source.clone());
         let at = string("", 0..0);
         resolver.emit(
@@ -2711,11 +2730,6 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 .finish()
                 .map_err(|e| e.into_iter().next().unwrap())?
                 .validate_profile_values(resources)?;
-        }
-    }
-    for (index, resource) in resources.iter_mut().enumerate() {
-        if candidate_only[index] && !selected_candidates[index] {
-            resource.discard();
         }
     }
     Ok(())
@@ -3400,6 +3414,53 @@ mod tests {
             );
             assert_eq!(errors[0].location.as_ref().unwrap().span, Some(1..8));
         }
+    }
+
+    #[test]
+    fn source_hierarchy_retains_registered_candidates_after_discarding_its_requester() {
+        let mut resources = traced(relation_profile());
+        let annotation = resources[0].authoring.declarations.pop().unwrap();
+        let mut evidence = resource("evidence.rs", vec![annotation]);
+        evidence.set_source_origin(SourceResource {
+            package: "demo".into(),
+            kind: SourceResourceKind::Rust,
+            path: "evidence.rs".into(),
+        });
+        resources.insert(1, evidence);
+        let mut ignored = resource("ignored.rs", vec![candidate("derive")]);
+        ignored.request_source_hierarchy(SourceHierarchy {
+            name: "demo".into(),
+        });
+        resources.insert(0, ignored);
+
+        let store = Store::join(resources).unwrap();
+        assert_eq!(
+            store
+                .sources()
+                .iter()
+                .map(|source| source.path().to_str().unwrap())
+                .collect::<Vec<_>>(),
+            [
+                "object.rs",
+                "evidence.rs",
+                "type.toml",
+                "definition.toml",
+                "datatype.toml",
+                "coverage.toml"
+            ]
+        );
+        let header = store.node(store.find("DOC-REQIF").unwrap()).unwrap();
+        assert_eq!(header.location().path.to_str(), Some("object.rs"));
+        let (_, relation) = store.of_kind(NodeKind::SpecRelation).next().unwrap();
+        let evidence_id = relation.reference(AssociationKind::Source).unwrap();
+        let evidence = store.node(evidence_id).unwrap();
+        assert_eq!(evidence.location().path.to_str(), Some("evidence.rs"));
+        assert_eq!(evidence.location().span, Some(1..8));
+        assert!(
+            store
+                .of_kind(NodeKind::SpecHierarchy)
+                .any(|(_, node)| node.reference(AssociationKind::Object) == Some(evidence_id))
+        );
     }
 
     #[test]

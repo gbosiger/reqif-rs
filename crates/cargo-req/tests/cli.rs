@@ -473,20 +473,59 @@ fn clap_rejects_zero_jobs_and_unknown_formats() {
 }
 
 #[test]
-fn repeated_inputs_accumulate_on_both_sides_of_subcommand() {
+fn conflicting_selectors_are_usage_errors_on_either_side_of_subcommand() {
     let dir = project("");
-    fs::write(dir.path().join("datatype.toml"), datatype("DT")).unwrap();
-    let output = cli(
+    let input = ["--input", "header.toml"].as_slice();
+    let package = ["--package", "app"].as_slice();
+    let workspace = ["--workspace"].as_slice();
+    for (left, right) in [(input, package), (input, workspace), (package, workspace)] {
+        for args in [
+            [left, right, &["check"]].concat(),
+            [&["check"], left, right].concat(),
+            [left, &["check"], right].concat(),
+            [right, &["check"], left].concat(),
+        ] {
+            let output = cli(dir.path(), &args);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+            assert!(
+                stderr.contains("cannot be used with")
+                    && stderr.contains(left[0])
+                    && stderr.contains(right[0]),
+                "{args:?}: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_inputs_keep_order_across_subcommand() {
+    let dir = project("");
+    fs::write(dir.path().join("z.toml"), datatype("DT-Z")).unwrap();
+    fs::write(dir.path().join("a.toml"), datatype("DT-A")).unwrap();
+    let xml = success(&cli(
         dir.path(),
         &[
             "--input",
             "header.toml",
-            "check",
             "--input",
-            "datatype.toml",
+            "z.toml",
+            "export",
+            "--input",
+            "a.toml",
         ],
-    );
-    assert!(success(&output).contains("2 resource(s)"));
+    ));
+    assert!(xml.find("IDENTIFIER=\"DT-Z\"").unwrap() < xml.find("IDENTIFIER=\"DT-A\"").unwrap());
+}
+
+#[test]
+fn repeated_packages_keep_order_across_subcommand() {
+    let dir = multi_root_export_project();
+    let output = success(&cli(
+        dir.path(),
+        &["--package", "second", "check", "-p", "first"],
+    ));
+    assert!(output.find("Checked second (").unwrap() < output.find("Checked first (").unwrap());
 }
 
 #[test]
@@ -556,6 +595,65 @@ type = "TYPE"
     .unwrap();
     assert!(store.find("LEGACY-REQ").is_some());
     assert_eq!(store.of_kind(K::SpecHierarchy).count(), 3);
+}
+
+#[test]
+fn source_hierarchy_omits_marker_free_rust_in_either_file_order() {
+    let dir = project("");
+    let manifest = |files: &str| {
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            format!("[workspace]\n[workspace.metadata.req]\nfiles = [{files}]\nsource-hierarchy = true\n"),
+        )
+        .unwrap();
+    };
+    fs::write(
+        dir.path().join("ordinary.rs"),
+        "#[derive(Debug)] struct Foo;",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("doc.toml"),
+        r#"[reqif]
+spec-object-type = [{id = "TYPE"}]
+spec-object = [{id = "REQ", type = "TYPE"}]
+"#,
+    )
+    .unwrap();
+
+    manifest(r#""ordinary.rs", "doc.toml""#);
+    let first = cli(dir.path(), &["check"]);
+    assert!(success(&first).contains("1 resource(s)"), "{first:?}");
+    let first_xml = success(&cli(dir.path(), &["export"]));
+    manifest(r#""doc.toml", "ordinary.rs""#);
+    let last = cli(dir.path(), &["check"]);
+    assert_eq!(success(&first), success(&last));
+    assert_eq!(first_xml, success(&cli(dir.path(), &["export"])));
+    let store = Store::join(vec![
+        reqif_xml::load(LoadedSource::new(
+            "source-hierarchy.reqif".into(),
+            first_xml,
+        ))
+        .unwrap(),
+    ])
+    .unwrap();
+    assert_eq!(store.of_kind(K::Specification).count(), 1);
+    assert_eq!(store.of_kind(K::SpecHierarchy).count(), 3);
+}
+
+#[test]
+fn source_hierarchy_requires_resources_beyond_marker_free_rust() {
+    let dir =
+        project("[workspace.metadata.req]\nfiles = [\"ordinary.rs\"]\nsource-hierarchy = true");
+    for rust in ["struct Foo;", "#[derive(Debug)] struct Foo;"] {
+        fs::write(dir.path().join("ordinary.rs"), rust).unwrap();
+        let output = cli(dir.path(), &["check"]);
+        failure(
+            &output,
+            "source hierarchy requires at least one loaded resource",
+        );
+        assert!(output.stdout.is_empty());
+    }
 }
 
 #[test]
