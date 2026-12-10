@@ -268,7 +268,7 @@ fn macro_hierarchy() {}
 }
 
 #[test]
-fn source_hierarchy_keeps_candidate_owner_and_does_not_infer_external_modules() {
+fn source_hierarchy_omits_unregistered_candidates_and_does_not_infer_external_modules() {
     let mut candidate = reqif_rust::load(source(
         "src/lib.rs",
         "#[unknown(value = 1)]\nmod external;\n",
@@ -300,6 +300,7 @@ fn source_hierarchy_keeps_candidate_owner_and_does_not_infer_external_modules() 
         reqif_toml::load(source("types.toml", TYPES)).unwrap(),
     ])
     .unwrap();
+    assert_eq!(store.sources().len(), 2);
     assert!(store.find("REQIF-SOURCE-SPECIFICATION-TYPE").is_some());
     assert!(
         store

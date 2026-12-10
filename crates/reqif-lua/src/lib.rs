@@ -94,7 +94,9 @@ impl LuaPolicy {
         }
     }
 
-    /// Changes the per-run Lua VM instruction limit.
+    /// Changes the per-run Lua VM instruction limit, sampled every 1,000 instructions.
+    ///
+    /// [`Self::run`] rejects zero and returns an error if a sample exceeds the limit.
     pub fn with_instruction_limit(mut self, limit: u32) -> Self {
         self.instruction_limit = limit;
         self
@@ -108,6 +110,8 @@ impl LuaPolicy {
     }
 
     /// Changes the per-run Lua VM memory limit in bytes.
+    ///
+    /// [`Self::run`] rejects limits outside `1..=isize::MAX`.
     pub fn with_memory_limit(mut self, limit: usize) -> Self {
         self.memory_limit = limit;
         self
@@ -129,13 +133,26 @@ impl LuaPolicy {
     }
 
     fn run_inner(&self, store: &Store) -> mlua::Result<Vec<PolicyDiagnostic>> {
+        if self.memory_limit == 0 {
+            return Err(LuaError::runtime("policy memory limit must be nonzero"));
+        }
+        // mlua stores the allocator limit as a signed size.
+        if isize::try_from(self.memory_limit).is_err() {
+            return Err(LuaError::runtime(format!(
+                "policy memory limit must be at most {} bytes",
+                isize::MAX
+            )));
+        }
+        if self.instruction_limit == 0 {
+            return Err(LuaError::runtime(
+                "policy instruction limit must be nonzero",
+            ));
+        }
+
         let lua = Lua::new_with(
             StdLib::TABLE | StdLib::STRING | StdLib::UTF8 | StdLib::MATH,
             LuaOptions::default(),
         )?;
-        if self.memory_limit == 0 {
-            return Err(LuaError::runtime("policy memory limit must be nonzero"));
-        }
         lua.set_memory_limit(self.memory_limit)?;
         restrict_globals(&lua)?;
         if !self.allow_print {
@@ -146,29 +163,46 @@ impl LuaPolicy {
         let diagnostics = Rc::new(RefCell::new(Vec::new()));
         install_api(&lua, data, Rc::clone(&diagnostics))?;
 
-        let limit = self.instruction_limit;
-        if limit == 0 {
-            return Err(LuaError::runtime(
-                "policy instruction limit must be nonzero",
-            ));
-        }
-        let used = Cell::new(0_u32);
+        let budget = Rc::new(InstructionBudget {
+            limit: self.instruction_limit,
+            sampled: Cell::new(0),
+        });
+        let hook_budget = Rc::clone(&budget);
         lua.set_hook(
             HookTriggers::new().every_nth_instruction(HOOK_INTERVAL),
-            move |_, _| {
-                used.set(used.get().saturating_add(HOOK_INTERVAL));
-                if used.get() > limit {
-                    Err(LuaError::runtime("policy instruction limit exceeded"))
-                } else {
-                    Ok(VmState::Continue)
-                }
-            },
+            move |_, _| hook_budget.sample().map(|()| VmState::Continue),
         )?;
 
-        lua.load(&self.script).set_name(&self.name).exec()?;
+        let execution = lua.load(&self.script).set_name(&self.name).exec();
         lua.remove_hook();
+        budget.finish(execution)?;
         let result = diagnostics.borrow().clone();
         Ok(result)
+    }
+}
+
+struct InstructionBudget {
+    limit: u32,
+    sampled: Cell<u64>,
+}
+
+impl InstructionBudget {
+    fn sample(&self) -> mlua::Result<()> {
+        self.sampled
+            .set(self.sampled.get().saturating_add(u64::from(HOOK_INTERVAL)));
+        self.check()
+    }
+
+    fn finish(&self, execution: mlua::Result<()>) -> mlua::Result<()> {
+        // A successful Lua return does not clear an earlier exhausted sample.
+        self.check().and(execution)
+    }
+
+    fn check(&self) -> mlua::Result<()> {
+        if self.sampled.get() > u64::from(self.limit) {
+            return Err(LuaError::runtime("policy instruction limit exceeded"));
+        }
+        Ok(())
     }
 }
 
@@ -507,19 +541,26 @@ fn id_list(value: LuaValue) -> mlua::Result<Vec<String>> {
         LuaValue::Nil => Ok(Vec::new()),
         LuaValue::String(value) => Ok(vec![value.to_str()?.to_owned()]),
         LuaValue::Table(table) => {
-            let length = table.raw_len();
-            for pair in table.clone().pairs::<LuaValue, LuaValue>() {
+            let dense_array_error =
+                || LuaError::runtime("report related must be a dense array of identifiers");
+            let mut count = 0;
+            let mut last_index = 0;
+            for pair in table.pairs::<LuaValue, LuaValue>() {
                 let (key, _) = pair?;
-                if !matches!(key, LuaValue::Integer(index) if index >= 1 && index as usize <= length)
-                {
-                    return Err(LuaError::runtime(
-                        "report related must be a dense array of identifiers",
-                    ));
+                match key {
+                    LuaValue::Integer(index) if index > 0 => {
+                        count += 1;
+                        last_index = last_index.max(index);
+                    }
+                    _ => return Err(dense_array_error()),
                 }
             }
-            table
-                .sequence_values::<LuaValue>()
-                .map(|value| entity_id(value?))
+            // Distinct positive indices are contiguous exactly when their maximum is their count.
+            if last_index != count {
+                return Err(dense_array_error());
+            }
+            (1..=count)
+                .map(|index| entity_id(table.raw_get(index)?))
                 .collect()
         }
         _ => Err(LuaError::runtime(
@@ -546,15 +587,17 @@ fn validate_report_fields(report: &Table) -> mlua::Result<()> {
 }
 
 fn required_string(table: &Table, field: &str) -> mlua::Result<String> {
-    let value: String = table
-        .get(field)
-        .map_err(|_| LuaError::runtime(format!("report {field} must be a string")))?;
+    let string_error = || LuaError::runtime(format!("report {field} must be a string"));
+    let LuaValue::String(value) = table.get(field).map_err(|_| string_error())? else {
+        return Err(string_error());
+    };
+    let value = value.to_str().map_err(|_| string_error())?;
     if value.is_empty() {
         return Err(LuaError::runtime(format!(
             "report {field} must not be empty"
         )));
     }
-    Ok(value)
+    Ok(value.to_owned())
 }
 
 fn report_location(data: &PolicyData, id: &str) -> mlua::Result<Location> {
@@ -610,5 +653,41 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::SpecHierarchy => "spec-hierarchy",
         Kind::AlternativeId => "alternative-id",
         _ => "reqif-node",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn samples_exceed_the_maximum_instruction_limit_without_wrapping() {
+        let limit = u64::from(u32::MAX);
+        let interval = u64::from(HOOK_INTERVAL);
+        let last_allowed_sample = limit - (limit % interval);
+        let budget = InstructionBudget {
+            limit: u32::MAX,
+            sampled: Cell::new(last_allowed_sample - interval),
+        };
+
+        assert!(budget.sample().is_ok());
+        assert_eq!(budget.sampled.get(), last_allowed_sample);
+        assert!(budget.sample().is_err());
+        assert_eq!(budget.sampled.get(), last_allowed_sample + interval);
+    }
+
+    #[test]
+    fn completed_execution_retains_sampled_exhaustion() {
+        let budget = InstructionBudget {
+            limit: HOOK_INTERVAL,
+            sampled: Cell::new(0),
+        };
+
+        assert!(budget.sample().is_ok());
+        assert!(budget.finish(Ok(())).is_ok());
+
+        assert!(budget.sample().is_err());
+        let error = budget.finish(Ok(())).unwrap_err();
+        assert!(error.to_string().contains("instruction limit exceeded"));
     }
 }

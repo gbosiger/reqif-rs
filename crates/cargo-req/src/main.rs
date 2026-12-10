@@ -8,7 +8,7 @@ use std::{
 };
 
 use cargo_metadata::{MetadataCommand, Package};
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use reqif_core::{
     loader::{LoadRequest, ResourceLoader, load_resources},
     model::kinds::ReqIfNodeKind,
@@ -72,7 +72,7 @@ fn main() -> ExitCode {
         args.remove(1);
     }
     // Clap propagates global values by replacement, not by appending across
-    // subcommands. Collect this repeatable option at both levels explicitly.
+    // subcommands. Collect repeatable options at both levels explicitly.
     let mut command = Cli::command();
     for name in ["input", "package"] {
         command = command.mut_arg(name, |arg| arg.global(false));
@@ -83,7 +83,9 @@ fn main() -> ExitCode {
             .clone();
         command = command.mut_subcommands(|subcommand| subcommand.arg(arg.clone()));
     }
-    let matches = command.get_matches_from(args);
+    let matches = command
+        .try_get_matches_from_mut(args)
+        .unwrap_or_else(|error| error.exit());
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     if let Some((_, subcommand)) = matches.subcommand()
         && let Some(inputs) = subcommand.get_many::<PathBuf>("input")
@@ -94,6 +96,23 @@ fn main() -> ExitCode {
         && let Some(packages) = subcommand.get_many::<String>("package")
     {
         cli.package.extend(packages.cloned());
+    }
+    // Clap checks conflicts within each command level. Check the merged selectors
+    // before explicit input or package discovery can take precedence.
+    let mut selectors = [
+        (!cli.input.is_empty(), "--input"),
+        (!cli.package.is_empty(), "--package"),
+        (cli.workspace, "--workspace"),
+    ]
+    .into_iter()
+    .filter_map(|(selected, name)| selected.then_some(name));
+    if let (Some(first), Some(second)) = (selectors.next(), selectors.next()) {
+        command
+            .error(
+                ErrorKind::ArgumentConflict,
+                format!("the argument '{first}' cannot be used with '{second}'"),
+            )
+            .exit();
     }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
@@ -615,6 +634,25 @@ fn run_lua_policy(store: &Store, path: &Path, allow_print: bool) -> Result<bool,
     Ok(failed)
 }
 
+fn reject_output_alias(output: &Path, input_paths: &[&PathBuf]) -> Result<(), Box<dyn Error>> {
+    let canonical = match output.canonicalize() {
+        Ok(canonical) => canonical,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("{}: {error}", output.display()).into()),
+    };
+    for input in input_paths {
+        if input.canonicalize()? == canonical {
+            return Err(format!(
+                "output {} aliases input {}",
+                output.display(),
+                input.display()
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let inputs = inputs(&cli)?;
     let destination = matches!(&cli.command, Command::Export) && cli.output != Path::new("-");
@@ -636,22 +674,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
         .flat_map(|document| document.paths.iter().chain(&document.policies))
         .collect();
     if destination && inputs.documents.len() == 1 {
-        match cli.output.canonicalize() {
-            Ok(output) => {
-                for path in &all_paths {
-                    if path.canonicalize()? == output {
-                        return Err(format!(
-                            "output {} aliases input {}",
-                            cli.output.display(),
-                            path.display()
-                        )
-                        .into());
-                    }
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("{}: {error}", cli.output.display()).into()),
-        }
+        reject_output_alias(&cli.output, &all_paths)?;
     }
     let jobs = cli
         .jobs
@@ -780,24 +803,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             stdout.flush()?;
         }
         Command::Export => {
+            let mut staged = Vec::with_capacity(stores.len());
             for (store, document, _) in stores {
                 let output = if inputs.documents.len() > 1 {
                     cli.output.join(format!("{}.reqif", document.name))
                 } else {
                     cli.output.clone()
                 };
-                if let Ok(output_canonical) = output.canonicalize() {
-                    for input in &all_paths {
-                        if input.canonicalize()? == output_canonical {
-                            return Err(format!(
-                                "output {} aliases input {}",
-                                output.display(),
-                                input.display()
-                            )
-                            .into());
-                        }
-                    }
-                }
+                reject_output_alias(&output, &all_paths)?;
                 let parent = output
                     .parent()
                     .filter(|parent| !parent.as_os_str().is_empty())
@@ -808,6 +821,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     reqif_xml::write(&store, &mut buffered)?;
                     buffered.flush()?;
                 }
+                staged.push((file.into_temp_path(), output));
+            }
+            for (file, output) in staged {
                 file.persist(output)?;
             }
         }

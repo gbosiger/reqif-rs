@@ -4,9 +4,9 @@
 //! Relation endpoints resolve within the joined batch, not external documents.
 //! XHTML uses a conservative block vocabulary, not full XHTML schema validation.
 //! Relation-group instances and tool extensions are unsupported.
-//! Reference tags must match a concrete subclass of the model association target.
-//! For abstract targets, core events do not retain that concrete XML tag for join
-//! to cross-check against the resolved node's subtype.
+//! Reference tags must name concrete kinds allowed by the model association.
+//! At join, each reference's resolved target must have the exact kind named by
+//! its tag.
 
 use reqif_core::{
     events::{Event, EventSink, NodeClass, Value},
@@ -301,6 +301,8 @@ pub fn load(source: LoadedSource) -> Result<ResourceStore, Vec<Diagnostic>> {
 
 /// Emits generic events from a namespace-aware XML syntax tree. DTDs are disabled.
 /// Syntax positions refer to original UTF-8 bytes, not decoded entity lengths.
+/// Reference tags supply their concrete target kinds through
+/// [`EventSink::emit_typed_reference`].
 pub fn emit(source: &LoadedSource, sink: &mut impl EventSink) -> Result<(), Vec<Diagnostic>> {
     let frontend = Frontend { source };
     if let Some((offset, c)) = source.buffer().char_indices().find(|&(_, c)| !xml_char(c)) {
@@ -567,24 +569,18 @@ impl Frontend<'_> {
             }
             if !spec.association_type.is_composite() {
                 for item in items {
-                    let target = item
-                        .tag_name()
-                        .name()
+                    let spelling = item.tag_name().name();
+                    let target_kind = spelling
                         .strip_suffix("-REF")
                         .and_then(|tag| NAMES.iter().find(|x| x.1 == tag))
-                        .filter(|(kind, _)| !kind.is_abstract() && kind.is_a(spec.target))
+                        .and_then(|&(kind, _)| ReqIfNonAbstractNodeKind::new(kind))
+                        .filter(|kind| kind.is_a(spec.target))
                         .ok_or_else(|| {
                             self.error(item.range(), "wrong or unsupported reference target")
                         })?;
-                    self.check(item, &format!("{}-REF", target.1))?;
+                    self.check(item, spelling)?;
                     let (identifier, span) = self.text(item)?;
-                    sink.emit(
-                        Event::Reference {
-                            role,
-                            identifier: trim_xml_id(&identifier),
-                        },
-                        span,
-                    )?;
+                    sink.emit_typed_reference(role, trim_xml_id(&identifier), target_kind, span)?;
                 }
             } else {
                 for item in items {
