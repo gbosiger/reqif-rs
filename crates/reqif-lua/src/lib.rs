@@ -507,19 +507,26 @@ fn id_list(value: LuaValue) -> mlua::Result<Vec<String>> {
         LuaValue::Nil => Ok(Vec::new()),
         LuaValue::String(value) => Ok(vec![value.to_str()?.to_owned()]),
         LuaValue::Table(table) => {
-            let length = table.raw_len();
-            for pair in table.clone().pairs::<LuaValue, LuaValue>() {
+            let dense_array_error =
+                || LuaError::runtime("report related must be a dense array of identifiers");
+            let mut count = 0;
+            let mut last_index = 0;
+            for pair in table.pairs::<LuaValue, LuaValue>() {
                 let (key, _) = pair?;
-                if !matches!(key, LuaValue::Integer(index) if index >= 1 && index as usize <= length)
-                {
-                    return Err(LuaError::runtime(
-                        "report related must be a dense array of identifiers",
-                    ));
+                match key {
+                    LuaValue::Integer(index) if index > 0 => {
+                        count += 1;
+                        last_index = last_index.max(index);
+                    }
+                    _ => return Err(dense_array_error()),
                 }
             }
-            table
-                .sequence_values::<LuaValue>()
-                .map(|value| entity_id(value?))
+            // Distinct positive indices are contiguous exactly when their maximum is their count.
+            if last_index != count {
+                return Err(dense_array_error());
+            }
+            (1..=count)
+                .map(|index| entity_id(table.raw_get(index)?))
                 .collect()
         }
         _ => Err(LuaError::runtime(
@@ -546,15 +553,17 @@ fn validate_report_fields(report: &Table) -> mlua::Result<()> {
 }
 
 fn required_string(table: &Table, field: &str) -> mlua::Result<String> {
-    let value: String = table
-        .get(field)
-        .map_err(|_| LuaError::runtime(format!("report {field} must be a string")))?;
+    let string_error = || LuaError::runtime(format!("report {field} must be a string"));
+    let LuaValue::String(value) = table.get(field).map_err(|_| string_error())? else {
+        return Err(string_error());
+    };
+    let value = value.to_str().map_err(|_| string_error())?;
     if value.is_empty() {
         return Err(LuaError::runtime(format!(
             "report {field} must not be empty"
         )));
     }
-    Ok(value)
+    Ok(value.to_owned())
 }
 
 fn report_location(data: &PolicyData, id: &str) -> mlua::Result<Location> {

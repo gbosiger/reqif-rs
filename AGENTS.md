@@ -536,8 +536,10 @@ warnings do not. `cargo req ... lua SCRIPT` skips metadata policies, runs one
 current-directory-relative script against each joined store, and permits `print`.
 Explicit `--input` bypasses metadata policies. Each script receives a fresh vendored
 Lua 5.4 VM with API version 1, detached identifier-based snapshots, no mutable Store
-access, no filesystem/process/package/debug/dynamic-code facilities, and memory and
-instruction limits. See `reqif-lua` for the query/report API.
+access, and no filesystem/process/package/debug/dynamic-code facilities. Lua's
+allocator limit and instruction hook do not account for Rust-side work, including
+snapshot preparation and diagnostic storage. They are not a wall-clock deadline.
+See `reqif-lua` for the query/report API.
 
 `check` prints resource/object/node/policy counts after validation. `export` defaults
 to XML on stdout (`--output -`); diagnostics go

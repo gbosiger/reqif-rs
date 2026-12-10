@@ -210,6 +210,110 @@ fn malformed_and_unknown_reports_fail_execution() {
 }
 
 #[test]
+fn report_text_and_snapshot_ids_require_nonempty_lua_strings() {
+    let diagnostics = LuaPolicy::new(
+        "strict report strings",
+        r#"
+local function check(field, value, expected)
+  local report = {severity = "warning", rule = "check", message = "example"}
+  report[field] = value
+  local ok, err = pcall(reqif.report, report)
+  assert(not ok, field .. " unexpectedly accepted")
+  assert(tostring(err):find(expected, 1, true), tostring(err))
+end
+
+for _, field in ipairs({"rule", "message", "severity"}) do
+  check(field, 7, "report " .. field .. " must be a string")
+  check(field, 1.5, "report " .. field .. " must be a string")
+  check(field, false, "report " .. field .. " must be a string")
+  check(field, nil, "report " .. field .. " must be a string")
+  check(field, "", "report " .. field .. " must not be empty")
+end
+check("subject", {id = 7}, "report id must be a string")
+check("related", {{id = 7}}, "report id must be a string")
+check("subject", {id = ""}, "report id must not be empty")
+check("related", {{id = ""}}, "report id must not be empty")
+reqif.report{severity = "error", rule = "007", message = "1.50", subject = reqif.find("REQ-1")}
+"#,
+    )
+    .run(&store())
+    .unwrap();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].severity, Severity::Error);
+    assert_eq!(diagnostics[0].rule, "007");
+    assert_eq!(diagnostics[0].message, "1.50");
+    assert_eq!(diagnostics[0].subject.as_deref(), Some("REQ-1"));
+}
+
+#[test]
+fn report_related_rejects_non_dense_tables_without_adding_diagnostics() {
+    let diagnostics = LuaPolicy::new(
+        "invalid related arrays",
+        r#"
+local missing_first = {"REQ-1", "REQ-2", "REL-1"}
+missing_first[1] = nil
+local missing_inside = {"REQ-1", "REQ-2", "REL-1", "REQ-1"}
+missing_inside[2] = nil
+local gap_before_end = {"REQ-1", "REQ-2", "REL-1", "REQ-1"}
+gap_before_end[3] = nil
+local virtual_first = setmetatable({[2] = "REQ-2"}, {__index = {[1] = "REQ-1"}})
+local cases = {
+  {"first gap", missing_first},
+  {"inside gap", missing_inside},
+  {"gap before end", gap_before_end},
+  {"gap with metatable fallback", virtual_first},
+  {"large index", {"REQ-1", [math.maxinteger] = "REQ-2"}},
+  {"string index", {["1"] = "REQ-1"}},
+  {"mixed map", {"REQ-1", extra = "REQ-2"}},
+  {"zero index", {[0] = "REQ-1"}},
+  {"negative index", {[-1] = "REQ-1"}},
+  {"fractional index", {[1.5] = "REQ-1"}},
+}
+for _, case in ipairs(cases) do
+  local ok, err = pcall(reqif.report, {
+    severity = "warning", rule = "check", message = case[1], related = case[2],
+  })
+  assert(not ok, case[1] .. " unexpectedly accepted")
+  assert(tostring(err):find("report related must be a dense array", 1, true), tostring(err))
+end
+"#,
+    )
+    .run(&store())
+    .unwrap();
+    assert!(diagnostics.is_empty());
+}
+
+#[test]
+fn report_related_preserves_dense_order_empty_arrays_and_string_shorthand() {
+    let store = store();
+    let diagnostics = LuaPolicy::new(
+        "valid related arrays",
+        r#"
+local related = {}
+related[3] = "REQ-2"
+related[1] = "REL-1"
+related[2] = reqif.find("REQ-1")
+reqif.report{severity = "warning", rule = "dense", message = "check", related = related}
+reqif.report{severity = "warning", rule = "empty", message = "check", related = {}}
+reqif.report{severity = "warning", rule = "single", message = "check", related = "REQ-2"}
+"#,
+    )
+    .run(&store)
+    .unwrap();
+    let expected = ["REL-1", "REQ-1", "REQ-2"].map(|id| {
+        store
+            .node(store.find(id).unwrap())
+            .unwrap()
+            .location()
+            .clone()
+    });
+    assert_eq!(diagnostics.len(), 3);
+    assert_eq!(diagnostics[0].related, expected);
+    assert!(diagnostics[1].related.is_empty());
+    assert_eq!(diagnostics[2].related, expected[2..]);
+}
+
+#[test]
 fn sandbox_denies_unsafe_libraries() {
     LuaPolicy::new(
         "sandbox",

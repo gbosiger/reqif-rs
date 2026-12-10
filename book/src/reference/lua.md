@@ -28,9 +28,13 @@ reqif.outgoing("REQ-001")
 ```
 
 Objects and relations are detached tables containing `id`, `kind`, `type`, standard
-properties, and `values`. Relations also contain `source` and `target`. Native
-boolean, integer, real, string, date, and XHTML values become Lua scalars;
+properties, and `values`. Editing a table changes only that copy. Relations also
+contain `source` and `target`. Native boolean, integer, real, string, date, and
+XHTML values become Lua scalars;
 enumeration selections become arrays of literal identifiers.
+`find` returns `nil` for an unknown identifier. `value` returns `nil` for
+an unknown identifier or absent explicit value; it does not apply definition
+defaults. `incoming` and `outgoing` reject unknown endpoint identifiers.
 
 Report structured policy results with:
 
@@ -44,13 +48,23 @@ reqif.report({
 })
 ```
 
-`severity` is `error` or `warning`. `subject` and `related` use the same model
-identifiers as `reqif.find`. They resolve to the original model locations.
+`severity` is the string `"error"` or `"warning"`; `rule` and `message` must be
+nonempty strings. `subject` accepts a model identifier or a snapshot.
+`related` accepts a single identifier or a dense array of identifiers or
+snapshots; a gap or non-array key is an error. Both fields are optional.
+Report text and identifiers must be valid UTF-8. Identifiers use the same model
+namespace as `reqif.find` and resolve to the original model locations.
 Alternative IDs are navigation hints and cannot be used to address reports.
-Unknown report fields or identifiers fail script execution.
+Unknown report fields or identifiers are rejected.
 
 Each script receives a fresh vendored Lua 5.4 VM. Filesystem, process, package,
-debug, and dynamic-code facilities are unavailable. Memory and instruction limits
-bound execution. Automatic policy hooks cannot print; the explicit `lua` command can.
-Scripts cannot mutate `Store`. Safe transformations remain deferred to a validated
-edit-plan API.
+debug, and dynamic-code facilities are unavailable. The memory limit applies to
+the Lua allocator; the instruction hook checks every 1,000 VM instructions.
+Neither sets a wall-clock deadline or accounts for Rust-side work and allocations,
+including the detached model index and stored diagnostics. Automatic policy
+hooks cannot print; the explicit `lua` command can. If execution fails, the
+library returns a script error without the diagnostics accumulated by that run.
+On successful execution, the library returns warnings and reported errors in
+report order. Reported errors cause the CLI to exit unsuccessfully.
+Scripts cannot mutate `Store`. Safe transformations remain deferred to a
+validated edit-plan API.
