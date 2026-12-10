@@ -59,12 +59,18 @@ Unknown report fields or identifiers are rejected.
 
 Each script receives a fresh vendored Lua 5.4 VM. Filesystem, process, package,
 debug, and dynamic-code facilities are unavailable. The memory limit applies to
-the Lua allocator; the instruction hook checks every 1,000 VM instructions.
-Neither sets a wall-clock deadline or accounts for Rust-side work and allocations,
-including the detached model index and stored diagnostics. Automatic policy
-hooks cannot print; the explicit `lua` command can. If execution fails, the
-library returns a script error without the diagnostics accumulated by that run.
-On successful execution, the library returns warnings and reported errors in
-report order. Reported errors cause the CLI to exit unsuccessfully.
+the Lua allocator after VM initialization; the instruction hook checks every
+1,000 VM instructions.
+If execution reaches a sample beyond the configured budget, it cannot return
+diagnostics successfully, even if the script handles the hook error. The library
+rejects a zero instruction limit and memory limits outside `1..=isize::MAX` bytes.
+Neither VM control sets a wall-clock deadline or accounts for Rust-side work
+and allocations, including the detached model index and stored diagnostics.
+
+Automatic policy hooks cannot print; the explicit `lua` command can. If
+execution fails, the library returns a script error without the diagnostics
+accumulated by that run. On successful execution, the library returns warnings
+and reported errors in report order. Reported errors cause the CLI to exit
+unsuccessfully.
 Scripts cannot mutate `Store`. Safe transformations remain deferred to a
 validated edit-plan API.

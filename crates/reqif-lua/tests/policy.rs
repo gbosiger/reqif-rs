@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{error::Error, path::Path};
 
 use reqif_core::{source::LoadedSource, store::Store};
 use reqif_lua::{LuaPolicy, Severity};
@@ -329,18 +329,111 @@ assert(print == nil)
 
 #[test]
 fn instruction_limit_stops_loops() {
-    let error = LuaPolicy::new("loop", "while true do end")
+    let store = store();
+    let policy = LuaPolicy::new(
+        "loop",
+        "local sum = 0; for i = 1, 10000 do sum = sum + i end",
+    );
+    assert!(policy.run(&store).unwrap().is_empty());
+
+    let error = policy
         .with_instruction_limit(5_000)
-        .run(&store())
+        .run(&store)
         .unwrap_err();
+    assert_eq!(error.script_name(), "loop");
     assert!(error.to_string().contains("instruction limit exceeded"));
 }
 
 #[test]
-fn memory_limit_stops_large_allocations() {
-    let error = LuaPolicy::new("memory", "local value = string.rep('x', 1000000)")
-        .with_memory_limit(128 * 1024)
-        .run(&store())
+fn handled_instruction_limit_does_not_return_diagnostics() {
+    let error = LuaPolicy::new(
+        "handled limit",
+        r#"
+reqif.report{severity = "warning", rule = "partial", message = "partial result"}
+local ok = pcall(function()
+  local sum = 0
+  for i = 1, 10000 do sum = sum + i end
+end)
+assert(not ok)
+"#,
+    )
+    .with_instruction_limit(5_000)
+    .run(&store())
+    .unwrap_err();
+    assert_eq!(error.script_name(), "handled limit");
+    assert!(error.to_string().contains("instruction limit exceeded"));
+}
+
+#[test]
+fn invalid_limits_are_rejected_before_vm_setup() {
+    let store = store();
+    let policy = LuaPolicy::new("limits", "return");
+    for (limit, expected) in [
+        (0, "policy memory limit must be nonzero"),
+        (
+            isize::MAX as usize + 1,
+            "policy memory limit must be at most",
+        ),
+        (usize::MAX, "policy memory limit must be at most"),
+    ] {
+        let error = policy
+            .clone()
+            .with_memory_limit(limit)
+            .run(&store)
+            .unwrap_err();
+        assert_eq!(error.script_name(), "limits");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+
+    let error = policy
+        .with_memory_limit(1)
+        .with_instruction_limit(0)
+        .run(&store)
         .unwrap_err();
-    assert!(error.to_string().contains("memory"));
+    assert!(
+        error
+            .to_string()
+            .contains("policy instruction limit must be nonzero")
+    );
+}
+
+#[test]
+fn upper_limit_settings_preserve_normal_lua_results() {
+    let store = store();
+    let policy = LuaPolicy::new(
+        "valid limits",
+        "local ok = pcall(error, 'caught'); assert(not ok)",
+    )
+    .with_memory_limit(isize::MAX as usize)
+    .with_instruction_limit(u32::MAX);
+    assert!(policy.run(&store).unwrap().is_empty());
+
+    let error = LuaPolicy::new("ordinary error", "error('uncaught')")
+        .with_memory_limit(isize::MAX as usize)
+        .with_instruction_limit(u32::MAX)
+        .run(&store)
+        .unwrap_err();
+    assert_eq!(error.script_name(), "ordinary error");
+    assert!(error.to_string().contains("uncaught"));
+}
+
+#[test]
+fn memory_limit_stops_large_allocations() {
+    let store = store();
+    for (limit, script) in [
+        (1, "return"),
+        (128 * 1024, "local value = string.rep('x', 1000000)"),
+    ] {
+        let error = LuaPolicy::new("memory", script)
+            .with_memory_limit(limit)
+            .run(&store)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.source().and_then(|source| source.downcast_ref()),
+                Some(mlua::Error::MemoryError(_))
+            ),
+            "memory limit {limit}: {error}"
+        );
+    }
 }
