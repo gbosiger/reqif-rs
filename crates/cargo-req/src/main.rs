@@ -615,6 +615,25 @@ fn run_lua_policy(store: &Store, path: &Path, allow_print: bool) -> Result<bool,
     Ok(failed)
 }
 
+fn reject_output_alias(output: &Path, input_paths: &[&PathBuf]) -> Result<(), Box<dyn Error>> {
+    let canonical = match output.canonicalize() {
+        Ok(canonical) => canonical,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("{}: {error}", output.display()).into()),
+    };
+    for input in input_paths {
+        if input.canonicalize()? == canonical {
+            return Err(format!(
+                "output {} aliases input {}",
+                output.display(),
+                input.display()
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let inputs = inputs(&cli)?;
     let destination = matches!(&cli.command, Command::Export) && cli.output != Path::new("-");
@@ -636,22 +655,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
         .flat_map(|document| document.paths.iter().chain(&document.policies))
         .collect();
     if destination && inputs.documents.len() == 1 {
-        match cli.output.canonicalize() {
-            Ok(output) => {
-                for path in &all_paths {
-                    if path.canonicalize()? == output {
-                        return Err(format!(
-                            "output {} aliases input {}",
-                            cli.output.display(),
-                            path.display()
-                        )
-                        .into());
-                    }
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("{}: {error}", cli.output.display()).into()),
-        }
+        reject_output_alias(&cli.output, &all_paths)?;
     }
     let jobs = cli
         .jobs
@@ -780,24 +784,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             stdout.flush()?;
         }
         Command::Export => {
+            let mut staged = Vec::with_capacity(stores.len());
             for (store, document, _) in stores {
                 let output = if inputs.documents.len() > 1 {
                     cli.output.join(format!("{}.reqif", document.name))
                 } else {
                     cli.output.clone()
                 };
-                if let Ok(output_canonical) = output.canonicalize() {
-                    for input in &all_paths {
-                        if input.canonicalize()? == output_canonical {
-                            return Err(format!(
-                                "output {} aliases input {}",
-                                output.display(),
-                                input.display()
-                            )
-                            .into());
-                        }
-                    }
-                }
+                reject_output_alias(&output, &all_paths)?;
                 let parent = output
                     .parent()
                     .filter(|parent| !parent.as_os_str().is_empty())
@@ -808,6 +802,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     reqif_xml::write(&store, &mut buffered)?;
                     buffered.flush()?;
                 }
+                staged.push((file.into_temp_path(), output));
+            }
+            for (file, output) in staged {
                 file.persist(output)?;
             }
         }

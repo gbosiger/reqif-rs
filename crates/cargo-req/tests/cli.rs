@@ -925,6 +925,104 @@ fn output_cannot_alias_input() {
     );
 }
 
+fn multi_root_export_project() -> TempDir {
+    let dir = project("");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"first\", \"second\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    fs::create_dir(dir.path().join("output")).unwrap();
+    for name in ["first", "second"] {
+        let package = dir.path().join(name);
+        fs::create_dir(&package).unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n[package.metadata.req]\nroot = true\nfiles = [\"document.toml\"]\n"
+            ),
+        )
+        .unwrap();
+        fs::write(package.join("lib.rs"), "").unwrap();
+        fs::write(
+            package.join("document.toml"),
+            HEADER.replace("\"DOC\"", &format!("\"DOC-{name}\"")),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("output").join(format!("{name}.reqif")),
+            format!("old {name}"),
+        )
+        .unwrap();
+    }
+    dir
+}
+
+#[test]
+fn multi_root_export_preserves_outputs_on_later_serialization_error() {
+    let dir = multi_root_export_project();
+    let second_input = dir.path().join("second/document.toml");
+    let header = fs::read_to_string(&second_input).unwrap();
+    fs::write(
+        second_input,
+        header.replace("CLI test", "bad\\u0001character"),
+    )
+    .unwrap();
+    success(&cli(dir.path(), &["--workspace", "check"]));
+
+    let result = cli(dir.path(), &["--workspace", "export", "--output", "output"]);
+    failure(&result, "invalid XML 1.0 character");
+    assert!(result.stdout.is_empty());
+    let output = dir.path().join("output");
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 2);
+    for name in ["first", "second"] {
+        assert_eq!(
+            fs::read_to_string(output.join(format!("{name}.reqif"))).unwrap(),
+            format!("old {name}")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn multi_root_export_preserves_outputs_on_later_symlink_alias() {
+    let dir = multi_root_export_project();
+    let output = dir.path().join("output");
+    let second_output = output.join("second.reqif");
+    let input = dir.path().join("first/document.toml");
+    let old_content = fs::read_to_string(&input).unwrap();
+    let target = Path::new("../first/document.toml");
+    fs::remove_file(&second_output).unwrap();
+    std::os::unix::fs::symlink(target, &second_output).unwrap();
+
+    let result = cli(dir.path(), &["--workspace", "export", "--output", "output"]);
+    failure(&result, "output output/second.reqif aliases input");
+    assert!(result.stdout.is_empty());
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 2);
+    assert_eq!(
+        fs::read_to_string(output.join("first.reqif")).unwrap(),
+        "old first"
+    );
+    assert_eq!(fs::read_link(&second_output).unwrap(), target);
+    assert_eq!(fs::read_to_string(input).unwrap(), old_content);
+}
+
+#[test]
+fn multi_root_export_replaces_each_output_and_cleans_up_temporary_files() {
+    let dir = multi_root_export_project();
+    let result = cli(dir.path(), &["--workspace", "export", "--output", "output"]);
+    assert!(success(&result).is_empty());
+    let output = dir.path().join("output");
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 2);
+    for name in ["first", "second"] {
+        let path = output.join(format!("{name}.reqif"));
+        let xml = fs::read_to_string(&path).unwrap();
+        let resource = reqif_xml::load(LoadedSource::new(path, xml)).unwrap();
+        let store = Store::join(vec![resource]).unwrap();
+        assert!(store.find(&format!("DOC-{name}")).is_some());
+    }
+}
+
 #[test]
 fn package_roots_include_only_explicit_fragment_resources() {
     let dir = project("");

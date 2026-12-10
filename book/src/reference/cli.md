@@ -23,10 +23,12 @@ omitted. Stdin input is not supported.
 policy count. It runs metadata policies after every selected document has joined;
 project-specific Rust tests remain separate.
 
-`export` validates before serialization. File output is written and flushed through
-a temporary file in the destination directory before atomic persistence. Existing
-output survives validation or serialization failure. Canonical output paths that
-alias inputs, including symlinks, are rejected.
+`export` validates before serialization. For file output, it checks that no
+destination aliases an input or policy, including through symlinks, and writes
+and flushes all XML to temporary files in the destination directory before
+replacing any outputs. Existing outputs survive validation or staging failures.
+Each file replacement is atomic; if a later replacement fails, earlier files
+may already have been updated.
 
 Both `check` and `export` run metadata-configured Lua policies. Policy errors and Lua
 execution failures stop the command; warnings do not. Policies run before any XML is
