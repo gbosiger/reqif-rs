@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use quote::ToTokens;
 use reqif_core::{
     authoring::{
@@ -11,6 +13,8 @@ use syn::{
     spanned::Spanned, visit::Visit,
 };
 use toml_edit::{ImDocument, Item};
+
+use crate::doc_source::DocSource;
 
 pub(crate) struct Collector<'a> {
     pub authoring: AuthoringResource,
@@ -118,31 +122,28 @@ impl Parse for NamedFields {
     }
 }
 
-#[derive(Clone)]
-struct DocLine {
-    text: std::ops::Range<usize>,
-    source_start: usize,
-}
-
 struct DocFence {
     lang: String,
     body: String,
     body_start: usize,
     source_start: usize,
-    lines: Vec<DocLine>,
+    source: DocSource,
 }
 
 impl DocFence {
-    fn source_span(&self, span: std::ops::Range<usize>) -> std::ops::Range<usize> {
-        let map = |position: usize| {
-            let position = self.body_start + position;
-            self.lines
-                .iter()
-                .find(|line| line.text.start <= position && position <= line.text.end)
-                .map(|line| line.source_start + position - line.text.start)
-                .unwrap_or(self.source_start)
+    fn source_span(&self, span: Range<usize>) -> Range<usize> {
+        let fallback = self.source_start..self.source_start;
+        let Some(first) = self.source.byte_span(self.body_start + span.start) else {
+            return fallback;
         };
-        map(span.start)..map(span.end)
+        if span.is_empty() {
+            return first.start..first.start;
+        }
+        // At a continuation, the last byte before it and the first byte after
+        // it have different source bounds despite adjacent decoded offsets.
+        self.source
+            .byte_span(self.body_start + span.end - 1)
+            .map_or(fallback, |last| first.start..last.end)
     }
 }
 
@@ -178,8 +179,7 @@ fn doc_fence(
     source: &LoadedSource,
 ) -> Result<Option<DocFence>, syn::Error> {
     let mut text = String::new();
-    let mut starts = Vec::new();
-    let mut lines = Vec::new();
+    let mut source_map = DocSource::default();
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("doc")) {
         let syn::Meta::NameValue(meta) = &attr.meta else {
             continue;
@@ -191,16 +191,7 @@ fn doc_fence(
             continue;
         };
         let value = lit.value();
-        let source_span = attr.span().byte_range();
-        let source_start = source_span.start
-            + source.buffer()[source_span.clone()]
-                .find(value.as_str())
-                .unwrap_or(0);
-        starts.push((text.len(), source_span.start));
-        lines.push(DocLine {
-            text: text.len()..text.len() + value.len(),
-            source_start,
-        });
+        source_map.push_literal(text.len(), &value, lit, source.buffer());
         text.push_str(&value);
         text.push('\n');
     }
@@ -247,42 +238,21 @@ fn doc_fence(
                 ));
             }
             let open = start + line.len() - fence.len();
-            let attr_start = starts
-                .iter()
-                .rev()
-                .find(|(at, _)| *at <= open)
-                .map(|(_, at)| *at)
-                .unwrap_or(attrs[0].span().byte_range().start);
-            let attr_end = attrs
-                .iter()
-                .find(|attr| attr.span().byte_range().start == attr_start)
-                .map(|attr| attr.span().byte_range().end)
-                .unwrap_or(attr_start);
-            let source_start = lines
-                .iter()
-                .find(|line| line.text.contains(&open))
-                .map(|line| line.source_start + open - line.text.start)
-                .filter(|&offset| {
-                    source
-                        .buffer()
-                        .get(offset..attr_end)
-                        .is_some_and(|text| text.starts_with(fence))
-                })
-                .unwrap_or_else(|| {
-                    source.buffer()[attr_start..attr_end]
-                        .find(fence)
-                        .map_or(attr_start, |at| attr_start + at)
-                });
-            found = Some(DocFence {
-                lang: lang.to_string(),
-                body: text[body_start..close].to_string(),
-                body_start,
-                source_start,
-                lines: lines.clone(),
-            });
+            let source_start = source_map
+                .byte_span(open)
+                .map_or_else(|| attrs[0].span().byte_range().start, |span| span.start);
+            found = Some((lang, body_start, close, source_start));
         }
     }
-    Ok(found)
+    Ok(
+        found.map(|(lang, body_start, close, source_start)| DocFence {
+            lang: lang.to_string(),
+            body: text[body_start..close].to_string(),
+            body_start,
+            source_start,
+            source: source_map,
+        }),
+    )
 }
 
 impl<'a> Collector<'a> {

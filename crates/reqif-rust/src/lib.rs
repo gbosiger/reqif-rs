@@ -24,6 +24,7 @@ use reqif_core::{
 use syn::visit::Visit;
 
 mod compact;
+mod doc_source;
 
 /// Loads ReqIF authoring data without compiling or executing Rust source.
 ///

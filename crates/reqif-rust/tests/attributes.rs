@@ -164,6 +164,63 @@ struct A;
 }
 
 #[test]
+fn escaped_doc_attributes_map_opener_and_join_diagnostics_to_source_bytes() {
+    let text = concat!(
+        r##"#[doc = "Example \u{1F642}: ```reqif-spec\n\n\x60``reqif-spec\nid = \"A\"\ntype = \"M\u{49}SS"##,
+        "\\\r\n \t",
+        r##"ING\"\n```"]"##,
+        "\r\nstruct A;\r\n",
+    );
+    let resource = reqif_rust::load(source("escaped.rs", text)).unwrap();
+    assert_eq!(resource.authoring.declarations.len(), 1);
+    let declaration = &resource.authoring.declarations[0].value;
+    let opener = text.find(r"\x60``reqif-spec").unwrap();
+    assert_eq!(declaration.span, opener..opener);
+
+    let type_value = field(declaration, "type");
+    let spelling = concat!(r#"\"M\u{49}SS"#, "\\\r\n \t", r#"ING\""#);
+    let start = text.find(spelling).unwrap();
+    let span = start..start + spelling.len();
+    assert_eq!(string(type_value), "MISSING");
+    assert_eq!(type_value.span, span);
+
+    let diagnostics = Store::join(vec![
+        resource,
+        reqif_toml::load(source("types.toml", TYPES)).unwrap(),
+    ])
+    .err()
+    .expect("an undefined type must fail join");
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("\"MISSING\""))
+        .expect("missing type diagnostic");
+    let location = diagnostic.location.as_ref().unwrap();
+    assert_eq!(location.path, std::path::Path::new("escaped.rs"));
+    assert_eq!(location.span, Some(span));
+}
+
+#[test]
+fn raw_doc_attributes_keep_literal_source_bytes() {
+    let text = r###"#[doc = r#"Example: ```reqif-spec
+
+```reqif-spec
+id = "A"
+type = "REQ"
+values = { text = "Café \u263A" }
+```
+"#]
+struct A;
+"###;
+    let resource = reqif_rust::load(source("raw.rs", text)).unwrap();
+    let declaration = &resource.authoring.declarations[0].value;
+    let opener = text.rfind("```reqif-spec").unwrap();
+    assert_eq!(declaration.span, opener..opener);
+    let value = field(field(declaration, "values"), "text");
+    assert_eq!(string(value), "Café ☺");
+    assert_eq!(&text[value.span.clone()], r#""Café \u263A""#);
+}
+
+#[test]
 fn documentation_fences_declare_specifications_and_hierarchy() {
     let text = r#"
 /// ```reqif-spec
