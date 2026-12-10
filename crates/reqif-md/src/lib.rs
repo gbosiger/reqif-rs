@@ -129,9 +129,12 @@ fn fence_body(source: &LoadedSource, range: Range<usize>) -> Result<(&str, usize
         let line_end = input[cursor..range.end]
             .find('\n')
             .map_or(range.end, |relative| cursor + relative);
-        let line = input[cursor..line_end].trim_end_matches('\r');
-        let count = line.bytes().take_while(|byte| *byte == marker).count();
-        if count >= marker_len && line[count..].trim().is_empty() {
+        let line = &input[cursor..line_end];
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let fence = line.trim_start_matches(' ');
+        let indent = line.len() - fence.len();
+        let count = fence.bytes().take_while(|byte| *byte == marker).count();
+        if indent <= 3 && count >= marker_len && fence[count..].bytes().all(|byte| byte == b' ') {
             return Ok((&input[body_start..cursor], body_start));
         }
         cursor = if line_end < range.end {

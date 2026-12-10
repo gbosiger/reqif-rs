@@ -28,6 +28,8 @@ fn refines() {}
 
 The source is parsed without compilation or macro expansion. One fence is allowed
 per supported site. Other fences and documentation are ignored.
+Put the opening marker and the closing backticks on their own Rustdoc lines.
+Inline backticks inside a TOML value remain part of that value.
 
 Supported sites include ordinary items and impl methods. Fields, variants,
 parameters, expressions, trait methods, foreign items, associated const/type

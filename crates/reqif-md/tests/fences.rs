@@ -182,6 +182,48 @@ fn marker_free_markdown_is_empty_and_bad_fences_fail() {
 }
 
 #[test]
+fn fence_markers_followed_by_non_space_whitespace_do_not_close_a_block() {
+    let prefix = "# Café\n\n";
+    for suffix in ["\u{a0}", "\t"] {
+        let text = format!("{prefix}```{{reqif-spec}}\nid: REQ\ntype: TYPE\n```{suffix}");
+        let Err(errors) = reqif_md::load(source("unclosed.md", &text)) else {
+            panic!("fence with trailing {suffix:?} unexpectedly loaded");
+        };
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].message, "unterminated ReqIF Markdown fence");
+        let location = errors[0].location.as_ref().unwrap();
+        assert_eq!(location.path, std::path::Path::new("unclosed.md"));
+        assert_eq!(location.span, Some(prefix.len()..text.len()));
+    }
+}
+
+#[test]
+fn explicit_closers_preserve_declarations_and_spans_across_sections() {
+    let text = "# Café\r\n\r\n\
+        ```{reqif-spec}\r\n\
+        id: FIRST\r\n\
+        type: TYPE\r\n\
+        \x20  ````  \r\n\r\n\
+        ## Next section\n\n\
+        ~~~{reqif-spec}\n\
+        id: SECOND\n\
+        type: TYPE\n\
+        ~~~";
+    let resource = reqif_md::load(source("sections.md", text)).unwrap();
+    let declarations = &resource.authoring.declarations;
+    assert_eq!(declarations.len(), 2);
+    for (declaration, id) in declarations.iter().zip(["FIRST", "SECOND"]) {
+        assert_eq!(declaration.family, "spec-object");
+        let start = text.find(id).unwrap();
+        assert_eq!(
+            field(&declaration.value, "id").span,
+            start..start + id.len()
+        );
+        assert_eq!(declaration.value.span.start, start - "id: ".len());
+    }
+}
+
+#[test]
 fn empty_annotation_targets_report_an_error_instead_of_panicking() {
     let text = r#"```{reqif-yaml}
 reqif:

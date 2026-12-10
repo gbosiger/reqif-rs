@@ -18,15 +18,22 @@ cargo run -p cargo-req -- \
 Install the Cargo subcommand from this checkout:
 
 ```sh
-cargo install --path crates/cargo-req
+cargo install --locked --path crates/cargo-req
 cargo req --package reqif-coverage-demo check
 ```
 
 The installed binary can also be invoked directly as `cargo-req`.
 
+To install version 0.1.0 from the Git tag instead of a checkout:
+
+```sh
+cargo install --locked --git https://github.com/gbosiger/reqif-rs.git --tag v0.1.0 cargo-req
+```
+
 ## A Minimal Document
 
-Create a compact TOML file:
+Create `requirements.toml` in a directory of your choice. The explicit `--input`
+option does not require a Cargo project.
 
 ```toml
 [reqif]
@@ -37,11 +44,16 @@ spec-object = [{id = "REQ-001", type = "SOT-REQ", values = {text = "Users shall 
 specification = [{id = "SPEC", children = ["REQ-001"]}]
 ```
 
-Validate it directly:
+Validate it, export it as XML, and read the export back:
 
 ```sh
 cargo req check --input requirements.toml
+cargo req export --input requirements.toml --output requirements.reqif
+cargo req check --input requirements.reqif
 ```
 
 Compact input supplies deterministic defaults, including a generated header and
 epoch timestamps. Production documents can provide explicit defaults or a header.
+
+`check` validates the [supported ReqIF profile](reference/supported-profile.md).
+It does not run an XSD validator or establish conformance with all of ReqIF.

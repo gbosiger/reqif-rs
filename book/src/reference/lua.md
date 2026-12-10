@@ -44,8 +44,10 @@ reqif.report({
 })
 ```
 
-`severity` is `error` or `warning`. Subjects resolve to model locations. Unknown
-fields or identifiers fail script execution.
+`severity` is `error` or `warning`. `subject` and `related` use the same model
+identifiers as `reqif.find`. They resolve to the original model locations.
+Alternative IDs are navigation hints and cannot be used to address reports.
+Unknown report fields or identifiers fail script execution.
 
 Each script receives a fresh vendored Lua 5.4 VM. Filesystem, process, package,
 debug, and dynamic-code facilities are unavailable. Memory and instruction limits

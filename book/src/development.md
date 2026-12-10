@@ -1,11 +1,15 @@
 # Development
 
+The workspace requires Rust 1.91 or later. CI tests the locked workspace on Rust
+1.91.0 and stable on Linux.
+
 Run the workspace quality checks from the repository root:
 
 ```sh
 cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo fmt --all -- --check
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 git diff --check
 ```
 
@@ -16,7 +20,7 @@ collection or relation behavior:
 cargo test -p reqif-coverage-demo
 ```
 
-Build or serve this guide with mdBook:
+Build or serve this guide with mdBook. CI builds it with mdBook 0.5.4:
 
 ```sh
 mdbook build

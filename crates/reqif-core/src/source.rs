@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
+};
 
 #[derive(Debug)]
 pub struct Source {
@@ -11,6 +14,7 @@ pub struct LoadedSource {
     path: PathBuf,
     locator_path: PathBuf,
     buffer: String,
+    line_starts: OnceLock<Arc<[usize]>>,
 }
 
 impl Source {
@@ -46,6 +50,7 @@ impl LoadedSource {
             locator_path: path.clone(),
             path,
             buffer,
+            line_starts: OnceLock::new(),
         }
     }
 
@@ -66,6 +71,24 @@ impl LoadedSource {
 
     pub fn buffer(&self) -> &str {
         &self.buffer
+    }
+
+    /// Returns one-based line and character column for a validated byte offset.
+    pub(crate) fn line_column(&self, offset: usize) -> (usize, usize) {
+        let starts = self.line_starts.get_or_init(|| {
+            std::iter::once(0)
+                .chain(
+                    self.buffer
+                        .bytes()
+                        .enumerate()
+                        .filter_map(|(index, byte)| (byte == b'\n').then_some(index + 1)),
+                )
+                .collect::<Vec<_>>()
+                .into()
+        });
+        let line = starts.partition_point(|&start| start <= offset);
+        let column = self.buffer[starts[line - 1]..offset].chars().count() + 1;
+        (line, column)
     }
 }
 #[cfg(test)]

@@ -23,6 +23,7 @@ of complete ReqIF or XSD conformance.
 - [Authoring with TOML, YAML, Markdown, and Rust](book/src/authoring/README.md)
 - [Cargo workspace discovery](book/src/workspace-discovery.md)
 - [CLI reference](book/src/reference/cli.md)
+- [Rust library quickstart](book/src/reference/querying.md#library-quickstart)
 - [Loading and parser architecture](book/src/internals/README.md)
 - [Examples](book/src/examples/README.md)
 
@@ -52,3 +53,11 @@ cargo fmt --all -- --check
 ```
 
 See [CONTRIBUTORS.md](CONTRIBUTORS.md) for project contributors.
+
+## License
+
+Project-owned material is available under either the [MIT license](LICENSE-MIT)
+or the [Apache License 2.0](LICENSE-APACHE), at your option. The vendored
+[S-Core metamodel and derived artifacts](examples/s-core-demo/upstream/README.md),
+[Worktree Tickets toolkit](.workkit/LICENSE), and
+[Rust skill](.agents/skills/rust-best-practices/LICENSE) retain their own terms.

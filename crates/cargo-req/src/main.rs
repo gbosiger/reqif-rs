@@ -248,7 +248,9 @@ struct Inputs {
 fn add_package_files(
     package: &Package,
     req: &ReqMetadata,
+    scan_sources: bool,
     paths: &mut Vec<PathBuf>,
+    discovered: &mut Vec<(PathBuf, String)>,
     packages: &mut std::collections::HashMap<PathBuf, String>,
     policies: &mut Vec<PathBuf>,
 ) -> Result<(), Box<dyn Error>> {
@@ -264,21 +266,19 @@ fn add_package_files(
         paths.push(path);
     }
     policies.extend(req.policies.iter().map(|policy| base.join(policy)));
-    if req.sources {
-        let mut discovered = Vec::new();
-        source_files(base, &mut discovered)?;
+    if scan_sources {
+        let mut member_sources = Vec::new();
+        source_files(base, &mut member_sources)?;
         for target in &package.targets {
             if !target.is_custom_build() && target.src_path.extension() == Some("rs") {
-                discovered.push(target.src_path.clone().into_std_path_buf());
+                member_sources.push(target.src_path.clone().into_std_path_buf());
             }
         }
-        discovered.sort();
-        for path in discovered {
-            packages
-                .entry(path.clone())
-                .or_insert_with(|| package.name.to_string());
-            paths.push(path);
-        }
+        discovered.extend(
+            member_sources
+                .into_iter()
+                .map(|path| (path, package.name.to_string())),
+        );
     }
     Ok(())
 }
@@ -302,11 +302,14 @@ fn root_document(
     configs: &std::collections::HashMap<String, ReqMetadata>,
     packages: &std::collections::HashMap<String, &Package>,
     workspace_policies: &[PathBuf],
+    workspace_sources: bool,
 ) -> Result<DocumentInputs, Box<dyn Error>> {
     struct Collected {
         paths: Vec<PathBuf>,
+        discovered: Vec<(PathBuf, String)>,
         packages: std::collections::HashMap<PathBuf, String>,
         policies: Vec<PathBuf>,
+        workspace_sources: bool,
     }
 
     fn visit(
@@ -337,7 +340,9 @@ fn root_document(
         add_package_files(
             package,
             config,
+            collected.workspace_sources || config.sources,
             &mut collected.paths,
+            &mut collected.discovered,
             &mut collected.packages,
             &mut collected.policies,
         )?;
@@ -362,8 +367,10 @@ fn root_document(
     }
     let mut collected = Collected {
         paths: Vec::new(),
+        discovered: Vec::new(),
         packages: std::collections::HashMap::new(),
         policies: workspace_policies.to_vec(),
+        workspace_sources,
     };
     visit(
         root.name.as_str(),
@@ -373,6 +380,13 @@ fn root_document(
         &mut HashSet::new(),
         &mut collected,
     )?;
+    collected
+        .discovered
+        .sort_by(|(left, _), (right, _)| left.cmp(right));
+    for (path, package) in collected.discovered {
+        collected.packages.entry(path.clone()).or_insert(package);
+        collected.paths.push(path);
+    }
     Ok(DocumentInputs {
         paths: unique_paths(collected.paths)?,
         packages: collected.packages,
@@ -458,7 +472,15 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
         if !roots.is_empty() {
             let documents = roots
                 .into_iter()
-                .map(|root| root_document(root, &configs, &packages, &workspace_policies))
+                .map(|root| {
+                    root_document(
+                        root,
+                        &configs,
+                        &packages,
+                        &workspace_policies,
+                        workspace_req.sources,
+                    )
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             if documents.iter().any(|document| document.paths.is_empty()) {
                 return Err("no requirement resources configured for selected package".into());
@@ -654,7 +676,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 let marker_free = matches!(
                     path.extension().and_then(|ext| ext.to_str()),
                     Some("rs" | "md")
-                ) && resource.authoring.declarations.is_empty();
+                ) && !resource.has_authoring_declarations();
                 if !marker_free {
                     let kind = match path.extension().and_then(|ext| ext.to_str()) {
                         Some("rs") => Some(reqif_core::authoring::SourceResourceKind::Rust),
@@ -666,7 +688,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                         _ => None,
                     };
                     if let Some(kind) = kind {
-                        resource.authoring.source = Some(reqif_core::authoring::SourceResource {
+                        resource.set_source_origin(reqif_core::authoring::SourceResource {
                             package: document
                                 .packages
                                 .get(path)
@@ -688,7 +710,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             let first = resources
                 .first_mut()
                 .ok_or("source hierarchy requires at least one loaded resource")?;
-            first.authoring.source_hierarchy = Some(reqif_core::authoring::SourceHierarchy {
+            first.request_source_hierarchy(reqif_core::authoring::SourceHierarchy {
                 name: document.name.clone(),
             });
         }
@@ -781,8 +803,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                     .filter(|parent| !parent.as_os_str().is_empty())
                     .unwrap_or(Path::new("."));
                 let mut file = tempfile::NamedTempFile::new_in(parent)?;
-                reqif_xml::write(&store, &mut file)?;
-                file.flush()?;
+                {
+                    let mut buffered = io::BufWriter::with_capacity(64 * 1024, file.as_file_mut());
+                    reqif_xml::write(&store, &mut buffered)?;
+                    buffered.flush()?;
+                }
                 file.persist(output)?;
             }
         }

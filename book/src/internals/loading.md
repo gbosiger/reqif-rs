@@ -1,13 +1,14 @@
 # Loading and Validation
 
 ```text
-Compact TOML / Rust --> generic spanned authoring syntax --\
-Legacy TOML / XML --> model events --> ResourceBuilder ------+
-                                                         |
-                         Store::join resolves authoring,
-                         merges arenas, and validates links
-                                                         |
-                                      read-only Store
+Compact TOML, YAML, Markdown, Rust --> generic spanned authoring syntax --+
+Legacy TOML, XML --> model events --> ResourceBuilder --> local arenas --+
+                                                                         |
+                                                                  ResourceStore
+                                                                         |
+                Store::join lowers authoring, merges arenas, resolves and validates links
+                                                                         |
+                                                                   read-only Store
 ```
 
 `load_resources` reads and parses independent resources with bounded scoped

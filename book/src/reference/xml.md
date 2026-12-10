@@ -5,6 +5,11 @@
 UTF-8 byte positions and disables DTDs. Loading still returns an unjoined resource;
 `Store::join` remains the semantic validation boundary.
 
+The loader ignores root `xsi:schemaLocation` in the XML Schema instance namespace
+without loading the indicated schemas. It trims XML whitespace from the ends of
+model identifiers and references while preserving their original diagnostic byte
+spans. Alternative IDs and ordinary strings retain their whitespace after XML parsing.
+
 The writer emits UTF-8 XML in the ReqIF namespace. It maps authored/model version
 `1.2` to XML header version `1.0`, as required by the published ReqIF XSD, and the
 loader maps that XML version back to `1.2`.

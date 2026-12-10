@@ -205,24 +205,32 @@ fn doc_fence(
         text.push('\n');
     }
     let mut found = None;
-    let mut cursor = 0;
-    while let Some(open) = text[cursor..].find("```") {
-        let open = cursor + open;
-        let line_end = text[open..]
-            .find('\n')
-            .map(|n| open + n)
-            .unwrap_or(text.len());
-        let lang = &text[open + 3..line_end];
-        let relevant = matches!(
-            lang,
-            "reqif-spec" | "reqif-relation" | "reqif-specification" | "reqif-hierarchy"
-        );
-        let body_start = if line_end < text.len() {
-            line_end + 1
-        } else {
-            line_end
+    let mut lines_with_offsets = text.split_inclusive('\n').scan(0, |offset, raw| {
+        let start = *offset;
+        *offset += raw.len();
+        let line = raw.trim_end_matches(['\n', '\r']);
+        Some((start, *offset, line))
+    });
+    while let Some((start, body_start, line)) = lines_with_offsets.next() {
+        let fence = line.trim_start_matches([' ', '\t']);
+        let Some(marker @ (b'`' | b'~')) = fence.as_bytes().first().copied() else {
+            continue;
         };
-        let Some(close_rel) = text[body_start..].find("```") else {
+        let count = fence.bytes().take_while(|&byte| byte == marker).count();
+        let lang = &fence[count..];
+        if count < 3 || (marker == b'`' && lang.contains('`')) {
+            continue;
+        }
+        let relevant = marker == b'`'
+            && count == 3
+            && matches!(
+                lang,
+                "reqif-spec" | "reqif-relation" | "reqif-specification" | "reqif-hierarchy"
+            );
+        let Some((close, _, _)) = lines_with_offsets.find(|(_, _, line)| {
+            let fence = line.trim_matches([' ', '\t']);
+            fence.len() >= count && fence.bytes().all(|byte| byte == marker)
+        }) else {
             if relevant {
                 return Err(syn::Error::new(
                     attrs[0].span(),
@@ -231,7 +239,6 @@ fn doc_fence(
             }
             break;
         };
-        let close = body_start + close_rel;
         if relevant {
             if found.is_some() {
                 return Err(syn::Error::new(
@@ -239,6 +246,7 @@ fn doc_fence(
                     "item cannot contain more than one ReqIF documentation fence",
                 ));
             }
+            let open = start + line.len() - fence.len();
             let attr_start = starts
                 .iter()
                 .rev()
@@ -250,10 +258,21 @@ fn doc_fence(
                 .find(|attr| attr.span().byte_range().start == attr_start)
                 .map(|attr| attr.span().byte_range().end)
                 .unwrap_or(attr_start);
-            let source_start = source.buffer()[attr_start..attr_end]
-                .find(&format!("```{lang}"))
-                .map(|at| attr_start + at)
-                .unwrap_or(attr_start);
+            let source_start = lines
+                .iter()
+                .find(|line| line.text.contains(&open))
+                .map(|line| line.source_start + open - line.text.start)
+                .filter(|&offset| {
+                    source
+                        .buffer()
+                        .get(offset..attr_end)
+                        .is_some_and(|text| text.starts_with(fence))
+                })
+                .unwrap_or_else(|| {
+                    source.buffer()[attr_start..attr_end]
+                        .find(fence)
+                        .map_or(attr_start, |at| attr_start + at)
+                });
             found = Some(DocFence {
                 lang: lang.to_string(),
                 body: text[body_start..close].to_string(),
@@ -262,7 +281,6 @@ fn doc_fence(
                 lines: lines.clone(),
             });
         }
-        cursor = close + 3;
     }
     Ok(found)
 }

@@ -24,5 +24,7 @@ files = ["requirements/project.toml", "crates/reqif-rust/src/lib.rs"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
 description = "Comprehensive Rust workspace for managing requirements-driven workflows using ReqIF integration"
 authors = ["contributors"]

@@ -213,11 +213,11 @@ impl PolicyData {
             let Some(id) = node.string(AttributeKind::Identifier) else {
                 continue;
             };
-            locations.insert(id.to_owned(), node.location().clone());
-            let kind = node.kind();
             if store.find(id) != Some(node_id) {
                 continue;
             }
+            locations.insert(id.to_owned(), node.location().clone());
+            let kind = node.kind();
             let snapshot = snapshot(store, node, id);
             if kind == Kind::SpecObject {
                 objects.push(id.to_owned());

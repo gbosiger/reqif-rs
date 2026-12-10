@@ -5,6 +5,5 @@ runtime document validation.
 
 - [Loading and Validation](loading.md) follows data from source files to `Store`.
 - [Parser Adapters](adapters.md) describes the extension boundary for new formats.
-- [Compile-Time Model](model.md) describes schema metadata and static checks.
-- [Incremental Source Stores](incremental.md) describes the staged project-index
-  and immutable archive migration.
+- [Model Metadata](model.md) describes the static schema and its consistency tests.
+- [Incremental Source Stores](incremental.md) sketches a possible storage design.
