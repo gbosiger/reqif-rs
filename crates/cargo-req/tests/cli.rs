@@ -473,20 +473,59 @@ fn clap_rejects_zero_jobs_and_unknown_formats() {
 }
 
 #[test]
-fn repeated_inputs_accumulate_on_both_sides_of_subcommand() {
+fn conflicting_selectors_are_usage_errors_on_either_side_of_subcommand() {
     let dir = project("");
-    fs::write(dir.path().join("datatype.toml"), datatype("DT")).unwrap();
-    let output = cli(
+    let input = ["--input", "header.toml"].as_slice();
+    let package = ["--package", "app"].as_slice();
+    let workspace = ["--workspace"].as_slice();
+    for (left, right) in [(input, package), (input, workspace), (package, workspace)] {
+        for args in [
+            [left, right, &["check"]].concat(),
+            [&["check"], left, right].concat(),
+            [left, &["check"], right].concat(),
+            [right, &["check"], left].concat(),
+        ] {
+            let output = cli(dir.path(), &args);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+            assert!(
+                stderr.contains("cannot be used with")
+                    && stderr.contains(left[0])
+                    && stderr.contains(right[0]),
+                "{args:?}: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_inputs_keep_order_across_subcommand() {
+    let dir = project("");
+    fs::write(dir.path().join("z.toml"), datatype("DT-Z")).unwrap();
+    fs::write(dir.path().join("a.toml"), datatype("DT-A")).unwrap();
+    let xml = success(&cli(
         dir.path(),
         &[
             "--input",
             "header.toml",
-            "check",
             "--input",
-            "datatype.toml",
+            "z.toml",
+            "export",
+            "--input",
+            "a.toml",
         ],
-    );
-    assert!(success(&output).contains("2 resource(s)"));
+    ));
+    assert!(xml.find("IDENTIFIER=\"DT-Z\"").unwrap() < xml.find("IDENTIFIER=\"DT-A\"").unwrap());
+}
+
+#[test]
+fn repeated_packages_keep_order_across_subcommand() {
+    let dir = multi_root_export_project();
+    let output = success(&cli(
+        dir.path(),
+        &["--package", "second", "check", "-p", "first"],
+    ));
+    assert!(output.find("Checked second (").unwrap() < output.find("Checked first (").unwrap());
 }
 
 #[test]
@@ -556,6 +595,65 @@ type = "TYPE"
     .unwrap();
     assert!(store.find("LEGACY-REQ").is_some());
     assert_eq!(store.of_kind(K::SpecHierarchy).count(), 3);
+}
+
+#[test]
+fn source_hierarchy_omits_marker_free_rust_in_either_file_order() {
+    let dir = project("");
+    let manifest = |files: &str| {
+        fs::write(
+            dir.path().join("Cargo.toml"),
+            format!("[workspace]\n[workspace.metadata.req]\nfiles = [{files}]\nsource-hierarchy = true\n"),
+        )
+        .unwrap();
+    };
+    fs::write(
+        dir.path().join("ordinary.rs"),
+        "#[derive(Debug)] struct Foo;",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("doc.toml"),
+        r#"[reqif]
+spec-object-type = [{id = "TYPE"}]
+spec-object = [{id = "REQ", type = "TYPE"}]
+"#,
+    )
+    .unwrap();
+
+    manifest(r#""ordinary.rs", "doc.toml""#);
+    let first = cli(dir.path(), &["check"]);
+    assert!(success(&first).contains("1 resource(s)"), "{first:?}");
+    let first_xml = success(&cli(dir.path(), &["export"]));
+    manifest(r#""doc.toml", "ordinary.rs""#);
+    let last = cli(dir.path(), &["check"]);
+    assert_eq!(success(&first), success(&last));
+    assert_eq!(first_xml, success(&cli(dir.path(), &["export"])));
+    let store = Store::join(vec![
+        reqif_xml::load(LoadedSource::new(
+            "source-hierarchy.reqif".into(),
+            first_xml,
+        ))
+        .unwrap(),
+    ])
+    .unwrap();
+    assert_eq!(store.of_kind(K::Specification).count(), 1);
+    assert_eq!(store.of_kind(K::SpecHierarchy).count(), 3);
+}
+
+#[test]
+fn source_hierarchy_requires_resources_beyond_marker_free_rust() {
+    let dir =
+        project("[workspace.metadata.req]\nfiles = [\"ordinary.rs\"]\nsource-hierarchy = true");
+    for rust in ["struct Foo;", "#[derive(Debug)] struct Foo;"] {
+        fs::write(dir.path().join("ordinary.rs"), rust).unwrap();
+        let output = cli(dir.path(), &["check"]);
+        failure(
+            &output,
+            "source hierarchy requires at least one loaded resource",
+        );
+        assert!(output.stdout.is_empty());
+    }
 }
 
 #[test]
@@ -923,6 +1021,104 @@ fn output_cannot_alias_input() {
         fs::read_to_string(dir.path().join("header.toml")).unwrap(),
         HEADER
     );
+}
+
+fn multi_root_export_project() -> TempDir {
+    let dir = project("");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"first\", \"second\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    fs::create_dir(dir.path().join("output")).unwrap();
+    for name in ["first", "second"] {
+        let package = dir.path().join(name);
+        fs::create_dir(&package).unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n[package.metadata.req]\nroot = true\nfiles = [\"document.toml\"]\n"
+            ),
+        )
+        .unwrap();
+        fs::write(package.join("lib.rs"), "").unwrap();
+        fs::write(
+            package.join("document.toml"),
+            HEADER.replace("\"DOC\"", &format!("\"DOC-{name}\"")),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("output").join(format!("{name}.reqif")),
+            format!("old {name}"),
+        )
+        .unwrap();
+    }
+    dir
+}
+
+#[test]
+fn multi_root_export_preserves_outputs_on_later_serialization_error() {
+    let dir = multi_root_export_project();
+    let second_input = dir.path().join("second/document.toml");
+    let header = fs::read_to_string(&second_input).unwrap();
+    fs::write(
+        second_input,
+        header.replace("CLI test", "bad\\u0001character"),
+    )
+    .unwrap();
+    success(&cli(dir.path(), &["--workspace", "check"]));
+
+    let result = cli(dir.path(), &["--workspace", "export", "--output", "output"]);
+    failure(&result, "invalid XML 1.0 character");
+    assert!(result.stdout.is_empty());
+    let output = dir.path().join("output");
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 2);
+    for name in ["first", "second"] {
+        assert_eq!(
+            fs::read_to_string(output.join(format!("{name}.reqif"))).unwrap(),
+            format!("old {name}")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn multi_root_export_preserves_outputs_on_later_symlink_alias() {
+    let dir = multi_root_export_project();
+    let output = dir.path().join("output");
+    let second_output = output.join("second.reqif");
+    let input = dir.path().join("first/document.toml");
+    let old_content = fs::read_to_string(&input).unwrap();
+    let target = Path::new("../first/document.toml");
+    fs::remove_file(&second_output).unwrap();
+    std::os::unix::fs::symlink(target, &second_output).unwrap();
+
+    let result = cli(dir.path(), &["--workspace", "export", "--output", "output"]);
+    failure(&result, "output output/second.reqif aliases input");
+    assert!(result.stdout.is_empty());
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 2);
+    assert_eq!(
+        fs::read_to_string(output.join("first.reqif")).unwrap(),
+        "old first"
+    );
+    assert_eq!(fs::read_link(&second_output).unwrap(), target);
+    assert_eq!(fs::read_to_string(input).unwrap(), old_content);
+}
+
+#[test]
+fn multi_root_export_replaces_each_output_and_cleans_up_temporary_files() {
+    let dir = multi_root_export_project();
+    let result = cli(dir.path(), &["--workspace", "export", "--output", "output"]);
+    assert!(success(&result).is_empty());
+    let output = dir.path().join("output");
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 2);
+    for name in ["first", "second"] {
+        let path = output.join(format!("{name}.reqif"));
+        let xml = fs::read_to_string(&path).unwrap();
+        let resource = reqif_xml::load(LoadedSource::new(path, xml)).unwrap();
+        let store = Store::join(vec![resource]).unwrap();
+        assert!(store.find(&format!("DOC-{name}")).is_some());
+    }
 }
 
 #[test]

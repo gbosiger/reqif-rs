@@ -110,6 +110,25 @@ pub enum Event<'a> {
 
 pub trait EventSink {
     fn emit(&mut self, event: Event<'_>, span: Range<usize>) -> Result<(), Diagnostic>;
+
+    /// Emits a reference with an exact kind constraint on its resolved target.
+    ///
+    /// The default forwards a plain [`Event::Reference`]. Sinks that validate
+    /// references or forward them to a validating sink can override this method
+    /// to retain the kind constraint.
+    ///
+    /// # Errors
+    ///
+    /// Returns a diagnostic if the sink rejects the reference.
+    fn emit_typed_reference(
+        &mut self,
+        role: ReqIfAssociationKind,
+        identifier: &str,
+        _target_kind: ReqIfNonAbstractNodeKind,
+        span: Range<usize>,
+    ) -> Result<(), Diagnostic> {
+        self.emit(Event::Reference { role, identifier }, span)
+    }
 }
 
 /// Translates every event's location uniformly, including future node families.
@@ -121,8 +140,8 @@ pub struct OffsetSink<'a, S: EventSink + ?Sized> {
     pub offset: usize,
 }
 
-impl<S: EventSink + ?Sized> EventSink for OffsetSink<'_, S> {
-    fn emit(&mut self, event: Event<'_>, span: Range<usize>) -> Result<(), Diagnostic> {
+impl<S: EventSink + ?Sized> OffsetSink<'_, S> {
+    fn shift(&self, span: Range<usize>) -> Result<Range<usize>, Diagnostic> {
         let offset = self.offset;
         let shift = |position: usize| {
             position.checked_add(offset).ok_or_else(|| Diagnostic {
@@ -131,6 +150,60 @@ impl<S: EventSink + ?Sized> EventSink for OffsetSink<'_, S> {
                 related: Vec::new(),
             })
         };
-        self.sink.emit(event, shift(span.start)?..shift(span.end)?)
+        Ok(shift(span.start)?..shift(span.end)?)
+    }
+}
+
+impl<S: EventSink + ?Sized> EventSink for OffsetSink<'_, S> {
+    fn emit(&mut self, event: Event<'_>, span: Range<usize>) -> Result<(), Diagnostic> {
+        self.sink.emit(event, self.shift(span)?)
+    }
+
+    fn emit_typed_reference(
+        &mut self,
+        role: ReqIfAssociationKind,
+        identifier: &str,
+        target_kind: ReqIfNonAbstractNodeKind,
+        span: Range<usize>,
+    ) -> Result<(), Diagnostic> {
+        self.sink
+            .emit_typed_reference(role, identifier, target_kind, self.shift(span)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emit_only_sink_receives_typed_reference_as_plain_event() {
+        #[derive(Default)]
+        struct Recorder(usize);
+
+        impl EventSink for Recorder {
+            fn emit(&mut self, event: Event<'_>, span: Range<usize>) -> Result<(), Diagnostic> {
+                assert_eq!(
+                    event,
+                    Event::Reference {
+                        role: ReqIfAssociationKind::Type,
+                        identifier: "TYPE",
+                    }
+                );
+                assert_eq!(span, 3..7);
+                self.0 += 1;
+                Ok(())
+            }
+        }
+
+        let mut recorder = Recorder::default();
+        let sink: &mut dyn EventSink = &mut recorder;
+        sink.emit_typed_reference(
+            ReqIfAssociationKind::Type,
+            "TYPE",
+            ReqIfNonAbstractNodeKind::new(ReqIfNodeKind::SpecObjectType).unwrap(),
+            3..7,
+        )
+        .unwrap();
+        assert_eq!(recorder.0, 1);
     }
 }

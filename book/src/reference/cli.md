@@ -14,6 +14,9 @@ Important options can appear before or after the subcommand:
 - `--format xml` selects the export format.
 - `--output PATH` selects a file or multi-root directory; `-` means stdout.
 
+Choose only one of `--input`, `--package`, and `--workspace`, even if the
+options are on opposite sides of the subcommand.
+
 Supported inputs are `.toml`, `.yaml`, `.yml`, `.md`, `.rs`, `.reqif`, and `.xml`.
 YAML is compact authoring input, and Markdown extracts recognized ReqIF fences
 without rendering other content. Marker-free Markdown and Rust resources are
@@ -23,10 +26,12 @@ omitted. Stdin input is not supported.
 policy count. It runs metadata policies after every selected document has joined;
 project-specific Rust tests remain separate.
 
-`export` validates before serialization. File output is written and flushed through
-a temporary file in the destination directory before atomic persistence. Existing
-output survives validation or serialization failure. Canonical output paths that
-alias inputs, including symlinks, are rejected.
+`export` validates before serialization. For file output, it checks that no
+destination aliases an input or policy, including through symlinks, and writes
+and flushes all XML to temporary files in the destination directory before
+replacing any outputs. Existing outputs survive validation or staging failures.
+Each file replacement is atomic; if a later replacement fails, earlier files
+may already have been updated.
 
 Both `check` and `export` run metadata-configured Lua policies. Policy errors and Lua
 execution failures stop the command; warnings do not. Policies run before any XML is

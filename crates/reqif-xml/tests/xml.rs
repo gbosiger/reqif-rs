@@ -757,6 +757,102 @@ fn hierarchy_nested_children_and_generic_editable_references() {
     }
     let bad = xml.replace("ATTRIBUTE-DEFINITION-REAL-REF", "ATTRIBUTE-DEFINITION-REF");
     assert!(load(source(&bad)).is_err());
+
+    let bad = xml.replace(
+        "<EDITABLE-ATTS><ATTRIBUTE-DEFINITION-STRING-REF>AD-string</ATTRIBUTE-DEFINITION-STRING-REF>",
+        "<EDITABLE-ATTS><ATTRIBUTE-DEFINITION-REAL-REF>AD-string</ATTRIBUTE-DEFINITION-REAL-REF>",
+    );
+    assert_ne!(bad, xml);
+    assert!(Store::join(vec![load(source(&bad)).unwrap()]).is_err());
+}
+
+#[test]
+fn editable_reference_kind_is_checked_after_cross_resource_inference() {
+    let base = fixture();
+    let (header, _) = base.split_once("<CORE-CONTENT>").unwrap();
+    let xml = format!(
+        r#"{header}<CORE-CONTENT><REQ-IF-CONTENT>
+<SPEC-TYPES><SPECIFICATION-TYPE IDENTIFIER="ST" LAST-CHANGE="2026-09-08T00:00:00Z"/></SPEC-TYPES>
+<SPECIFICATIONS><SPECIFICATION IDENTIFIER="SPEC" LAST-CHANGE="2026-09-08T00:00:00Z">
+<TYPE><SPECIFICATION-TYPE-REF>ST</SPECIFICATION-TYPE-REF></TYPE>
+<CHILDREN><SPEC-HIERARCHY IDENTIFIER="H" LAST-CHANGE="2026-09-08T00:00:00Z">
+<OBJECT><SPEC-OBJECT-REF>OBJ</SPEC-OBJECT-REF></OBJECT>
+<EDITABLE-ATTS><ATTRIBUTE-DEFINITION-STRING-REF>AD</ATTRIBUTE-DEFINITION-STRING-REF></EDITABLE-ATTS>
+</SPEC-HIERARCHY></CHILDREN>
+</SPECIFICATION></SPECIFICATIONS></REQ-IF-CONTENT></CORE-CONTENT></REQ-IF>"#
+    );
+    let definitions = r#"
+[[reqif.content.spec_types.spec_object_types]]
+identifier = "TYPE"
+last_change = "2026-09-08T00:00:00Z"
+[[reqif.content.spec_types.spec_object_types.attributes]]
+identifier = "AD"
+last_change = "2026-09-08T00:00:00Z"
+datatype = "DT"
+[[reqif.content.spec_objects]]
+identifier = "OBJ"
+last_change = "2026-09-08T00:00:00Z"
+type = "TYPE"
+"#;
+    let datatype = r#"
+[[reqif.content.datatypes.string]]
+identifier = "DT"
+last_change = "2026-09-08T00:00:00Z"
+max_length = 100
+"#;
+    let join = |xml: &str, reverse: bool| {
+        let mut resources = vec![
+            load(source(xml)).unwrap(),
+            reqif_toml::load(LoadedSource::new(
+                "definitions.toml".into(),
+                definitions.into(),
+            ))
+            .unwrap(),
+            reqif_toml::load(LoadedSource::new("datatype.toml".into(), datatype.into())).unwrap(),
+        ];
+        if reverse {
+            resources.reverse();
+        }
+        Store::join(resources)
+    };
+    let bad = xml.replace(
+        "ATTRIBUTE-DEFINITION-STRING-REF",
+        "ATTRIBUTE-DEFINITION-REAL-REF",
+    );
+    for reverse in [false, true] {
+        let document = join(&xml, reverse).unwrap();
+        let hierarchy = document.node(document.find("H").unwrap()).unwrap();
+        assert_eq!(
+            hierarchy.reference(R::EditableAttributes),
+            document.find("AD")
+        );
+
+        let diagnostics = join(&bad, reverse)
+            .err()
+            .expect("XML reference must match the inferred definition kind");
+        let diagnostic = diagnostics
+            .iter()
+            .find(|diagnostic| {
+                diagnostic.message.contains("AttributeDefinitionReal")
+                    && diagnostic.message.contains("AttributeDefinitionString")
+            })
+            .expect("mismatched concrete kinds");
+        let location = diagnostic.location.as_ref().unwrap();
+        assert_eq!(location.path, std::path::Path::new("test.reqif"));
+        let start = bad.find(">AD</ATTRIBUTE-DEFINITION-REAL-REF>").unwrap() + 1;
+        assert_eq!(location.span, Some(start..start + "AD".len()));
+        let definition_start = definitions
+            .find("[[reqif.content.spec_types.spec_object_types.attributes]]")
+            .unwrap();
+        let definition_end = definitions.find("[[reqif.content.spec_objects]]").unwrap();
+        assert!(diagnostic.related.iter().any(|location| {
+            location.path == std::path::Path::new("definitions.toml")
+                && location
+                    .span
+                    .as_ref()
+                    .is_some_and(|span| (definition_start..definition_end).contains(&span.start))
+        }));
+    }
 }
 
 #[test]
