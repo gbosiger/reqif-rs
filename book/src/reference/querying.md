@@ -11,8 +11,8 @@ Add both crates from the same Git URL and tag:
 
 ```toml
 [dependencies]
-reqif-core = { git = "https://github.com/gbosiger/reqif-rs.git", tag = "v0.1.0" }
-reqif-toml = { git = "https://github.com/gbosiger/reqif-rs.git", tag = "v0.1.0" }
+reqif-core = { git = "https://github.com/gbosiger/reqif-rs.git", tag = "v0.1.1" }
+reqif-toml = { git = "https://github.com/gbosiger/reqif-rs.git", tag = "v0.1.1" }
 ```
 
 For a local checkout that contains the tag, replace the `git` URL in **both**
@@ -28,7 +28,7 @@ diagnostic for `design.toml` at the target value and no validated store.
 `Diagnostic::location` gives the original source path and, when available, a
 UTF-8 byte range into the original input.
 
-[load-example]: https://github.com/gbosiger/reqif-rs/blob/v0.1.0/crates/reqif-toml/src/lib.rs
+[load-example]: https://github.com/gbosiger/reqif-rs/blob/v0.1.1/crates/reqif-toml/src/lib.rs
 
 ## Consumer and adapter entry points
 
