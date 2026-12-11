@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-req"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cargo_metadata",
  "clap",
@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "reqif-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "roxmltree",
  "time",
@@ -550,7 +550,7 @@ version = "0.1.0"
 
 [[package]]
 name = "reqif-lua"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "mlua",
  "reqif-core",
@@ -559,11 +559,11 @@ dependencies = [
 
 [[package]]
 name = "reqif-lua-policy-demo"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "reqif-md"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "pulldown-cmark",
  "reqif-core",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "reqif-rust"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "reqif-s-core-demo"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "reqif-core",
  "reqif-rust",
@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "reqif-toml"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "reqif-core",
  "toml",
@@ -603,7 +603,7 @@ dependencies = [
 
 [[package]]
 name = "reqif-xml"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "quick-xml",
  "reqif-core",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "reqif-yaml"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "reqif-core",
  "saphyr-parser",
@@ -661,7 +661,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s-core-xtask"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -686,7 +686,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "score-demo-macros"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "semver"
