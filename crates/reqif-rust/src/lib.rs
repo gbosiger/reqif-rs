@@ -1,10 +1,11 @@
 //! Collects ReqIF documentation fences and configured project annotations from Rust.
 //!
-//! One exact `reqif-spec` or `reqif-relation` Rustdoc fence on an ordinary item or
-//! impl method declares that item. Project attributes are collected as pending
-//! candidates and selected only when their exact path is registered by a compact
-//! annotation profile. Unregistered attributes, including argument errors, are
-//! ignored at join.
+//! One exact `reqif-spec`, `reqif-relation`, `reqif-specification`, or
+//! `reqif-hierarchy` Rustdoc fence on an ordinary item or impl method declares a
+//! model node. Bare `reqif_specification` and `reqif_hierarchy` attributes
+//! also declare structure directly. Other project attributes are collected as
+//! pending candidates. Unless their exact paths are registered by compact
+//! profiles, these candidates and their argument errors are ignored at join.
 //!
 //! The collector parses source without compilation or macro expansion. It does not
 //! resolve imports, modules, aliases, reexports, shadowing, `include!`, or `cfg`.
@@ -67,25 +68,14 @@ pub fn load(source: LoadedSource) -> Result<ResourceStore, Vec<Diagnostic>> {
         resource.append_authoring(collector.authoring);
         Ok(resource)
     } else {
-        let mut errors: Vec<_> = collector
-            .errors
-            .into_iter()
-            .map(|error| {
-                Diagnostic::at(
-                    source.path(),
-                    Some(error.span().byte_range()),
-                    error.to_string(),
-                )
-            })
-            .collect();
-        errors.sort_by_key(|error| {
+        collector.errors.sort_by_key(|error| {
             error
                 .location
                 .as_ref()
                 .and_then(|location| location.span.as_ref())
                 .map(|span| span.start)
         });
-        Err(errors)
+        Err(collector.errors)
     }
 }
 

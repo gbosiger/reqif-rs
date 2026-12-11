@@ -7,6 +7,7 @@ use reqif_core::{
     },
     events::Value,
     source::LoadedSource,
+    store::Diagnostic,
 };
 use syn::{
     Expr, ExprLit, Lit, Meta, Token, parse::Parse, parse::ParseStream, punctuated::Punctuated,
@@ -18,7 +19,7 @@ use crate::doc_source::DocSource;
 
 pub(crate) struct Collector<'a> {
     pub authoring: AuthoringResource,
-    pub errors: Vec<syn::Error>,
+    pub errors: Vec<Diagnostic>,
     source: &'a LoadedSource,
     context: Vec<String>,
     modules: Vec<String>,
@@ -126,32 +127,34 @@ struct DocFence {
     lang: String,
     body: String,
     body_start: usize,
-    source_start: usize,
+    opener: Range<usize>,
     source: DocSource,
 }
 
 impl DocFence {
-    fn source_span(&self, span: Range<usize>) -> Range<usize> {
-        let fallback = self.source_start..self.source_start;
-        let Some(first) = self.source.byte_span(self.body_start + span.start) else {
-            return fallback;
-        };
-        if span.is_empty() {
-            return first.start..first.start;
+    fn source_span(&self, span: Range<usize>) -> Option<Range<usize>> {
+        if span.end > self.body.len() {
+            return None;
         }
-        // At a continuation, the last byte before it and the first byte after
-        // it have different source bounds despite adjacent decoded offsets.
+        if span.start == self.body.len() {
+            // EOF belongs to the end of the body, even if the closing marker
+            // is in a separate doc comment.
+            let last = self.body_start + self.body.len().checked_sub(1)?;
+            return self
+                .source
+                .span(last..last + 1)
+                .map(|span| span.end..span.end);
+        }
         self.source
-            .byte_span(self.body_start + span.end - 1)
-            .map_or(fallback, |last| first.start..last.end)
+            .span(self.body_start + span.start..self.body_start + span.end)
     }
 }
 
 fn toml_value(value: &toml_edit::Value, fence: &DocFence) -> AuthoringValue {
     let span = value
         .span()
-        .map(|span| fence.source_span(span))
-        .unwrap_or(fence.source_start..fence.source_start);
+        .and_then(|span| fence.source_span(span))
+        .unwrap_or(fence.opener.start..fence.opener.start);
     let kind = match value {
         toml_edit::Value::String(v) => {
             AuthoringValueKind::Scalar(Value::String(v.value().clone().into()))
@@ -177,7 +180,7 @@ fn toml_value(value: &toml_edit::Value, fence: &DocFence) -> AuthoringValue {
 fn doc_fence(
     attrs: &[syn::Attribute],
     source: &LoadedSource,
-) -> Result<Option<DocFence>, syn::Error> {
+) -> Result<Option<DocFence>, Diagnostic> {
     let mut text = String::new();
     let mut source_map = DocSource::default();
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("doc")) {
@@ -218,41 +221,43 @@ fn doc_fence(
                 lang,
                 "reqif-spec" | "reqif-relation" | "reqif-specification" | "reqif-hierarchy"
             );
+        let opener = relevant.then(|| {
+            let start = start + line.len() - fence.len();
+            source_map
+                .span(start..start + fence.len())
+                .expect("every byte of the collected documentation has a source mapping")
+        });
         let Some((close, _, _)) = lines_with_offsets.find(|(_, _, line)| {
             let fence = line.trim_matches([' ', '\t']);
             fence.len() >= count && fence.bytes().all(|byte| byte == marker)
         }) else {
-            if relevant {
-                return Err(syn::Error::new(
-                    attrs[0].span(),
+            if let Some(opener) = opener {
+                return Err(Diagnostic::at(
+                    source.path(),
+                    Some(opener),
                     "unterminated ReqIF documentation fence",
                 ));
             }
             break;
         };
-        if relevant {
+        if let Some(opener) = opener {
             if found.is_some() {
-                return Err(syn::Error::new(
-                    attrs[0].span(),
+                return Err(Diagnostic::at(
+                    source.path(),
+                    Some(opener),
                     "item cannot contain more than one ReqIF documentation fence",
                 ));
             }
-            let open = start + line.len() - fence.len();
-            let source_start = source_map
-                .byte_span(open)
-                .map_or_else(|| attrs[0].span().byte_range().start, |span| span.start);
-            found = Some((lang, body_start, close, source_start));
+            found = Some((lang, body_start, close, opener));
         }
     }
-    Ok(
-        found.map(|(lang, body_start, close, source_start)| DocFence {
-            lang: lang.to_string(),
-            body: text[body_start..close].to_string(),
-            body_start,
-            source_start,
-            source: source_map,
-        }),
-    )
+    Ok(found.map(|(lang, body_start, close, opener)| DocFence {
+        lang: lang.to_string(),
+        body: text[body_start..close].to_string(),
+        body_start,
+        opener,
+        source: source_map,
+    }))
 }
 
 impl<'a> Collector<'a> {
@@ -266,78 +271,75 @@ impl<'a> Collector<'a> {
         }
     }
 
-    fn annotations(&mut self, attributes: &[syn::Attribute]) {
-        match doc_fence(attributes, self.source) {
-            Ok(Some(fence)) => match ImDocument::parse(fence.body.clone()) {
-                Ok(document) => {
-                    if !document.as_table().is_empty()
-                        && document
-                            .as_table()
-                            .iter()
-                            .any(|(_, item)| !matches!(item, Item::Value(_)))
-                    {
-                        self.errors.push(syn::Error::new(
-                            attributes[0].span(),
-                            "ReqIF documentation fence cannot contain TOML tables",
-                        ));
-                    } else {
-                        let mut entries: Vec<_> = document
-                            .as_table()
-                            .iter()
-                            .filter_map(|(key, item)| match item {
-                                Item::Value(value) => {
-                                    Some((key.to_string(), toml_value(value, &fence)))
-                                }
-                                _ => None,
-                            })
-                            .collect();
-                        let ids: Vec<_> = entries.iter().filter(|(key, _)| key == "id").collect();
-                        if ids.len() != 1
-                            || !matches!(
-                                ids.first().map(|(_, value)| &value.kind),
-                                Some(AuthoringValueKind::Scalar(Value::String(_)))
-                            )
-                        {
-                            self.errors.push(syn::Error::new(
-                                attributes[0].span(),
-                                "ReqIF documentation fence requires an id string",
-                            ));
-                        } else {
-                            if !entries.iter().any(|(key, _)| key == "alternative_id") {
-                                let locator = rust_item_locator(&self.context.join("::"));
-                                entries.push((
-                                    "alternative_id".into(),
-                                    AuthoringValue {
-                                        kind: AuthoringValueKind::Scalar(Value::String(
-                                            locator.into(),
-                                        )),
-                                        span: fence.source_start..fence.source_start,
-                                    },
-                                ));
-                            }
-                            self.authoring.declarations.push(Declaration {
-                                family: match fence.lang.as_str() {
-                                    "reqif-spec" => "spec-object",
-                                    "reqif-relation" => "spec-relation",
-                                    "reqif-specification" => "specification",
-                                    "reqif-hierarchy" => "spec-hierarchy",
-                                    _ => unreachable!(),
-                                }
-                                .into(),
-                                value: AuthoringValue {
-                                    kind: AuthoringValueKind::Table(entries),
-                                    span: fence.source_start..fence.source_start,
-                                },
-                                modules: self.modules.clone(),
-                            });
-                        }
-                    }
-                }
-                Err(error) => self.errors.push(syn::Error::new(
-                    attributes[0].span(),
-                    format!("invalid ReqIF documentation TOML: {error}"),
-                )),
+    fn doc_declaration(
+        &self,
+        attributes: &[syn::Attribute],
+    ) -> Result<Option<Declaration>, Diagnostic> {
+        let Some(fence) = doc_fence(attributes, self.source)? else {
+            return Ok(None);
+        };
+        let diagnostic = |span: Option<Range<usize>>, message: &str| {
+            let span = span
+                .and_then(|span| fence.source_span(span))
+                .unwrap_or_else(|| fence.opener.clone());
+            Diagnostic::at(self.source.path(), Some(span), message)
+        };
+        let document = ImDocument::parse(fence.body.as_str()).map_err(|error| {
+            diagnostic(
+                error.span(),
+                &format!("invalid ReqIF documentation TOML: {}", error.message()),
+            )
+        })?;
+        let table = document.as_table();
+        let mut entries = Vec::new();
+        for (key, item) in table.iter() {
+            let Item::Value(value) = item else {
+                return Err(diagnostic(
+                    item.span()
+                        .or_else(|| table.key(key).and_then(|key| key.span())),
+                    "ReqIF documentation fence cannot contain TOML tables",
+                ));
+            };
+            entries.push((key.to_string(), toml_value(value, &fence)));
+        }
+        let id = table.get("id").and_then(Item::as_value);
+        if !matches!(id, Some(toml_edit::Value::String(_))) {
+            return Err(diagnostic(
+                id.and_then(toml_edit::Value::span),
+                "ReqIF documentation fence requires an id string",
+            ));
+        }
+        let span = fence.opener.start..fence.opener.start;
+        if !table.contains_key("alternative_id") {
+            let locator = rust_item_locator(&self.context.join("::"));
+            entries.push((
+                "alternative_id".into(),
+                AuthoringValue {
+                    kind: AuthoringValueKind::Scalar(Value::String(locator.into())),
+                    span: span.clone(),
+                },
+            ));
+        }
+        Ok(Some(Declaration {
+            family: match fence.lang.as_str() {
+                "reqif-spec" => "spec-object",
+                "reqif-relation" => "spec-relation",
+                "reqif-specification" => "specification",
+                "reqif-hierarchy" => "spec-hierarchy",
+                _ => unreachable!(),
+            }
+            .into(),
+            value: AuthoringValue {
+                kind: AuthoringValueKind::Table(entries),
+                span,
             },
+            modules: self.modules.clone(),
+        }))
+    }
+
+    fn annotations(&mut self, attributes: &[syn::Attribute]) {
+        match self.doc_declaration(attributes) {
+            Ok(Some(declaration)) => self.authoring.declarations.push(declaration),
             Ok(None) => {}
             Err(error) => self.errors.push(error),
         }
@@ -383,7 +385,11 @@ impl<'a> Collector<'a> {
                             modules: self.modules.clone(),
                         });
                     }
-                    Err(error) => self.errors.push(error),
+                    Err(error) => self.errors.push(Diagnostic::at(
+                        self.source.path(),
+                        Some(error.span().byte_range()),
+                        error.to_string(),
+                    )),
                 }
                 continue;
             }

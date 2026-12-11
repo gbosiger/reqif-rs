@@ -328,6 +328,165 @@ fn documentation_fence_errors_and_unsupported_sites_are_handled() {
 }
 
 #[test]
+fn documentation_fence_toml_errors_point_to_original_tokens() {
+    for (text, token) in [
+        (
+            concat!(
+                "#[allow(dead_code)]\r\n",
+                "/// ```reqif-spec\r\n",
+                "/// id = \"A\" # Café\r\n",
+                "/// values = @\r\n",
+                "/// ```\r\n",
+                "struct A;\r\n",
+            ),
+            "@",
+        ),
+        (
+            concat!(
+                "#[allow(dead_code)]\n",
+                r#"#[doc = "Café\n```reqif-spec\nid = \"A\"\nvalues = \u{40}\n```"]"#,
+                "\nstruct A;\n",
+            ),
+            r"\u{40}",
+        ),
+        (
+            concat!(
+                "#[allow(dead_code)]\n",
+                r#"#[doc = "Café\n```reqif-spec\nid = \"A\"\nvalues = \u{1F642}\n```"]"#,
+                "\nstruct A;\n",
+            ),
+            r"\u{1F642}",
+        ),
+    ] {
+        let Err(errors) = reqif_rust::load(source("bad-toml.rs", text)) else {
+            panic!("expected malformed fence TOML")
+        };
+        assert_eq!(errors.len(), 1);
+        assert!(
+            errors[0]
+                .message
+                .contains("invalid ReqIF documentation TOML")
+        );
+        let start = text.find(token).unwrap();
+        let location = errors[0].location.as_ref().unwrap();
+        assert_eq!(location.path, std::path::Path::new("bad-toml.rs"));
+        assert_eq!(location.span, Some(start..start + token.len()));
+    }
+}
+
+#[test]
+fn documentation_fence_toml_eof_points_to_the_end_of_the_body() {
+    let text = concat!(
+        "/// ```reqif-spec\n",
+        "/// id = \"A\"\n",
+        "/// values = [\n",
+        "/// ```\n",
+        "struct A;\n",
+    );
+    let Err(errors) = reqif_rust::load(source("bad-toml.rs", text)) else {
+        panic!("expected an unclosed TOML array")
+    };
+    assert_eq!(errors.len(), 1);
+    assert!(
+        errors[0]
+            .message
+            .contains("invalid ReqIF documentation TOML")
+    );
+    let end = text.find("[\n").unwrap() + 1;
+    assert_eq!(errors[0].location.as_ref().unwrap().span, Some(end..end));
+}
+
+#[test]
+fn documentation_fence_shape_errors_point_to_the_field_table_or_opener() {
+    for (body, token, message) in [
+        ("/// id = false\n", "false", "requires an id string"),
+        ("/// [values]\n", "[values]", "cannot contain TOML tables"),
+        (
+            "/// [[values]]\n",
+            "[[values]]",
+            "cannot contain TOML tables",
+        ),
+        (
+            "/// values.text = \"Café\"\n",
+            "values",
+            "cannot contain TOML tables",
+        ),
+        (
+            "/// type = \"REQ\"\n",
+            "```reqif-spec",
+            "requires an id string",
+        ),
+    ] {
+        let text = format!("#[allow(dead_code)]\n/// ```reqif-spec\n{body}/// ```\nstruct A;");
+        let Err(errors) = reqif_rust::load(source("bad-shape.rs", &text)) else {
+            panic!("expected an invalid fence shape: {body:?}")
+        };
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains(message), "input: {body:?}");
+        let start = text.find(token).unwrap();
+        assert_eq!(
+            errors[0].location.as_ref().unwrap().span,
+            Some(start..start + token.len()),
+            "input: {body:?}"
+        );
+    }
+}
+
+#[test]
+fn documentation_fence_structure_errors_point_to_the_offending_opener() {
+    for (trailing, message) in [
+        ("/// ```\n", "more than one ReqIF documentation fence"),
+        ("", "unterminated ReqIF documentation fence"),
+    ] {
+        let text = format!(
+            "#[allow(dead_code)]\n/// ```reqif-spec\n/// id = \"A\"\n/// ```\n\
+             ///   ```reqif-relation\n/// id = \"R\"\n{trailing}struct A;"
+        );
+        let Err(errors) = reqif_rust::load(source("bad-structure.rs", &text)) else {
+            panic!("expected an invalid fence structure")
+        };
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains(message));
+        let opener = "```reqif-relation";
+        let start = text.find(opener).unwrap();
+        assert_eq!(
+            errors[0].location.as_ref().unwrap().span,
+            Some(start..start + opener.len())
+        );
+    }
+}
+
+#[test]
+fn rust_diagnostics_are_sorted_by_original_source_position() {
+    let text = concat!(
+        "#[reqif_hierarchy(id)]\n",
+        "/// ```reqif-spec\n",
+        "/// id = 42\n",
+        "/// ```\n",
+        "struct A;\n",
+        "/// ```reqif-spec\n",
+        "/// id = \"B\"\n",
+        "/// values = @\n",
+        "/// ```\n",
+        "struct B;\n",
+    );
+    let Err(errors) = reqif_rust::load(source("ordered.rs", text)) else {
+        panic!("expected malformed authoring data")
+    };
+    let spans: Vec<_> = errors
+        .iter()
+        .map(|error| error.location.as_ref().unwrap().span.clone().unwrap())
+        .collect();
+    assert_eq!(
+        spans,
+        ["id", "42", "@"].map(|token| {
+            let start = text.find(token).unwrap();
+            start..start + token.len()
+        })
+    );
+}
+
+#[test]
 fn configured_project_annotations_generate_typed_evidence() {
     let text = r#"
         /// ```reqif-spec

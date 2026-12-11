@@ -31,13 +31,23 @@ per supported site. Other fences and documentation are ignored.
 Put the opening marker and the closing backticks on their own Rustdoc lines.
 Inline backticks inside a TOML value remain part of that value.
 Literal `#[doc = "..."]` and raw-string `#[doc = r#"..."#]` attributes can also
-provide a fence. The decoded text is parsed as TOML, and declaration and value
-locations refer to the original Rust bytes, including any escape sequences.
+provide a fence. Expressions such as `#[doc = include_str!(...)]` are not
+evaluated. The decoded text is parsed as TOML; declarations, values, and
+diagnostics refer to the original Rust bytes, including escape sequences.
+Fence-structure errors point at the fence opener.
 
-Supported sites include ordinary items and impl methods. Fields, variants,
+Supported sites include ordinary items (including local items) and impl methods.
+Inner attributes on a module or method apply to that item; crate-level inner
+attributes are ignored. Fields, variants,
 parameters, expressions, trait methods, foreign items, associated const/type
-attributes, and opaque macro templates are not sites. All parsed `cfg` branches
-participate; imports, aliases, reexports, modules, and `include!` are not resolved.
+attributes, and opaque macro templates are not sites. Direct attributes on parsed
+`cfg` branches participate; `cfg_attr` is not expanded. Imports, aliases,
+reexports, modules, and `include!` are not resolved.
+
+Lexical locators do not distinguish trait implementations of the same type with
+the same method name. An unnamed item uses its enclosing context, which may be
+empty. Navigation hints may therefore coincide; generated identifiers still
+have to be unique.
 
 Fence values use TOML syntax. Model validation still occurs only after all shared
 TOML, YAML, Markdown, and Rust resources are joined.
