@@ -91,7 +91,17 @@ impl DocSource {
         value.is_empty().then_some(())
     }
 
-    pub(super) fn byte_span(&self, byte: usize) -> Option<Range<usize>> {
+    pub(super) fn span(&self, text: Range<usize>) -> Option<Range<usize>> {
+        let first = self.byte_span(text.start)?;
+        if text.is_empty() {
+            return Some(first.start..first.start);
+        }
+        // Adjacent decoded offsets can straddle a source-line continuation.
+        let last = self.byte_span(text.end - 1)?;
+        Some(first.start..last.end)
+    }
+
+    fn byte_span(&self, byte: usize) -> Option<Range<usize>> {
         let segment = self
             .0
             .get(self.0.partition_point(|segment| segment.text.end <= byte))?;

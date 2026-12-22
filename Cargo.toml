@@ -28,3 +28,6 @@ rust-version = "1.91"
 license = "MIT OR Apache-2.0"
 description = "Comprehensive Rust workspace for managing requirements-driven workflows using ReqIF integration"
 authors = ["contributors"]
+
+[workspace.dependencies]
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }

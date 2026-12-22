@@ -1,9 +1,15 @@
 # Markdown
 
 Markdown resources extract YAML-backed declarations from recognized fenced code
-blocks. Fences must be top-level, start at the beginning of a line, and have an
-explicit closing fence. ReqIF content is not inferred from headings, links, prose,
-or other code blocks, and Markdown is not rendered as rich ReqIF content.
+blocks. Openers must be top-level and start at the beginning of a line.
+LF, CRLF and bare CR line endings are supported, and the file may begin
+with one UTF-8 byte order mark (BOM). The explicit closer
+must use the same marker (backticks or tildes) at least as many times as the
+opener, with up to three leading spaces and only ASCII spaces after the marker.
+Fence names are matched against the Markdown parser's decoded info string;
+Markdown escapes and character references are decoded before matching.
+ReqIF content is not inferred from headings, links, prose, or other code blocks,
+and Markdown is not rendered as rich ReqIF content.
 
 A `{reqif-yaml}` fence contains a complete compact YAML document with its `reqif`
 root:
@@ -75,6 +81,9 @@ target: REQ-001
 ````
 
 Markdown fence bodies use the same strict YAML value subset as
-[Compact YAML](compact-yaml.md). Unrecognized fences are ignored. A Markdown file
+[Compact YAML](compact-yaml.md) and may not start with a BOM.
+A recognized named fence must contain a valid mapping with its required
+fields even when no profile is registered for its name; profile-specific
+validation happens at join. Unrecognized fences are ignored. A Markdown file
 without recognized ReqIF declarations is parsed but omitted from the joined
 resource count.

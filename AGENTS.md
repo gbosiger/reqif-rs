@@ -235,13 +235,15 @@ is not a magic built-in relation type.
 
 Compact YAML has the same families and resolution semantics under one top-level
 `reqif` mapping. Reject nulls, anchors, aliases, tags, directives, multiple
-documents, and custom numeric forms rather than applying implicit YAML semantics.
+documents, raw characters forbidden by YAML, and custom numeric forms rather
+than applying implicit YAML semantics. Standalone YAML and Markdown accept one
+UTF-8 BOM at the start of the file, with offsets in the original buffer.
 Markdown recognizes only explicitly closed top-level `{reqif-yaml}`, `{reqif-spec}`,
 `{reqif-relation}`, `{reqif-specification}`, `{reqif-hierarchy}`,
 `{reqif-declaration:NAME}`, and `{reqif-annotation:NAME}` fences. Fence bodies are
-YAML mappings except that `{reqif-yaml}` contains the compact `reqif` root. Custom
-declarations require `id`; annotations require `item` and `target`. Other Markdown
-is not rendered, and marker-free Markdown is omitted.
+YAML mappings without a leading BOM; `{reqif-yaml}` contains the compact `reqif`
+root. Custom declarations require `id`; annotations require `item` and `target`.
+Other Markdown is not rendered, and marker-free Markdown is omitted.
 
 Alternatively remove the TOML object entry and load this Rust with its shared types:
 
@@ -258,9 +260,10 @@ One exact Rustdoc `reqif-spec`, `reqif-relation`, `reqif-specification`, or
 `reqif-hierarchy` fenced block on a supported ordinary item or impl method declares
 that item. Its body uses TOML fields (`id = "REQ-001"`, `type = ...`,
 `values = { text = "..." }`); relation fences also use `source` and `target`, while
-flat hierarchy fences use `parent` and `object`. Exact bare project-owned
-`reqif_specification` and `reqif_hierarchy` procedural attributes provide the same
-low-level declarations.
+flat hierarchy fences use `parent` and `object`. Bare project-owned
+`reqif_specification` and `reqif_hierarchy` procedural attributes provide the
+same low-level declarations, including their raw spellings. A leading `::`
+prevents unconditional interpretation.
 Ignore other fences and docs, fields, trait methods, and opaque macro templates.
 No application ReqIF dependency, documentation aggregation macro, generated
 requirements module, requirement constant, or generated struct is used.
@@ -292,10 +295,14 @@ item name, uppercasing the item while preserving underscores; omitted prefixes r
 stable `C_<uuid>` IDs. Collisions fail.
 See `examples/coverage-demo` for a complete shared-definition and annotation example.
 
-Project `macros` entries match exact paths or explicitly registered bare names;
-list qualified paths without leading `::`, though uses may include it.
-Collect all attributes at supported sites as pending candidates, ignoring
-unregistered candidates including their argument-parse errors at join. Registered
+Project `macros` entries match full syntactic paths. Configuration and named
+Markdown fences omit leading `::`; Rust project uses may include it. Segments
+use Rust Unicode identifier character rules. `type` and `r#type` are aliases,
+and duplicate registrations fail. Do not normalize Unicode NFC.
+Bare `doc`, `reqif_specification`, and `reqif_hierarchy` are reserved,
+including raw spellings; only their unqualified Rust uses are built in. Collect
+other attributes at supported sites as pending candidates, ignoring unregistered
+candidates including their argument-parse errors at join. Registered
 annotations require one or more unsuffixed string IDs. Do not expand macros or resolve
 imports, aliases, reexports, or shadowing. Ordinary item attributes and impl methods
 are sites, not fields, variants, parameters, expressions, trait methods, foreign

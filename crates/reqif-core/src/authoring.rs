@@ -18,10 +18,11 @@ pub enum AuthoringValueKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Declaration {
-    /// `annotation-use` carries a generic table with string `path`, `item`, and
-    /// `target`, plus optional string `locator` and `error` fields.
+    /// `annotation-use` carries string `path` and `item`, and `target` as a
+    /// string or array of strings, plus optional string `locator` and `error`.
     /// `declaration-use` similarly carries `path`, `item`, and `fields`.
-    /// Unregistered paths and their deferred frontend errors are ignored.
+    /// Deferred frontend errors are reported at the `error` value's span when
+    /// available. Unregistered paths and their deferred errors are ignored.
     pub family: String,
     pub value: AuthoringValue,
     /// Lexical inline-module path for optional source-structure generation.
@@ -64,10 +65,15 @@ pub struct SourceHierarchy {
 
 struct Annotation {
     profile: String,
-    targets: Vec<String>,
+    targets: Vec<AnnotationTarget>,
     item: String,
     locator: String,
     modules: Vec<String>,
+    span: Range<usize>,
+}
+
+struct AnnotationTarget {
+    id: String,
     span: Range<usize>,
 }
 
@@ -81,7 +87,10 @@ use crate::{
     source::LoadedSource,
     store::{Diagnostic, Location, ResourceBuilder, ResourceStore},
 };
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+};
 
 const EPOCH: &str = "1970-01-01T00:00:00Z";
 type Fields<'a> = BTreeMap<&'a str, &'a AuthoringValue>;
@@ -153,6 +162,13 @@ fn error(source: &LoadedSource, value: &AuthoringValue, message: impl Into<Strin
     Diagnostic::at(source.path(), Some(value.span.clone()), message)
 }
 
+fn span_or_site(value: &AuthoringValue, site: &AuthoringValue) -> Range<usize> {
+    if value.span.is_empty() {
+        return site.span.clone();
+    }
+    value.span.clone()
+}
+
 fn table<'a>(source: &LoadedSource, value: &'a AuthoringValue) -> Result<Fields<'a>, Diagnostic> {
     let AuthoringValueKind::Table(entries) = &value.kind else {
         return Err(error(source, value, "expected authoring table"));
@@ -187,6 +203,22 @@ fn required<'a>(
         .get(key)
         .copied()
         .ok_or_else(|| error(source, value, format!("missing authoring field {key:?}")))
+}
+
+fn alternative_identifier<'a>(
+    source: &LoadedSource,
+    value: &'a AuthoringValue,
+) -> Result<&'a AuthoringValue, Diagnostic> {
+    if !matches!(value.kind, AuthoringValueKind::Table(_)) {
+        return Ok(value);
+    }
+    let fields = table(source, value)?;
+    for (&key, &field) in &fields {
+        if key != "identifier" {
+            return Err(error(source, field, "unknown alternative_id field"));
+        }
+    }
+    required(source, value, &fields, "identifier")
 }
 
 fn array<'a>(
@@ -523,15 +555,7 @@ impl Resolver {
 
         let generated_alternative;
         let alternative = if let Some(alternative) = fields.get("alternative_id") {
-            if matches!(alternative.kind, AuthoringValueKind::Table(_)) {
-                let alternative_fields = table(source, alternative)?;
-                if alternative_fields.keys().any(|key| *key != "identifier") {
-                    return Err(error(source, alternative, "unknown alternative_id field"));
-                }
-                required(source, alternative, &alternative_fields, "identifier")?
-            } else {
-                alternative
-            }
+            alternative_identifier(source, alternative)?
         } else {
             generated_alternative = string(
                 source_locator(source, value.span.clone())?,
@@ -709,15 +733,7 @@ impl Resolver {
                     .unwrap_or((r, field));
                 let field_source = &self.sources[field_r];
                 if key == "alternative_id" {
-                    let identifier = if matches!(field.kind, AuthoringValueKind::Table(_)) {
-                        let alternative = table(field_source, field)?;
-                        if alternative.keys().any(|key| *key != "identifier") {
-                            return Err(error(field_source, field, "unknown alternative_id field"));
-                        }
-                        required(field_source, field, &alternative, "identifier")?
-                    } else {
-                        field
-                    };
+                    let identifier = alternative_identifier(field_source, field)?;
                     self.emit(
                         builder,
                         field_r,
@@ -878,15 +894,7 @@ impl Resolver {
                 && kind.association(AssociationKind::AlternativeId).is_some()
             {
                 let source = &self.sources[field_r];
-                let identifier = if matches!(value.kind, AuthoringValueKind::Table(_)) {
-                    let fields = table(source, value)?;
-                    if fields.keys().any(|key| *key != "identifier") {
-                        return Err(error(source, value, "unknown alternative_id field"));
-                    }
-                    required(source, value, &fields, "identifier")?
-                } else {
-                    value
-                };
+                let identifier = alternative_identifier(source, value)?;
                 text(source, identifier)?;
                 self.emit(
                     builder,
@@ -1054,13 +1062,75 @@ fn item_id(prefix: &str, item: &str) -> Option<String> {
     (!suffix.is_empty()).then(|| format!("{prefix}-{suffix}"))
 }
 
-fn valid_macro_path(path: &str) -> bool {
-    path.split("::").all(|part| {
-        let mut chars = part.chars();
-        chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
-            && chars.all(|c| c == '_' || c.is_alphanumeric())
-            && part != "_"
+/// Recognizes the lexical grammar for registered paths and named Markdown fences.
+#[doc(hidden)]
+pub fn is_rust_macro_path(path: &str) -> bool {
+    path.split("::").all(|segment| {
+        let name = segment.strip_prefix("r#").unwrap_or(segment);
+        if name == "_" || (name != segment && matches!(name, "crate" | "self" | "super" | "Self")) {
+            return false;
+        }
+        let mut chars = name.chars();
+        chars
+            .next()
+            .is_some_and(|c| c == '_' || unicode_ident::is_xid_start(c))
+            && chars.all(unicode_ident::is_xid_continue)
     })
+}
+
+/// Bare attribute names handled by the Rust collector rather than project profiles.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ReservedRustAttribute {
+    Doc,
+    Specification,
+    Hierarchy,
+}
+
+impl ReservedRustAttribute {
+    /// Recognizes only unqualified attribute spellings, including bare raw identifiers.
+    pub fn from_path(path: &str) -> Option<Self> {
+        match path.strip_prefix("r#").unwrap_or(path) {
+            "doc" => Some(Self::Doc),
+            "reqif_specification" => Some(Self::Specification),
+            "reqif_hierarchy" => Some(Self::Hierarchy),
+            _ => None,
+        }
+    }
+}
+
+fn canonical_macro_path(path: &str) -> Option<Cow<'_, str>> {
+    if !is_rust_macro_path(path) {
+        return None;
+    }
+    // Validation ensures `r#` occurs only as a raw-identifier prefix.
+    Some(if path.contains("r#") {
+        Cow::Owned(path.replace("r#", ""))
+    } else {
+        Cow::Borrowed(path)
+    })
+}
+
+fn candidate_macro_path(path: &str) -> Option<Cow<'_, str>> {
+    canonical_macro_path(path.strip_prefix("::").unwrap_or(path))
+}
+
+fn registered_macro_path<'path>(
+    source: &LoadedSource,
+    value: &AuthoringValue,
+    path: &'path str,
+    profile_kind: &str,
+) -> Result<Cow<'path, str>, Diagnostic> {
+    if ReservedRustAttribute::from_path(path).is_some() {
+        return Err(error(
+            source,
+            value,
+            format!("reserved bare {profile_kind} macro path {path:?}"),
+        ));
+    }
+    canonical_macro_path(path)
+        .ok_or_else(|| error(source, value, format!("invalid {profile_kind} macro path")))
 }
 
 fn attach_hierarchy_declarations(resolver: &mut Resolver) -> Result<(), Diagnostic> {
@@ -1938,11 +2008,9 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         let paths = required(source, config, &fields, "macros")?;
         for value in array(source, paths)? {
             let path = text(source, value)?;
-            if !valid_macro_path(path) {
-                return Err(error(source, value, "invalid declaration macro path"));
-            }
+            let key = registered_macro_path(source, value, path, "declaration")?;
             if declaration_macros
-                .insert(path.to_owned(), profile.clone())
+                .insert(key.into_owned(), profile.clone())
                 .is_some()
             {
                 return Err(error(
@@ -1994,11 +2062,9 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         if let Some(paths) = fields.get("macros") {
             for value in array(source, paths)? {
                 let path = text(source, value)?;
-                if !valid_macro_path(path) {
-                    return Err(error(source, value, "invalid annotation macro path"));
-                }
-                if declaration_macros.contains_key(path)
-                    || macros.insert(path.to_owned(), profile.clone()).is_some()
+                let key = registered_macro_path(source, value, path, "annotation")?;
+                if declaration_macros.contains_key(key.as_ref())
+                    || macros.insert(key.into_owned(), profile.clone()).is_some()
                 {
                     return Err(error(
                         source,
@@ -2119,7 +2185,9 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         let source = &resolver.sources[r];
         let fields = table(source, &candidate.value)?;
         let path = text(source, required(source, &candidate.value, &fields, "path")?)?;
-        let Some(profile) = declaration_macros.get(path) else {
+        let Some(profile) =
+            candidate_macro_path(path).and_then(|key| declaration_macros.get(key.as_ref()))
+        else {
             continue;
         };
         selected_candidates[r] = true;
@@ -2133,7 +2201,11 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             }
         }
         if let Some(value) = fields.get("error") {
-            return Err(error(source, &candidate.value, text(source, value)?));
+            return Err(Diagnostic::at(
+                source.path(),
+                Some(span_or_site(value, &candidate.value)),
+                text(source, value)?,
+            ));
         }
         let item = text(source, required(source, &candidate.value, &fields, "item")?)?;
         let locator = fields
@@ -2287,7 +2359,10 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         let source = &resolver.sources[r];
         let fields = table(source, &candidate.value)?;
         let path = text(source, required(source, &candidate.value, &fields, "path")?)?;
-        let Some(profile) = macros.get(path).cloned() else {
+        let Some(profile) = candidate_macro_path(path)
+            .and_then(|key| macros.get(key.as_ref()))
+            .cloned()
+        else {
             continue;
         };
         selected_candidates[r] = true;
@@ -2301,7 +2376,11 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             }
         }
         if let Some(value) = fields.get("error") {
-            return Err(error(source, &candidate.value, text(source, value)?));
+            return Err(Diagnostic::at(
+                source.path(),
+                Some(span_or_site(value, &candidate.value)),
+                text(source, value)?,
+            ));
         }
         let item = text(source, required(source, &candidate.value, &fields, "item")?)?;
         let locator = fields
@@ -2311,12 +2390,9 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             .map(str::to_owned)
             .unwrap_or_else(|| rust_item_locator(item));
         let target_value = required(source, &candidate.value, &fields, "target")?;
-        let targets = match &target_value.kind {
-            AuthoringValueKind::Scalar(Value::String(target)) => vec![target.to_string()],
-            AuthoringValueKind::Array(values) => values
-                .iter()
-                .map(|value| text(source, value).map(str::to_owned))
-                .collect::<Result<Vec<_>, _>>()?,
+        let target_values = match &target_value.kind {
+            AuthoringValueKind::Scalar(Value::String(_)) => std::slice::from_ref(target_value),
+            AuthoringValueKind::Array(values) => values,
             _ => {
                 return Err(error(
                     source,
@@ -2325,13 +2401,22 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                 ));
             }
         };
-        if targets.is_empty() {
+        if target_values.is_empty() {
             return Err(error(
                 source,
                 target_value,
                 "annotation target list cannot be empty",
             ));
         }
+        let targets = target_values
+            .iter()
+            .map(|value| {
+                Ok(AnnotationTarget {
+                    id: text(source, value)?.into(),
+                    span: span_or_site(value, &candidate.value),
+                })
+            })
+            .collect::<Result<Vec<_>, Diagnostic>>()?;
         annotations.push((
             r,
             Annotation {
@@ -2373,11 +2458,14 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         })?;
         let ps = &resolver.sources[*pr];
         let fields = table(ps, config)?;
-        let mut targets = std::collections::BTreeSet::new();
+        let mut targets = BTreeMap::new();
         for target in &annotation.targets {
-            let target = target.as_str();
-            if !targets.insert(target) {
-                return Err(error(source, &at, "duplicate annotation target"));
+            if targets.insert(target.id.as_str(), &target.span).is_some() {
+                return Err(Diagnostic::at(
+                    source.path(),
+                    Some(target.span.clone()),
+                    "duplicate annotation target",
+                ));
             }
         }
         if targets.len() > 1 && !fields.contains_key("relation_type") {
@@ -2401,7 +2489,11 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
         } else {
             stable_id(
                 "C",
-                &[&annotation.profile, &evidence, targets.first().unwrap()],
+                &[
+                    &annotation.profile,
+                    &evidence,
+                    targets.first_key_value().unwrap().0,
+                ],
             )
         };
         if resolver.ids.contains_key(&id) {
@@ -2412,11 +2504,11 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             ));
         }
         let locator = annotation.locator;
-        for (target_index, target) in targets.into_iter().enumerate() {
+        for (target_index, (target, target_span)) in targets.into_iter().enumerate() {
             if !declared_objects.contains(target) {
-                return Err(error(
-                    source,
-                    &at,
+                return Err(Diagnostic::at(
+                    source.path(),
+                    Some(target_span.clone()),
                     format!("annotation target {target:?} must name a declared SpecObject"),
                 ));
             }
@@ -2432,12 +2524,12 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                         values.push((key.to_owned(), value));
                     }
                 }
-                for (field, content) in [("target", target), ("evidence", evidence.as_str())] {
+                for (field, content, span) in [
+                    ("target", target, target_span),
+                    ("evidence", evidence.as_str(), &annotation.span),
+                ] {
                     if let Some(key) = fields.get(field) {
-                        values.push((
-                            text(ps, key)?.into(),
-                            string(content, annotation.span.clone()),
-                        ));
+                        values.push((text(ps, key)?.into(), string(content, span.clone())));
                     }
                 }
                 resolver
@@ -2486,9 +2578,9 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
             if let Some(relation_type) = fields.get("relation_type") {
                 let relation_id = stable_id("R", &[&annotation.profile, &evidence, target]);
                 if resolver.ids.contains_key(&relation_id) {
-                    return Err(error(
-                        source,
-                        &at,
+                    return Err(Diagnostic::at(
+                        source.path(),
+                        Some(target_span.clone()),
                         format!("duplicate generated identifier {relation_id:?}"),
                     ));
                 }
@@ -2499,7 +2591,7 @@ fn resolve_inner(resources: &mut [ResourceStore]) -> Result<(), Diagnostic> {
                         string(text(ps, relation_type)?, annotation.span.clone()),
                     ),
                     ("source".into(), string(&id, annotation.span.clone())),
-                    ("target".into(), string(target, annotation.span.clone())),
+                    ("target".into(), string(target, target_span.clone())),
                     (
                         "alternative_id".into(),
                         string(&locator, annotation.span.clone()),
@@ -3401,18 +3493,27 @@ mod tests {
             1
         );
 
-        for path in ["implements", "coverage_demo_macros::implements"] {
+        for (path, error_span, expected_span) in [
+            ("implements", 2..4, 2..4),
+            ("coverage_demo_macros::implements", 0..0, 1..8),
+        ] {
             let mut resources = traced(relation_profile());
             resources[0].authoring.declarations[1] = d(
                 "annotation-use",
-                vec![("path", s(path)), ("error", s("malformed candidate"))],
+                vec![
+                    ("path", s(path)),
+                    ("error", string("malformed candidate", error_span)),
+                ],
             );
             let errors = fails(resources, "malformed candidate");
             assert_eq!(
                 errors[0].location.as_ref().unwrap().path.to_str(),
                 Some("object.rs")
             );
-            assert_eq!(errors[0].location.as_ref().unwrap().span, Some(1..8));
+            assert_eq!(
+                errors[0].location.as_ref().unwrap().span,
+                Some(expected_span)
+            );
         }
     }
 
@@ -4035,7 +4136,7 @@ mod tests {
             ],
         ));
         let errors = fails(resources, "must name a declared SpecObject");
-        assert_eq!(errors[0].location.as_ref().unwrap().span, Some(1..8));
+        assert_eq!(errors[0].location.as_ref().unwrap().span, Some(2..4));
     }
 
     #[test]

@@ -33,9 +33,15 @@ mappings. The fields, ownership rules, profiles, native value families, and
 deterministic defaults are otherwise the compact rules described in
 [Compact TOML](compact-toml.md).
 
-The accepted YAML subset is intentionally strict and lossless. Null values,
-anchors, aliases, tags, directives, multiple documents, duplicate mapping keys,
-non-string mapping keys, and custom numeric forms are rejected. Use canonical
-decimal integers and finite decimal or exponent real numbers; quote values that
-should remain strings. YAML input does not support the verbose structural TOML
-representation.
+The YAML subset rejects null values, anchors, aliases, tags, directives,
+multiple documents, duplicate mapping keys, non-string mapping keys, and
+unsupported numeric forms. Use lowercase `true` and `false`, decimal
+integers without a leading `+` or redundant zeroes, and decimal or exponent
+real numbers. Integers must fit in `i64`; reals are converted to finite `f64`
+values and may round. Quote text that resembles a number, including a date
+without a time, to avoid the numeric-form checks.
+
+A standalone YAML file may begin with one UTF-8 byte order mark (BOM).
+Diagnostics use the original file offsets. Raw control characters forbidden
+by YAML are rejected. YAML input does not support the verbose structural
+TOML representation.
