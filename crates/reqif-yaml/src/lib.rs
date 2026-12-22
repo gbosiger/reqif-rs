@@ -13,6 +13,8 @@ use reqif_core::{
 };
 use saphyr_parser::{Event, Parser, ScalarStyle, Span};
 
+const UTF8_BOM: char = '\u{feff}';
+
 /// Loads compact YAML fragments without resolving cross-resource references.
 pub struct YamlLoader;
 
@@ -24,7 +26,9 @@ impl ResourceLoader for YamlLoader {
 
 /// Builds an unjoined resource from one compact YAML source.
 pub fn load(source: LoadedSource) -> Result<ResourceStore, Vec<Diagnostic>> {
-    let authoring = parse_authoring_at(&source, source.buffer(), 0)?;
+    let buffer = source.buffer();
+    let input = buffer.strip_prefix(UTF8_BOM).unwrap_or(buffer);
+    let authoring = parse_authoring_at(&source, input, buffer.len() - input.len())?;
     let mut resource = ResourceStore::new(source);
     resource.append_authoring(authoring);
     Ok(resource)
@@ -66,22 +70,24 @@ pub fn parse_authoring_at(
             }
             vec![value.clone()]
         } else {
-            match &value.kind {
-                AuthoringValueKind::Array(values)
-                    if values
-                        .iter()
-                        .all(|value| matches!(value.kind, AuthoringValueKind::Table(_))) =>
-                {
-                    values.clone()
-                }
-                _ => {
-                    return Err(vec![diagnostic(
-                        source,
-                        value.span.clone(),
-                        "expected a YAML sequence of mappings",
-                    )]);
-                }
+            let AuthoringValueKind::Array(values) = &value.kind else {
+                return Err(vec![diagnostic(
+                    source,
+                    value.span.clone(),
+                    "expected a YAML sequence of mappings",
+                )]);
+            };
+            if let Some(invalid) = values
+                .iter()
+                .find(|value| !matches!(value.kind, AuthoringValueKind::Table(_)))
+            {
+                return Err(vec![diagnostic(
+                    source,
+                    invalid.span.clone(),
+                    "expected a YAML sequence of mappings",
+                )]);
             }
+            values.clone()
         };
         for value in values {
             let mut declaration = Declaration {
@@ -110,6 +116,13 @@ pub fn parse_value_at(
             "YAML fragment does not match the original source range",
         )]);
     }
+    if input.starts_with(UTF8_BOM) {
+        return Err(vec![diagnostic(
+            source,
+            offset..offset + UTF8_BOM.len_utf8(),
+            "a UTF-8 BOM is only allowed once at the start of a standalone YAML file",
+        )]);
+    }
     if let Some(position) = directive(input) {
         return Err(vec![diagnostic(
             source,
@@ -117,12 +130,25 @@ pub fn parse_value_at(
             "YAML directives are not supported",
         )]);
     }
-    // Parser markers count decoded characters; core spans index original UTF-8 bytes.
-    let byte_indices: Vec<_> = input
-        .char_indices()
-        .map(|(index, _)| index)
-        .chain(std::iter::once(input.len()))
-        .collect();
+    let mut byte_indices = Vec::new();
+    for (index, character) in input.char_indices() {
+        // Check the raw printable set before Saphyr can mistake a NUL for EOF.
+        if !matches!(
+            character,
+            '\t' | '\n' | '\r' | '\u{20}'..='\u{7e}' | '\u{85}'
+                | '\u{a0}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}'
+        ) {
+            let start = offset + index;
+            return Err(vec![diagnostic(
+                source,
+                start..start + character.len_utf8(),
+                format!("invalid raw YAML character U+{:04X}", u32::from(character)),
+            )]);
+        }
+        // Parser markers count decoded characters; core spans index original UTF-8 bytes.
+        byte_indices.push(index);
+    }
+    byte_indices.push(input.len());
     let mut events = Vec::new();
     for event in Parser::new_from_str(input) {
         match event {
@@ -235,6 +261,11 @@ impl Cursor<'_, '_> {
         match event {
             Event::Scalar(value, style, anchor, tag) => {
                 self.properties(*anchor, tag.is_some(), span.clone())?;
+                let span = if span.is_empty() {
+                    self.empty_block_header(*style, span.start).unwrap_or(span)
+                } else {
+                    span
+                };
                 let kind = scalar(value, *style)
                     .map_err(|message| vec![diagnostic(self.source, span.clone(), message)])?;
                 Ok(AuthoringValue { kind, span })
@@ -364,6 +395,42 @@ impl Cursor<'_, '_> {
         self.offset + byte(span.start.index())..self.offset + byte(span.end.index())
     }
 
+    fn empty_block_header(&self, style: ScalarStyle, at: usize) -> Option<Range<usize>> {
+        let indicator = match style {
+            ScalarStyle::Literal => '|',
+            ScalarStyle::Folded => '>',
+            _ => return None,
+        };
+        // Saphyr reports a zero-width span after skipping the header and any blank lines
+        // and indentation. Only that whitespace separates the header line from `at`.
+        let (previous, previous_span) = self.events.get(self.index.checked_sub(2)?)?;
+        let lower_bound = if matches!(previous, Event::DocumentStart(false)) {
+            self.offset // An implicit document start reuses the first node's span.
+        } else {
+            self.span(*previous_span).end
+        };
+        let prefix = self.source.buffer().get(lower_bound..at)?;
+        let prefix = prefix.trim_end_matches([' ', '\r', '\n']);
+        // The preceding event bounds any key or value on the header line. Only YAML
+        // structural indicators and separation whitespace may precede the header here.
+        let line = prefix.rsplit(['\r', '\n']).next()?;
+        let header = line.trim_start_matches([' ', '\t', '-', '?', ':']);
+        let suffix = header.strip_prefix(indicator)?;
+        let (modifiers, trailing) = suffix.split_once([' ', '\t']).unwrap_or((suffix, ""));
+        let trailing = trailing.trim_start_matches([' ', '\t']);
+        if !matches!(
+            modifiers.as_bytes(),
+            [] | [b'+' | b'-' | b'1'..=b'9']
+                | [b'+' | b'-', b'1'..=b'9']
+                | [b'1'..=b'9', b'+' | b'-']
+        ) || !(trailing.is_empty() || trailing.starts_with('#'))
+        {
+            return None;
+        }
+        let header_start = lower_bound + (prefix.len() - header.len());
+        Some(header_start..header_start + 1 + modifiers.len())
+    }
+
     fn error(&self, span: Range<usize>, message: impl Into<String>) -> Diagnostic {
         diagnostic(self.source, span, message)
     }
@@ -482,11 +549,16 @@ fn canonical_float(value: &str) -> bool {
 
 fn directive(input: &str) -> Option<usize> {
     let mut offset = 0;
-    for raw_line in input.split_inclusive('\n') {
+    for raw_line in input.split_inclusive(['\r', '\n']) {
         if raw_line.starts_with('%') {
             return Some(offset);
         }
-        let line = raw_line.trim();
+        // Saphyr also skips leading document-end markers before looking for directives.
+        let line = raw_line
+            .strip_prefix("...")
+            .filter(|rest| rest.is_empty() || rest.starts_with([' ', '\t', '\r', '\n']))
+            .unwrap_or(raw_line)
+            .trim_matches([' ', '\t', '\r', '\n']);
         if !line.is_empty() && !line.starts_with('#') {
             break;
         }

@@ -87,7 +87,13 @@ extremes and default to accuracy 16. Numeric constraints belong on datatypes.
 The TOML adapter also accepts a verbose structural representation of ReqIF
 containment. Nested tables express ownership; sibling declaration order never does.
 Structural input requires all model-required fields, including `last_change` and
-header `creation_time`, and compact defaults do not fill omissions.
+header `creation_time`, as quoted RFC3339 strings. Compact defaults do not fill
+structural omissions. Structural attribute definitions can use typed
+`default_value` tables for supported value families; compact definitions do
+not accept `default_value`.
+
+The structural TOML walker does not supply XHTML payloads. To author XHTML
+values, use compact declarations with the XHTML datatype.
 
 The large first TOML block in `AGENTS.md` is retained as a structural-authoring
 fixture. It includes unsupported families, uses a deliberately incomplete literal

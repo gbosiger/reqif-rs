@@ -90,6 +90,71 @@ fn documentation_fences_lower_to_declarations_with_locators() {
 }
 
 #[test]
+fn multiline_inline_values_lower_equivalently_from_toml_and_rustdoc() {
+    let body = r#"id = "A"
+type = "TOOL-REQ"
+values = {
+    content = "Café \u263A", # TOML escapes still apply
+    version = 0x2a,
+}
+"#;
+    let toml = format!("[[reqif.spec-object]]\n{body}");
+    let rust = format!("#[doc = r#\"```reqif-spec\n{body}```\n\"#]\nstruct A;\n");
+    let standalone = reqif_toml::load(source("requirement.toml", &toml))
+        .expect("standalone TOML accepts multiline inline tables with trailing commas");
+    let documented = reqif_rust::load(source("requirement.rs", &rust))
+        .expect("Rustdoc accepts the same TOML values as standalone TOML");
+
+    for (resource, path, text) in [
+        (standalone, "requirement.toml", &toml),
+        (documented, "requirement.rs", &rust),
+    ] {
+        let store = Store::join(vec![
+            reqif_toml::load(source("types.toml", TYPES)).unwrap(),
+            resource,
+        ])
+        .unwrap();
+        let object = store.node(store.find("A").unwrap()).unwrap();
+        assert_eq!(object.reference(R::Type), store.find("TOOL-REQ"), "{path}");
+        for (kind, definition, expected, token) in [
+            (
+                K::AttributeValueString,
+                "CONTENT",
+                Value::String("Café ☺".into()),
+                r#""Café \u263A""#,
+            ),
+            (
+                K::AttributeValueInteger,
+                "VERSION",
+                Value::Integer(42),
+                "0x2a",
+            ),
+        ] {
+            let (id, value) = store.of_kind(kind).next().unwrap();
+            assert_eq!(value.parent(), store.find("A"), "{path}");
+            assert!(object.children().iter().any(|child| child.node == id));
+            assert_eq!(
+                value.reference(R::Definition),
+                store.find(definition),
+                "{path}"
+            );
+            let attribute = value
+                .attributes()
+                .iter()
+                .find(|a| a.kind == A::TheValue)
+                .unwrap();
+            assert_eq!(attribute.value, expected, "{path}");
+            assert_eq!(attribute.location.path, std::path::Path::new(path));
+            assert_eq!(
+                &text[attribute.location.span.clone().unwrap()],
+                token,
+                "{path}"
+            );
+        }
+    }
+}
+
+#[test]
 fn documentation_fence_preserves_inline_backticks_and_source_spans() {
     let text = concat!(
         "/// ```reqif-spec\r\n",

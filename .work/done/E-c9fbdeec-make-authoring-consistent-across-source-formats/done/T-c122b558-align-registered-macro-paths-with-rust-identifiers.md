@@ -3,11 +3,11 @@
   "id": "T-c122b558",
   "kind": "task",
   "title": "Align registered macro paths with Rust identifiers",
-  "status": "backlog",
+  "status": "done",
   "parent": "E-c9fbdeec",
   "depends_on": [],
-  "implementer": null,
-  "reviewer": null,
+  "implementer": "agent",
+  "reviewer": "agent",
   "branch": null,
   "base_branch": null
 }
@@ -30,7 +30,24 @@ currently reaches the unconditional structural parser.
 
 ## Acceptance criteria
 
-- [ ] Raw, combining-mark, and ordinary qualified Rust identifiers can match
+- [x] Raw, combining-mark, and ordinary qualified Rust identifiers can match
   their registered profiles, with a documented spelling and leading-`::` rule.
-- [ ] Invalid, duplicate-normalized and reserved bare registrations fail with
+- [x] Invalid, duplicate-normalized and reserved bare registrations fail with
   a configuration diagnostic; unrelated qualified names remain selectable.
+
+Rust and named Markdown candidates share the same identifier validation and
+matching at join. Case and Unicode spelling remain exact; optional `r#`
+prefixes are removed when comparing segments. A Rust use may start with
+`::`, but that spelling does not select a structural built-in. Bare reserved
+names are rejected in both profile maps, including their raw spellings.
+Five focused regressions, the workspace suite, formatting, strict Clippy and
+documentation checks passed during implementation.
+
+Independent review confirmed raw and combining-mark names, exact qualified
+matching, reserved bare names and original registration spans. The rest
+of the targeted suite also passed.
+
+
+## Acceptance record
+
+2026-12-22T16:32:11+00:00 — agent: Independent review confirmed Rust and Markdown identifier rules, full paths and raw aliases, reserved names and exact registration diagnostics. All 207 focused tests and a TOML doctest passed.

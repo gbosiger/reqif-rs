@@ -9,4 +9,5 @@ authors = { workspace = true }
 [dependencies]
 roxmltree = "0.21"
 time = { version = "0.3", features = ["parsing"] }
+unicode-ident = "1"
 uuid = { version = "1", features = ["v5"] }

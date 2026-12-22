@@ -7,9 +7,10 @@ locator:
 reqif-source:<percent-encoded-path>#L<line>:C<column>
 ```
 
-Lines and Unicode-character columns are one-based. Only URI-unreserved path bytes
-and `/` remain literal. Rustdoc declarations and records generated from Rust
-attributes instead receive a stable lexical item locator:
+Lines and Unicode-character columns are one-based. LF, CRLF and bare CR
+each count as one line break. Only URI-unreserved path bytes and `/` remain
+literal. Rustdoc declarations and records generated from Rust attributes
+instead receive a stable lexical item locator:
 
 ```text
 reqif-rust:module::Type::item

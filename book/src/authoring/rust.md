@@ -49,8 +49,10 @@ the same method name. An unnamed item uses its enclosing context, which may be
 empty. Navigation hints may therefore coincide; generated identifiers still
 have to be unique.
 
-Fence values use TOML syntax. Model validation still occurs only after all shared
-TOML, YAML, Markdown, and Rust resources are joined.
+Fence values use the same TOML syntax as standalone files, including multiline
+inline tables with trailing commas. Write fields directly in the fence body;
+table headers and arrays of tables are not allowed. Model validation still
+occurs only after all shared TOML, YAML, Markdown, and Rust resources are joined.
 
 Low-level `reqif-specification` and `reqif-hierarchy` fences declare document
 structure. A hierarchy declaration uses `parent` to name a compact specification
@@ -67,5 +69,8 @@ fn hierarchy() {}
 
 Projects may provide pass-through `#[reqif_specification(...)]` and
 `#[reqif_hierarchy(...)]` procedural attributes with the same fields. Unlike
-configured declaration and annotation attributes, these two exact bare names are
-always interpreted as low-level ReqIF declarations.
+configured declaration and annotation attributes, these bare names are always
+interpreted as low-level ReqIF declarations. Bare raw spellings such as
+`#[r#reqif_hierarchy(...)]` have the same meaning, as does `#[r#doc = "..."]`
+for `#[doc = "..."]`. A leading `::` or a path qualifier prevents this
+unconditional interpretation; see the [project path rules](annotations.md).

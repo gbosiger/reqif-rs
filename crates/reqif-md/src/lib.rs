@@ -1,18 +1,20 @@
 //! Markdown extraction for YAML-backed ReqIF declaration fences.
 
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use reqif_core::{
     authoring::{
         AuthoringResource, AuthoringValue, AuthoringValueKind, Declaration, add_source_locator,
-        source_locator,
+        is_rust_macro_path, source_locator,
     },
     events::Value,
     loader::ResourceLoader,
     source::LoadedSource,
     store::{Diagnostic, ResourceStore},
 };
+
+const UTF8_BOM: char = '\u{feff}';
 
 /// Loads declarations from recognized Markdown fences.
 pub struct MarkdownLoader;
@@ -32,16 +34,28 @@ pub fn load(source: LoadedSource) -> Result<ResourceStore, Vec<Diagnostic>> {
 }
 
 fn extract(source: &LoadedSource) -> Result<AuthoringResource, Vec<Diagnostic>> {
+    let buffer = source.buffer();
+    let input = buffer.strip_prefix(UTF8_BOM).unwrap_or(buffer);
+    let offset = buffer.len() - input.len();
+    if input.starts_with(UTF8_BOM) {
+        return Err(vec![error(
+            source,
+            offset..offset + UTF8_BOM.len_utf8(),
+            "a UTF-8 BOM is only allowed once at the start of a Markdown file",
+        )]);
+    }
+
+    let markdown = normalize_bare_cr(input);
     let mut authoring = AuthoringResource::default();
     let mut errors = Vec::new();
-    for (event, range) in Parser::new_ext(source.buffer(), Options::empty()).into_offset_iter() {
+    for (event, range) in Parser::new_ext(&markdown, Options::empty()).into_offset_iter() {
         let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) = event else {
             continue;
         };
         let Some(kind) = fence_kind(info.as_ref()) else {
             continue;
         };
-        match fence_body(source, range) {
+        match fence_body(source, &markdown, range, offset) {
             Ok((body, offset)) => match declarations(source, kind, body, offset) {
                 Ok(mut declarations) => authoring.declarations.append(&mut declarations),
                 Err(mut diagnostics) => errors.append(&mut diagnostics),
@@ -54,6 +68,27 @@ fn extract(source: &LoadedSource) -> Result<AuthoringResource, Vec<Diagnostic>> 
     } else {
         Err(errors)
     }
+}
+
+fn normalize_bare_cr(input: &str) -> Cow<'_, str> {
+    // pulldown-cmark does not reliably split on bare CR. Replace it one byte at
+    // a time so ranges still index the original source used for parsing YAML.
+    let mut bare_crs = input.match_indices('\r').filter_map(|(index, _)| {
+        (input.as_bytes().get(index + 1) != Some(&b'\n')).then_some(index)
+    });
+    let Some(first) = bare_crs.next() else {
+        return Cow::Borrowed(input);
+    };
+
+    let mut markdown = String::with_capacity(input.len());
+    let mut start = 0;
+    for end in std::iter::once(first).chain(bare_crs) {
+        markdown.push_str(&input[start..end]);
+        markdown.push('\n');
+        start = end + 1;
+    }
+    markdown.push_str(&input[start..]);
+    Cow::Owned(markdown)
 }
 
 enum FenceKind<'a> {
@@ -73,81 +108,57 @@ fn fence_kind(info: &str) -> Option<FenceKind<'_>> {
         "reqif-hierarchy" => Some(FenceKind::Direct("spec-hierarchy")),
         _ => info
             .strip_prefix("reqif-declaration:")
-            .filter(|name| valid_name(name))
+            .filter(|name| is_rust_macro_path(name))
             .map(FenceKind::Declaration)
             .or_else(|| {
                 info.strip_prefix("reqif-annotation:")
-                    .filter(|name| valid_name(name))
+                    .filter(|name| is_rust_macro_path(name))
                     .map(FenceKind::Annotation)
             }),
     }
 }
 
-fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.split("::").all(|part| {
-            let mut characters = part.chars();
-            characters
-                .next()
-                .is_some_and(|character| character == '_' || character.is_alphabetic())
-                && characters.all(|character| character == '_' || character.is_alphanumeric())
-        })
-}
-
-fn fence_body(source: &LoadedSource, range: Range<usize>) -> Result<(&str, usize), Diagnostic> {
-    let input = source.buffer();
-    if range.start > 0 && input.as_bytes()[range.start - 1] != b'\n' {
-        return Err(Diagnostic::at(
-            source.path(),
-            Some(range),
+fn fence_body<'a>(
+    source: &'a LoadedSource,
+    markdown: &str,
+    range: Range<usize>,
+    offset: usize,
+) -> Result<(&'a str, usize), Diagnostic> {
+    let span = offset + range.start..offset + range.end;
+    if range.start > 0 && markdown.as_bytes()[range.start - 1] != b'\n' {
+        return Err(error(
+            source,
+            span,
             "ReqIF Markdown fences must start at the beginning of a line",
         ));
     }
-    let block = &input[range.clone()];
-    let Some(open_end_relative) = block.find('\n') else {
-        return Err(Diagnostic::at(
-            source.path(),
-            Some(range),
-            "unterminated ReqIF Markdown fence",
-        ));
+    let Some((opening, body)) = markdown[range].split_once('\n') else {
+        return Err(error(source, span, "unterminated ReqIF Markdown fence"));
     };
-    let opening = block[..open_end_relative].trim_end_matches('\r');
     let Some(marker) = opening.as_bytes().first().copied() else {
         unreachable!("pulldown-cmark returned an empty fenced block");
     };
     if !matches!(marker, b'`' | b'~') {
-        return Err(Diagnostic::at(
-            source.path(),
-            Some(range),
+        return Err(error(
+            source,
+            span,
             "ReqIF Markdown fences must not be nested in Markdown containers",
         ));
     }
     let marker_len = opening.bytes().take_while(|byte| *byte == marker).count();
-    let body_start = range.start + open_end_relative + 1;
+    let body_start = span.start + opening.len() + 1;
     let mut cursor = body_start;
-    while cursor < range.end {
-        let line_end = input[cursor..range.end]
-            .find('\n')
-            .map_or(range.end, |relative| cursor + relative);
-        let line = &input[cursor..line_end];
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        let fence = line.trim_start_matches(' ');
-        let indent = line.len() - fence.len();
+    for line in body.split_inclusive('\n') {
+        let contents = line.trim_end_matches(['\r', '\n']);
+        let fence = contents.trim_start_matches(' ');
+        let indent = contents.len() - fence.len();
         let count = fence.bytes().take_while(|byte| *byte == marker).count();
         if indent <= 3 && count >= marker_len && fence[count..].bytes().all(|byte| byte == b' ') {
-            return Ok((&input[body_start..cursor], body_start));
+            return Ok((&source.buffer()[body_start..cursor], body_start));
         }
-        cursor = if line_end < range.end {
-            line_end + 1
-        } else {
-            line_end
-        };
+        cursor += line.len();
     }
-    Err(Diagnostic::at(
-        source.path(),
-        Some(range),
-        "unterminated ReqIF Markdown fence",
-    ))
+    Err(error(source, span, "unterminated ReqIF Markdown fence"))
 }
 
 fn declarations(

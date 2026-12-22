@@ -8,7 +8,7 @@ authors = { workspace = true }
 
 [dependencies]
 reqif-core = { path = "../reqif-core" }
-toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
+toml_edit.workspace = true
 
 [dev-dependencies]
 toml = { version = "1", default-features = false, features = ["parse", "std", "serde"] }

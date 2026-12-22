@@ -571,6 +571,47 @@ fn semantic_errors_are_deferred_with_original_spans() {
 }
 
 #[test]
+fn unknown_alternative_id_fields_highlight_their_values() {
+    for (path, text) in [
+        (
+            "datatype.toml",
+            r#"[[reqif.datatype]]
+id = 'DT'
+kind = 'string'
+alternative_id.typo = 'défaut'
+"#,
+        ),
+        (
+            "enumeration.toml",
+            r#"[[reqif.datatype]]
+id = 'DT'
+kind = 'enumeration'
+specified_values = [
+    {id = 'LIT', key = 1, other_content = '', alternative_id = {identifier = 'manual', typo = 'défaut'}},
+]
+"#,
+        ),
+        (
+            "hierarchy.toml",
+            r#"[reqif]
+spec-object-type = [{id = 'TYPE'}]
+spec-object = [{id = 'REQ', type = 'TYPE'}]
+specification = [{id = 'SPEC', children = [{object = 'REQ', alternative_id = {typo = 'défaut'}}]}]
+"#,
+        ),
+    ] {
+        let resource = load(source(path, text)).unwrap();
+        let Err(errors) = Store::join(vec![resource]) else {
+            panic!("expected an unknown alternative_id field error in {path}");
+        };
+        assert!(errors[0].message.contains("unknown alternative_id field"));
+        let location = errors[0].location.as_ref().unwrap();
+        assert_eq!(location.path.as_path(), std::path::Path::new(path));
+        assert_eq!(&text[location.span.clone().unwrap()], "'défaut'", "{path}");
+    }
+}
+
+#[test]
 fn compact_emit_is_explicitly_unresolved_and_offsets_errors_once() {
     let input = source("embedded.rs", TYPES);
     let mut sink = ResourceBuilder::new(input.clone());
@@ -597,6 +638,17 @@ fn family_shapes_and_non_root_keys_are_not_silently_ignored() {
     ] {
         assert!(load(source("shape.toml", text)).is_err(), "{text}");
     }
+}
+
+#[test]
+fn invalid_compact_declaration_array_member_highlights_its_value() {
+    let text = "# é\n[reqif]\ndatatype = [{kind = 'string', id = 'DT'}, 9]\n";
+    let Err(errors) = load(source("shape.toml", text)) else {
+        panic!("expected a non-table compact declaration error");
+    };
+    let location = errors[0].location.as_ref().unwrap();
+    assert_eq!(location.path.as_path(), std::path::Path::new("shape.toml"));
+    assert_eq!(&text[location.span.clone().unwrap()], "9");
 }
 
 #[test]

@@ -154,44 +154,75 @@ fn compact_formats_share_model_types_values_and_diagnostics() {
 datatype = [{id = "DT", kind = "string"}]
 attribute-definition = [{id = "AD", key = "text", datatype = "DT"}]
 spec-object-type = [{id = "TYPE", attributes = ["AD"]}]
+spec-relation-type = [{id = "TRACE"}]
 "#;
     fs::write(dir.path().join("types.toml"), schema).unwrap();
+    fs::write(
+        dir.path().join("trace.rs"),
+        "/// ```reqif-relation\n/// id = 'TRACE-1'\n/// type = 'TRACE'\n/// source = 'YAML-REQ'\n/// target = 'MD-REQ'\n/// ```\nfn trace() {}\n",
+    )
+    .unwrap();
     let fixtures = [
         (
             "object.toml",
             "TOML-REQ",
             "[reqif]\nspec-object = [{id = 'TOML-REQ', type = 'TYPE', values = {text = 'Café'}}]\n",
+            "reqif-source:object.toml#L2:C16",
         ),
         (
             "object.yaml",
             "YAML-REQ",
             "reqif:\n  spec-object:\n    - id: YAML-REQ\n      type: TYPE\n      values: {text: 'Café'}\n",
+            "reqif-source:object.yaml#L3:C7",
         ),
         (
             "object.md",
             "MD-REQ",
             "# Café\n\n```{reqif-spec}\nid: MD-REQ\ntype: TYPE\nvalues: {text: 'Café'}\n```\n",
+            "reqif-source:object.md#L4:C1",
         ),
         (
             "object.rs",
             "RUST-REQ",
             "/// ```reqif-spec\n/// id = 'RUST-REQ'\n/// type = 'TYPE'\n/// values = {text = 'Café'}\n/// ```\nfn requirement() {}\n",
+            "reqif-rust:requirement",
         ),
     ];
-    let mut args = vec!["export", "--input", "types.toml"];
-    for (name, _, source) in fixtures {
+    let mut args = vec!["export", "--input", "types.toml", "--input", "trace.rs"];
+    for (name, _, source, _) in fixtures {
         fs::write(dir.path().join(name), source).unwrap();
         args.extend(["--input", name]);
     }
+    args.extend(["--jobs", "1"]);
     let xml = success(&cli(dir.path(), &args));
+    *args.last_mut().unwrap() = "4";
+    assert_eq!(xml, success(&cli(dir.path(), &args)));
     let store = Store::join(vec![
         reqif_xml::load(LoadedSource::new("mixed.reqif".into(), xml)).unwrap(),
     ])
     .unwrap();
     assert_eq!(store.of_kind(K::SpecObject).count(), fixtures.len());
-    for (name, id, source) in fixtures {
+    assert_eq!(store.of_kind(K::SpecRelation).count(), 1);
+    let relation = store.node(store.find("TRACE-1").unwrap()).unwrap();
+    assert_eq!(relation.reference(R::Type), store.find("TRACE"));
+    assert_eq!(relation.reference(R::Source), store.find("YAML-REQ"));
+    assert_eq!(relation.reference(R::Target), store.find("MD-REQ"));
+    for (name, id, source, locator) in fixtures {
         let object = store.node(store.find(id).unwrap()).unwrap();
         assert_eq!(object.reference(R::Type), store.find("TYPE"));
+        let alternative_id = object
+            .children()
+            .iter()
+            .find(|child| child.role == R::AlternativeId)
+            .unwrap();
+        assert_eq!(
+            store
+                .node(alternative_id.node)
+                .unwrap()
+                .string(A::Identifier),
+            Some(locator),
+            "{name}"
+        );
         let child = object
             .children()
             .iter()

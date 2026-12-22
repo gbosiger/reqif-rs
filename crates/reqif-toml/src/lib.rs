@@ -199,16 +199,18 @@ fn emit_inner(
                 }
                 vec![value]
             } else {
-                match value.kind {
-                    AuthoringValueKind::Array(values)
-                        if values
-                            .iter()
-                            .all(|v| matches!(v.kind, AuthoringValueKind::Table(_))) =>
-                    {
-                        values
-                    }
-                    _ => return Err(frontend.error(field_span, "expected an array of TOML tables")),
+                let AuthoringValueKind::Array(values) = value.kind else {
+                    return Err(frontend.error(field_span, "expected an array of TOML tables"));
+                };
+                if let Some(invalid) = values
+                    .iter()
+                    .find(|value| !matches!(value.kind, AuthoringValueKind::Table(_)))
+                {
+                    return Err(
+                        frontend.error(invalid.span.clone(), "expected a TOML table in array")
+                    );
                 }
+                values
             };
             for value in values {
                 let mut declaration = Declaration {

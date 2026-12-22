@@ -3,7 +3,8 @@ use std::ops::Range;
 use quote::ToTokens;
 use reqif_core::{
     authoring::{
-        AuthoringResource, AuthoringValue, AuthoringValueKind, Declaration, rust_item_locator,
+        AuthoringResource, AuthoringValue, AuthoringValueKind, Declaration, ReservedRustAttribute,
+        rust_item_locator,
     },
     events::Value,
     source::LoadedSource,
@@ -13,7 +14,7 @@ use syn::{
     Expr, ExprLit, Lit, Meta, Token, parse::Parse, parse::ParseStream, punctuated::Punctuated,
     spanned::Spanned, visit::Visit,
 };
-use toml_edit::{ImDocument, Item};
+use toml_edit::{Document, Item};
 
 use crate::doc_source::DocSource;
 
@@ -177,13 +178,21 @@ fn toml_value(value: &toml_edit::Value, fence: &DocFence) -> AuthoringValue {
     AuthoringValue { kind, span }
 }
 
+fn reserved_attribute(attribute: &syn::Attribute) -> Option<ReservedRustAttribute> {
+    let ident = attribute.path().get_ident()?;
+    ReservedRustAttribute::from_path(&ident.to_string())
+}
+
 fn doc_fence(
     attrs: &[syn::Attribute],
     source: &LoadedSource,
 ) -> Result<Option<DocFence>, Diagnostic> {
     let mut text = String::new();
     let mut source_map = DocSource::default();
-    for attr in attrs.iter().filter(|attr| attr.path().is_ident("doc")) {
+    for attr in attrs
+        .iter()
+        .filter(|attr| reserved_attribute(attr) == Some(ReservedRustAttribute::Doc))
+    {
         let syn::Meta::NameValue(meta) = &attr.meta else {
             continue;
         };
@@ -284,7 +293,7 @@ impl<'a> Collector<'a> {
                 .unwrap_or_else(|| fence.opener.clone());
             Diagnostic::at(self.source.path(), Some(span), message)
         };
-        let document = ImDocument::parse(fence.body.as_str()).map_err(|error| {
+        let document = Document::parse(fence.body.as_str()).map_err(|error| {
             diagnostic(
                 error.span(),
                 &format!("invalid ReqIF documentation TOML: {}", error.message()),
@@ -345,22 +354,22 @@ impl<'a> Collector<'a> {
         }
 
         for attr in attributes {
-            if attr.path().is_ident("doc") {
-                continue;
-            }
+            let structural_family = match reserved_attribute(attr) {
+                Some(ReservedRustAttribute::Doc) => continue,
+                Some(ReservedRustAttribute::Specification) => Some("specification"),
+                Some(ReservedRustAttribute::Hierarchy) => Some("spec-hierarchy"),
+                _ => None,
+            };
             let span = attr.span().byte_range();
             let scalar = |value| AuthoringValue {
                 kind: AuthoringValueKind::Scalar(value),
                 span: span.clone(),
             };
-            let path = attr
-                .path()
-                .segments
-                .iter()
-                .map(|segment| segment.ident.to_string())
-                .collect::<Vec<_>>()
-                .join("::");
-            if matches!(path.as_str(), "reqif_hierarchy" | "reqif_specification") {
+            let deferred_error = |error: syn::Error| AuthoringValue {
+                kind: AuthoringValueKind::Scalar(Value::String(error.to_string().into())),
+                span: error.span().byte_range(),
+            };
+            if let Some(family) = structural_family {
                 match attr.parse_args::<NamedFields>() {
                     Ok(NamedFields(mut fields)) => {
                         if !fields.iter().any(|(key, _)| key == "alternative_id") {
@@ -372,12 +381,7 @@ impl<'a> Collector<'a> {
                             ));
                         }
                         self.authoring.declarations.push(Declaration {
-                            family: if path == "reqif_hierarchy" {
-                                "spec-hierarchy"
-                            } else {
-                                "specification"
-                            }
-                            .into(),
+                            family: family.into(),
                             value: AuthoringValue {
                                 kind: AuthoringValueKind::Table(fields),
                                 span,
@@ -392,6 +396,16 @@ impl<'a> Collector<'a> {
                     )),
                 }
                 continue;
+            }
+            let attribute_path = attr.path();
+            let mut path = attribute_path
+                .segments
+                .iter()
+                .map(|segment| segment.ident.to_string())
+                .collect::<Vec<_>>()
+                .join("::");
+            if attribute_path.leading_colon.is_some() {
+                path.insert_str(0, "::");
             }
             let mut entries = vec![
                 ("path".into(), scalar(Value::String(path.clone().into()))),
@@ -421,10 +435,7 @@ impl<'a> Collector<'a> {
                         },
                     ));
                 }
-                Err(error) => entries.push((
-                    "error".into(),
-                    scalar(Value::String(error.to_string().into())),
-                )),
+                Err(error) => entries.push(("error".into(), deferred_error(error))),
             }
             self.authoring.declarations.push(Declaration {
                 family: "annotation-use".into(),
@@ -450,10 +461,7 @@ impl<'a> Collector<'a> {
                         span: span.clone(),
                     },
                 )),
-                Err(error) => entries.push((
-                    "error".into(),
-                    scalar(Value::String(error.to_string().into())),
-                )),
+                Err(error) => entries.push(("error".into(), deferred_error(error))),
             }
             self.authoring.declarations.push(Declaration {
                 family: "declaration-use".into(),

@@ -74,15 +74,20 @@ impl LoadedSource {
     }
 
     /// Returns one-based line and character column for a validated byte offset.
+    /// LF, CRLF, and bare CR each end a line.
     pub(crate) fn line_column(&self, offset: usize) -> (usize, usize) {
         let starts = self.line_starts.get_or_init(|| {
+            let bytes = self.buffer.as_bytes();
+            let line_starts = bytes
+                .iter()
+                .enumerate()
+                .filter_map(|(index, byte)| match byte {
+                    b'\n' => Some(index + 1),
+                    b'\r' if bytes.get(index + 1) != Some(&b'\n') => Some(index + 1),
+                    _ => None,
+                });
             std::iter::once(0)
-                .chain(
-                    self.buffer
-                        .bytes()
-                        .enumerate()
-                        .filter_map(|(index, byte)| (byte == b'\n').then_some(index + 1)),
-                )
+                .chain(line_starts)
                 .collect::<Vec<_>>()
                 .into()
         });
@@ -128,5 +133,17 @@ mod tests {
 
         assert_eq!(source.path(), Path::new("/tmp/project/input.toml"));
         assert_eq!(source.locator_path(), Path::new("input.toml"));
+    }
+
+    #[test]
+    fn line_column_counts_cr_lf_and_crlf_with_unicode_columns() {
+        let source = LoadedSource::new("design.md".into(), "é\r🧪x\r\nβ\n\r".into());
+
+        assert_eq!(source.line_column(3), (2, 1));
+        assert_eq!(source.line_column(7), (2, 2));
+        assert_eq!(source.line_column(9), (2, 4));
+        assert_eq!(source.line_column(10), (3, 1));
+        assert_eq!(source.line_column(13), (4, 1));
+        assert_eq!(source.line_column(14), (5, 1));
     }
 }
