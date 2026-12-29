@@ -24,10 +24,10 @@ cargo req --package reqif-coverage-demo check
 
 The installed binary can also be invoked directly as `cargo-req`.
 
-To install version 0.1.2 from the Git tag instead of a checkout:
+To install version 0.1.3 from the Git tag instead of a checkout:
 
 ```sh
-cargo install --locked --git https://github.com/gbosiger/reqif-rs.git --tag v0.1.2 cargo-req
+cargo install --locked --git https://github.com/gbosiger/reqif-rs.git --tag v0.1.3 cargo-req
 ```
 
 If the repository requires authentication, configure Git credentials first.
