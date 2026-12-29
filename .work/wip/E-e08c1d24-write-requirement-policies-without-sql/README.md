@@ -3,13 +3,13 @@
   "id": "E-e08c1d24",
   "kind": "epic",
   "title": "Write requirement policies without SQL",
-  "status": "backlog",
+  "status": "wip",
   "parent": null,
   "depends_on": [],
-  "implementer": null,
-  "reviewer": null,
-  "branch": null,
-  "base_branch": null
+  "implementer": "agent",
+  "reviewer": "agent",
+  "branch": "feature/E-e08c1d24-write-requirement-policies-without-sql",
+  "base_branch": "master"
 }
 ---
 # Write requirement policies without SQL
@@ -39,6 +39,8 @@ same policy apply to equivalent links from Rust, TOML, Markdown or XML.
 Keep the first version to a few named checks. Use the
 [Lua policy demo](../../../book/src/examples/lua-policy-demo.md) as a migration
 example and keep existing Lua policies and reports working during the trial.
+Use the [pinned S-Core policies](../../../book/src/examples/s-core-demo.md) as
+a real-world check of what the first rules can express (T-4363953e).
 Decide whether Lua can be deprecated only after identifying what declarative
 rules cover and what still needs scripting.
 

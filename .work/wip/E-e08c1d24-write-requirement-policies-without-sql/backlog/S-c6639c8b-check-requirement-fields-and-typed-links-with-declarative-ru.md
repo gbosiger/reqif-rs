@@ -6,7 +6,8 @@
   "status": "backlog",
   "parent": "E-e08c1d24",
   "depends_on": [
-    "T-d8a98ff5"
+    "T-d8a98ff5",
+    "T-4363953e"
   ],
   "implementer": null,
   "reviewer": null,
@@ -35,6 +36,10 @@ allowed related object types, then count distinct related objects against
 the configured minimum and maximum. A type list is counted together; use
 separate rules to require one object of each type. Parallel links to the same
 object count once. Links to other types do not satisfy the count.
+
+Use the first-slice decision in T-4363953e. Presence tests whether an explicit
+value exists, so `false` and `0` are present. A count of eligible endpoints does
+not prohibit a different endpoint from also being linked.
 
 ## Acceptance criteria
 
