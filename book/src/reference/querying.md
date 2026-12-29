@@ -17,6 +17,7 @@ reqif-toml = { git = "https://github.com/gbosiger/reqif-rs.git", tag = "v0.1.2" 
 
 For a local checkout that contains the tag, replace the `git` URL in **both**
 entries with `file:///absolute/path/to/reqif-rs` and keep the same `tag`.
+For private remote access, use the [Git authentication setup](../getting-started.md).
 Copy the example into `src/main.rs` and run `cargo run`. From the ReqIF workspace,
 `cargo test -p reqif-toml --doc --locked` runs the example as a doctest.
 To read it locally, run `cargo doc -p reqif-toml --no-deps --locked` and open

@@ -27,6 +27,10 @@ of complete ReqIF or XSD conformance.
 - [Loading and parser architecture](book/src/internals/README.md)
 - [Examples](book/src/examples/README.md)
 
+Versioned releases are distributed as Git tags. Use the same tag for the
+CLI and library crates. If the repository requires authentication, configure
+Git access before running the tagged Cargo commands.
+
 Build the complete book with [mdBook](https://rust-lang.github.io/mdBook/):
 
 ```sh

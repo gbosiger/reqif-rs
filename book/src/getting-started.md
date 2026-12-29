@@ -30,6 +30,9 @@ To install version 0.1.2 from the Git tag instead of a checkout:
 cargo install --locked --git https://github.com/gbosiger/reqif-rs.git --tag v0.1.2 cargo-req
 ```
 
+If the repository requires authentication, configure Git credentials first.
+Set `CARGO_NET_GIT_FETCH_WITH_CLI=true` to have Cargo use your Git CLI setup.
+
 ## A Minimal Document
 
 Create `requirements.toml` in a directory of your choice. The explicit `--input`
