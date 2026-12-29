@@ -3,11 +3,11 @@
   "id": "T-d8a98ff5",
   "kind": "task",
   "title": "Build a SQLite snapshot of validated requirements",
-  "status": "backlog",
+  "status": "wip",
   "parent": "E-e76f51f2",
   "depends_on": [],
-  "implementer": null,
-  "reviewer": null,
+  "implementer": "agent",
+  "reviewer": "agent",
   "branch": null,
   "base_branch": null
 }

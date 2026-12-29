@@ -3,13 +3,13 @@
   "id": "E-e76f51f2",
   "kind": "epic",
   "title": "Query project requirements from a local index",
-  "status": "backlog",
+  "status": "wip",
   "parent": null,
   "depends_on": [],
-  "implementer": null,
-  "reviewer": null,
-  "branch": null,
-  "base_branch": null
+  "implementer": "agent",
+  "reviewer": "agent",
+  "branch": "feature/E-e76f51f2-query-project-requirements-from-a-local-index",
+  "base_branch": "master"
 }
 ---
 # Query project requirements from a local index
