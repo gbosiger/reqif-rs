@@ -1374,6 +1374,88 @@ fn index_saves_rust_declaration_and_implementation_source_positions() {
 }
 
 #[test]
+fn index_impact_chooses_shortest_paths_and_reports_only_incomplete_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("graph.toml"),
+        r#"
+[reqif]
+spec-object-type = [{id = "ITEM"}]
+spec-relation-type = [{id = "TRACE"}, {id = "OTHER"}]
+spec-object = [{id = "A", type = "ITEM"}, {id = "B", type = "ITEM"},
+               {id = "C", type = "ITEM"}, {id = "D", type = "ITEM"},
+               {id = "E", type = "ITEM"}, {id = "F", type = "ITEM"}]
+spec-relation = [
+    {id = "R02", type = "TRACE", source = "A", target = "C"},
+    {id = "R01", type = "TRACE", source = "A", target = "B"},
+    {id = "R03", type = "TRACE", source = "A", target = "B"},
+    {id = "R04", type = "TRACE", source = "B", target = "D"},
+    {id = "R05", type = "TRACE", source = "C", target = "D"},
+    {id = "R06", type = "TRACE", source = "D", target = "A"},
+    {id = "R07", type = "TRACE", source = "D", target = "E"},
+    {id = "R08", type = "OTHER", source = "B", target = "F"},
+]
+"#,
+    )
+    .unwrap();
+    success(&cli(
+        dir.path(),
+        &["index", "--input", "graph.toml", "--output", "graph.sqlite"],
+    ));
+    let trace = |direction, extra: &[&str]| {
+        let args = [
+            "query",
+            "--index",
+            "graph.sqlite",
+            "impact",
+            "A",
+            "--direction",
+            direction,
+            "--relation-type",
+            "TRACE",
+        ];
+        serde_json::from_str::<serde_json::Value>(&success(&cli(
+            dir.path(),
+            &[&args[..], extra].concat(),
+        )))
+        .unwrap()
+    };
+    let ids = |result: &serde_json::Value| {
+        result["affected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| record["object"]["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let exact = trace("outgoing", &["--max-depth", "3", "--limit", "4"]);
+    assert_eq!(ids(&exact), ["B", "C", "D", "E"]);
+    assert_eq!(exact["complete"], true);
+    assert!(exact["truncated_by"].is_null());
+    assert_eq!(
+        exact["affected"][2]["path"],
+        serde_json::json!([
+            {"id": "R01", "type_id": "TRACE", "source_id": "A", "target_id": "B"},
+            {"id": "R04", "type_id": "TRACE", "source_id": "B", "target_id": "D"},
+        ])
+    );
+    assert_eq!(trace("outgoing", &[]), exact);
+    assert_eq!(ids(&trace("incoming", &[])), ["D", "B", "C"]);
+    assert_eq!(
+        ids(&trace("outgoing", &["--relation-type", "OTHER"])),
+        ["B", "C", "D", "F", "E"]
+    );
+    let depth = trace("outgoing", &["--max-depth", "1"]);
+    assert_eq!(ids(&depth), ["B", "C"]);
+    assert_eq!(depth["complete"], false);
+    assert_eq!(depth["truncated_by"], "depth");
+    let count = trace("outgoing", &["--limit", "1"]);
+    assert_eq!(ids(&count), ["B"]);
+    assert_eq!(count["complete"], false);
+    assert_eq!(count["truncated_by"], "results");
+}
+
+#[test]
 fn multi_root_export_preserves_outputs_on_later_serialization_error() {
     let dir = multi_root_export_project();
     let second_input = dir.path().join("second/document.toml");

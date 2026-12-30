@@ -7,7 +7,7 @@ use std::{
 };
 
 use clap::{Args, Subcommand, ValueEnum};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Statement, params};
 use serde_json::{Value as Json, json};
 
 use crate::snapshot::{APPLICATION_ID, SCHEMA_VERSION};
@@ -47,6 +47,8 @@ enum QueryCommand {
         #[arg(long, value_name = "TYPE_ID")]
         object_type: Option<String>,
     },
+    /// Traverse selected relation types with a bounded breadth-first search.
+    Impact(impact::ImpactArgs),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -114,6 +116,13 @@ pub(super) fn run(args: QueryArgs, mut output: impl Write) -> Result<(), Box<dyn
                     relation_type.as_deref(),
                     object_type.as_deref(),
                 )?);
+            }
+            QueryCommand::Impact(args) => {
+                result["object"] = object(&database, document, &args.id)?;
+                let impact = impact::trace(&database, document, args)?;
+                result["affected"] = json!(impact.affected);
+                result["complete"] = json!(impact.truncated_by.is_none());
+                result["truncated_by"] = json!(impact.truncated_by);
             }
             QueryCommand::Documents => unreachable!("documents does not select a scope"),
         }
@@ -221,12 +230,24 @@ fn record(row: &Row<'_>, offset: usize) -> rusqlite::Result<Json> {
 }
 
 fn object(database: &Connection, document: &str, id: &str) -> Result<Json, Box<dyn Error>> {
+    read_object(&mut object_query(database)?, document, id)
+}
+
+fn object_query(database: &Connection) -> rusqlite::Result<Statement<'_>> {
     let sql = format!(
         "SELECT {} FROM objects o WHERE o.document = ?1 AND o.id = ?2",
         record_columns("o")
     );
-    database
-        .query_row(&sql, params![document, id], |row| record(row, 0))
+    database.prepare(&sql)
+}
+
+fn read_object(
+    statement: &mut Statement<'_>,
+    document: &str,
+    id: &str,
+) -> Result<Json, Box<dyn Error>> {
+    statement
+        .query_row(params![document, id], |row| record(row, 0))
         .optional()?
         .ok_or_else(|| format!("unknown object {id:?} in document {document:?}").into())
 }
@@ -280,3 +301,4 @@ fn neighbors(
         })?
         .collect()
 }
+mod impact;

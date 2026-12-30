@@ -121,3 +121,23 @@ and `source`. Relations also carry `source_id` and `target_id`. `source` is
 one-based; bytes are zero-based, half-open offsets into the original file.
 Optional record fields use `null`. Inspect source files to check cited evidence;
 the index records the snapshot at `built_at` and does not detect stale inputs.
+
+### Impact traversal
+
+```sh
+cargo req query --index coverage.sqlite impact SWRS-DEMO-ADD \
+  --direction incoming --relation-type TYPE-DEMO-IMPLEMENTS --max-depth 3 --limit 20
+```
+
+`impact` follows all specified relation types in the given direction. Repeat
+`--relation-type` to allow multiple types. It visits each reachable object at
+most once, excludes the starting object, and uses breadth-first order. When
+there are several shortest paths, the first discovered wins: each object's
+edges are considered in relation-ID order. Each `affected` entry has an
+`object`, its hop `depth`, and a `path` of relation IDs, type IDs, and original
+source and target IDs in traversal order.
+
+The default bounds are five hops and 100 affected objects. When a bound
+leaves new objects unvisited, `complete` is false and `truncated_by` is
+`"depth"` or `"results"`, whichever stopped traversal. If a bound is reached
+but no new objects remain, `complete` is true and `truncated_by` is `null`.
