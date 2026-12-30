@@ -3,7 +3,7 @@
   "id": "E-e08c1d24",
   "kind": "epic",
   "title": "Write requirement policies without SQL",
-  "status": "wip",
+  "status": "done",
   "parent": null,
   "depends_on": [],
   "implementer": "agent",
@@ -64,9 +64,27 @@ max = 1
 
 ## Acceptance criteria
 
-- [ ] An author can translate both checks from the Lua policy demo into a TOML
+- [x] An author can translate both checks from the Lua policy demo into a TOML
   rule file, run validation, and fix a missing verification link using the
   reported requirement and source location, without writing SQL or Lua.
-- [ ] A migration assessment records which existing Lua policies and reports
+- [x] A migration assessment records which existing Lua policies and reports
   the new rules can replace, and what must be kept or provided before any
   deprecation.
+
+## Verification
+
+The demo runs both checks through the [declarative policy format](../../../book/src/reference/policies.md)
+on the joined document. Passing and failing cases match the Lua version,
+including the original source location on failure. Failed validation blocks
+replacing a previously published index. The S-Core project independently
+opts into its full pinned policy set; its upstream parity probe matched all
+32 violations on paired fixtures. The migration assessment in T-21c03a98
+recommends keeping Lua validation and explicit reporting.
+
+Both stable and Rust 1.91 passed 273 workspace tests and doctests. Strict
+Clippy, Rustdoc and mdBook passed as well.
+
+
+## Acceptance record
+
+2026-12-30T14:04:41+00:00 — agent: The TOML conversion matches both shipped Lua validation checks; failures carry original locations and preserve old indexes. The S-Core adapter remains exact on the paired fixtures and scoped to its project. The accepted migration assessment retains Lua. Full stable/MSRV tests, Clippy, Rustdoc and mdBook passed.
