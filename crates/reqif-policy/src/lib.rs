@@ -2,6 +2,7 @@
 
 mod config;
 mod evaluate;
+mod predicate;
 mod text;
 
 use std::{error::Error, fmt};
@@ -10,6 +11,7 @@ use reqif_core::store::Location;
 
 pub use config::parse_toml;
 pub use evaluate::evaluate;
+pub use predicate::{Predicate, ValueTest};
 pub use text::{Field, TextCheck, TextCondition};
 
 /// Whether a diagnostic blocks validation or is informational.
@@ -78,6 +80,15 @@ pub enum Check {
     },
     /// Validate the text of an explicit field or the object's identifier.
     Text(TextCheck),
+    /// Require every related object to satisfy a predicate.
+    EveryRelated {
+        /// Direction relative to the selected object.
+        direction: Direction,
+        /// Exact relation type identifier.
+        relation_type: String,
+        /// Test on each endpoint of that relation type.
+        predicate: Predicate,
+    },
 }
 
 /// Selects an exact SpecObject type and applies one check.
@@ -92,6 +103,8 @@ pub struct Rule {
     pub additional_object_types: Vec<String>,
     /// The condition checked on each matching SpecObject.
     pub check: Check,
+    /// Optional predicate that selects subjects before running the check.
+    pub when: Option<Predicate>,
     /// The diagnostic severity.
     pub severity: Severity,
     /// Overrides the generated diagnostic message when supplied.
@@ -106,6 +119,7 @@ impl Rule {
             object_type: object_type.into(),
             additional_object_types: Vec::new(),
             check,
+            when: None,
             severity: Severity::Error,
             message: None,
         }

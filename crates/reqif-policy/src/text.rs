@@ -128,6 +128,18 @@ impl ResolvedField {
         }
         Ok(())
     }
+
+    pub(super) fn check_string_types(&self, store: &Store) -> Result<(), String> {
+        if let Self::Attributes(definitions) = self
+            && definitions
+                .values()
+                .filter_map(|id| store.node(*id))
+                .any(|definition| definition.kind() != Kind::AttributeDefinitionString)
+        {
+            return Err("substring predicates require string definitions".into());
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct ResolvedTextCheck {

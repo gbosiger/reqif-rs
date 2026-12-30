@@ -6,18 +6,20 @@ use reqif_core::{
         ReqIfAssociationKind as Role, ReqIfAttributeKind as Attr, ReqIfNodeKind as Kind,
         ReqIfPayloadKind as Payload,
     },
-    store::{Node, NodeId, Store, normalize_xhtml},
+    store::{Location, Node, NodeId, Store, normalize_xhtml},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
-    Check, ConfigurationError, Direction, Literal, Rule, Violation, text::ResolvedTextCheck,
+    Check, ConfigurationError, Direction, Literal, Rule, Violation, predicate::ResolvedPredicate,
+    text::ResolvedTextCheck,
 };
 
 struct Compiled<'a> {
     rule: &'a Rule,
     object_type: NodeId,
     check: ResolvedCheck,
+    when: Option<ResolvedPredicate>,
 }
 
 enum ResolvedCheck {
@@ -33,9 +35,14 @@ enum ResolvedCheck {
         max: Option<u32>,
     },
     Text(ResolvedTextCheck),
+    EveryRelated {
+        direction: Direction,
+        relation_type: NodeId,
+        predicate: ResolvedPredicate,
+    },
 }
 
-enum Expected {
+pub(super) enum Expected {
     Scalar(Value<'static>),
     Date(OffsetDateTime),
     Xhtml(String),
@@ -91,6 +98,13 @@ pub fn evaluate(store: &Store, rules: &[Rule]) -> Result<Vec<Violation>, Configu
             continue;
         };
         for &(id, object) in subjects {
+            if let Some(predicate) = &compiled.when
+                && !predicate.matches(store, object, &mut |message| {
+                    violations.push(record(compiled.rule, object, message, Vec::new()));
+                })
+            {
+                continue;
+            }
             let (default_message, related) = match &compiled.check {
                 ResolvedCheck::Attribute { definition, equals } => {
                     let value = explicit_value(store, object, *definition);
@@ -123,13 +137,16 @@ pub fn evaluate(store: &Store, rules: &[Rule]) -> Result<Vec<Violation>, Configu
                     let endpoints = links
                         .get(&(*direction, *relation_type, id))
                         .into_iter()
-                        .flatten();
-                    let matches = endpoints.filter_map(|id| store.node(*id)).filter(|object| {
-                        eligible.is_empty()
-                            || object
-                                .reference(Role::Type)
-                                .is_some_and(|kind| eligible.contains(&kind))
-                    });
+                        .flatten()
+                        .filter(|link| link.first);
+                    let matches = endpoints
+                        .filter_map(|link| store.node(link.endpoint))
+                        .filter(|object| {
+                            eligible.is_empty()
+                                || object
+                                    .reference(Role::Type)
+                                    .is_some_and(|kind| eligible.contains(&kind))
+                        });
                     let count = matches.clone().count();
                     if min.is_none_or(|min| count >= min as usize)
                         && max.is_none_or(|max| count <= max as usize)
@@ -159,6 +176,47 @@ pub fn evaluate(store: &Store, rules: &[Rule]) -> Result<Vec<Violation>, Configu
                     );
                     continue;
                 }
+                ResolvedCheck::EveryRelated {
+                    direction,
+                    relation_type,
+                    predicate,
+                } => {
+                    for link in links
+                        .get(&(*direction, *relation_type, id))
+                        .into_iter()
+                        .flatten()
+                    {
+                        let endpoint = store
+                            .node(link.endpoint)
+                            .expect("a validated link has an endpoint");
+                        if predicate.matches(store, endpoint, &mut |message| {
+                            violations.push(record(compiled.rule, endpoint, message, Vec::new()));
+                        }) {
+                            continue;
+                        }
+                        let target = endpoint
+                            .string(Attr::Identifier)
+                            .expect("an endpoint has an ID");
+                        let relation = store
+                            .node(link.relation)
+                            .and_then(|node| node.string(Attr::Identifier))
+                            .expect("a validated link has an ID");
+                        let mut message = format!(
+                            "related object {target:?} on relation {relation:?} failed its predicate"
+                        );
+                        if let Some(explanation) = &compiled.rule.message {
+                            message.push_str(": ");
+                            message.push_str(explanation);
+                        }
+                        violations.push(record(
+                            compiled.rule,
+                            object,
+                            message,
+                            vec![endpoint.location().clone()],
+                        ));
+                    }
+                    continue;
+                }
             };
             violations.push(violation(compiled.rule, object, default_message, related));
         }
@@ -170,8 +228,17 @@ fn violation(
     rule: &Rule,
     object: &Node,
     default_message: String,
-    related: Vec<reqif_core::store::Location>,
+    related: Vec<Location>,
 ) -> Violation {
+    record(
+        rule,
+        object,
+        rule.message.clone().unwrap_or(default_message),
+        related,
+    )
+}
+
+fn record(rule: &Rule, object: &Node, message: String, related: Vec<Location>) -> Violation {
     Violation {
         severity: rule.severity,
         rule: rule.id.clone(),
@@ -179,7 +246,7 @@ fn violation(
             .string(Attr::Identifier)
             .expect("a validated SpecObject has an ID")
             .to_owned(),
-        message: rule.message.clone().unwrap_or(default_message),
+        message,
         location: object.location().clone(),
         related,
     }
@@ -230,6 +297,15 @@ fn compile<'a>(
         Check::Text(check) => ResolvedCheck::Text(
             ResolvedTextCheck::compile(store, check, object_type).map_err(error)?,
         ),
+        Check::EveryRelated {
+            direction,
+            relation_type,
+            predicate,
+        } => ResolvedCheck::EveryRelated {
+            direction: *direction,
+            relation_type: resolve(relation_type, Kind::SpecRelationType)?,
+            predicate: ResolvedPredicate::compile(store, predicate).map_err(error)?,
+        },
         Check::RelatedCount {
             direction,
             relation_type,
@@ -258,20 +334,38 @@ fn compile<'a>(
             }
         }
     };
+    let when = rule
+        .when
+        .as_ref()
+        .map(|predicate| ResolvedPredicate::compile(store, predicate))
+        .transpose()
+        .map_err(error)?;
     Ok(Compiled {
         rule,
         object_type,
         check,
+        when,
     })
 }
 
 type LinkKey = (Direction, NodeId, NodeId);
 
-fn relevant_links(store: &Store, rules: &[Compiled<'_>]) -> HashMap<LinkKey, Vec<NodeId>> {
+struct Link {
+    endpoint: NodeId,
+    relation: NodeId,
+    first: bool,
+}
+
+fn relevant_links(store: &Store, rules: &[Compiled<'_>]) -> HashMap<LinkKey, Vec<Link>> {
     let types: HashSet<_> = rules
         .iter()
         .filter_map(|rule| match rule.check {
             ResolvedCheck::RelatedCount {
+                direction,
+                relation_type,
+                ..
+            }
+            | ResolvedCheck::EveryRelated {
                 direction,
                 relation_type,
                 ..
@@ -284,7 +378,7 @@ fn relevant_links(store: &Store, rules: &[Compiled<'_>]) -> HashMap<LinkKey, Vec
         return result;
     }
     let mut seen = HashSet::new();
-    for (_, relation) in store.of_kind(Kind::SpecRelation) {
+    for (id, relation) in store.of_kind(Kind::SpecRelation) {
         let relation_type = relation
             .reference(Role::Type)
             .expect("a validated relation has a type");
@@ -299,8 +393,12 @@ fn relevant_links(store: &Store, rules: &[Compiled<'_>]) -> HashMap<LinkKey, Vec
             (Direction::Outgoing, source, target),
         ] {
             let key = (direction, relation_type, subject);
-            if types.contains(&(direction, relation_type)) && seen.insert((key, endpoint)) {
-                result.entry(key).or_default().push(endpoint);
+            if types.contains(&(direction, relation_type)) {
+                result.entry(key).or_default().push(Link {
+                    endpoint,
+                    relation: id,
+                    first: seen.insert((key, endpoint)),
+                });
             }
         }
     }
@@ -321,7 +419,11 @@ pub(super) fn explicit_value<'a>(
 }
 
 impl Expected {
-    fn resolve(store: &Store, definition: &Node, literal: &Literal) -> Result<Self, String> {
+    pub(super) fn resolve(
+        store: &Store,
+        definition: &Node,
+        literal: &Literal,
+    ) -> Result<Self, String> {
         let scalar = match (definition.kind(), literal) {
             (Kind::AttributeDefinitionString, Literal::Text(text)) => {
                 Value::String(text.clone().into())
@@ -368,7 +470,7 @@ impl Expected {
         Ok(Self::Scalar(scalar))
     }
 
-    fn matches(&self, store: &Store, value: &Node) -> bool {
+    pub(super) fn matches(&self, store: &Store, value: &Node) -> bool {
         match self {
             Self::Scalar(expected) => value.attribute(Attr::TheValue) == Some(expected),
             Self::Date(expected) => {

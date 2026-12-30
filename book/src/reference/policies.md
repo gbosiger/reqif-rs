@@ -111,6 +111,35 @@ of each type. This rule does not require every endpoint to be eligible. On
 failure, available locations of counted endpoints are included as related
 evidence.
 
+## Check every related object
+
+```toml
+[[rule]]
+id = "critical.verifier-status"
+object_type = "SOT-REQUIREMENT"
+when.field = { value = { attribute = "AD-CRITICAL" }, test = { equals = true } }
+
+[rule.require.every]
+incoming = "SRT-VERIFIES"
+predicate.field = { value = { attributes = ["AD-TEST-STATUS", "AD-REVIEW-STATUS"] }, test = { equals = "valid" }, report_missing = true }
+```
+
+`when` can qualify any rule by a predicate on the subject. `require.every`
+checks each edge of the specified type and direction, using its other object
+as the predicate's subject. An invalid endpoint reports its ID, relation ID,
+and location. A mixture of valid and invalid endpoints fails. Zero links pass
+this check; use a separate count rule for required links.
+
+Value predicates use `equals`, `not_equals`, `contains` (literal substring),
+or `matches` (Rust regex). `value = "identifier"` tests the actual ID,
+including on an endpoint whose resolved type is different from what its ID
+suggests. Missing explicit values make field predicates false, including
+`not_equals`; set `report_missing = true` for a separate diagnostic.
+`all`, `any`, `not`, and `constant` compose predicates for subjects or
+endpoints. Every operand is evaluated, so a failed alternative does not hide
+a configured missing-value diagnostic. `not` negates the predicate result,
+including a false result due to an absent value.
+
 The [policy demo](../examples/lua-policy-demo.md) contains a working
 translation from Lua. Rust callers can construct `reqif_policy::Rule` values
 or use `parse_toml`, then call `evaluate(&store, &rules)`. Evaluation does not
@@ -121,8 +150,8 @@ loading and joining: the two checks took a median **15.34 ms** against the
 
 ## When to use Lua
 
-Use declarative rules for explicit values and typed link counts. Use a configured
-[Lua policy](lua.md) for checks that compare fields on different objects, require
-each endpoint to pass a condition, or attach custom evidence. Use `cargo req lua
+Use declarative rules for explicit values, typed link counts, and endpoint
+predicates. Use a configured [Lua policy](lua.md) for checks that compare fields
+on different objects or attach custom evidence. Use `cargo req lua
 SCRIPT` for ad hoc reports. The S-Core demo is a working example of a
 project-owned policy with more specialized rule forms.
