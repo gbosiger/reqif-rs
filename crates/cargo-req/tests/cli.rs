@@ -1088,6 +1088,215 @@ fn multi_root_export_project() -> TempDir {
 }
 
 #[test]
+fn index_keeps_roots_separate_and_refreshes_only_after_policies_pass() {
+    let dir = multi_root_export_project();
+    for (name, priority) in [("first", 1), ("second", 2)] {
+        fs::write(
+            dir.path().join(name).join("document.toml"),
+            format!(
+                r#"
+[reqif]
+datatype = [{{id = "PRIORITY", kind = "integer"}}]
+attribute-definition = [{{id = "AD-PRIORITY", key = "priority", datatype = "PRIORITY"}}]
+spec-object-type = [{{id = "REQ-TYPE", attributes = ["AD-PRIORITY"]}}]
+spec-relation-type = [{{id = "TRACE"}}]
+spec-object = [
+    {{id = "REQ", type = "REQ-TYPE", values = {{priority = {priority}}}}},
+    {{id = "TARGET-{name}", type = "REQ-TYPE"}},
+]
+spec-relation = [{{id = "REL", type = "TRACE", source = "REQ", target = "TARGET-{name}"}}]
+"#
+            ),
+        )
+        .unwrap();
+    }
+    let manifest = dir.path().join("second/Cargo.toml");
+    let mut metadata = fs::read_to_string(&manifest).unwrap();
+    metadata.push_str("policies = [\"policy.lua\"]\n");
+    fs::write(manifest, metadata).unwrap();
+    let policy = dir.path().join("second/policy.lua");
+    fs::write(&policy, "").unwrap();
+
+    failure(
+        &cli(dir.path(), &["index", "--workspace"]),
+        "requires --output",
+    );
+    failure(
+        &cli(
+            dir.path(),
+            &["index", "--workspace", "--output", "first/document.toml"],
+        ),
+        "aliases input",
+    );
+    failure(
+        &cli(
+            dir.path(),
+            &["index", "--workspace", "--output", "output/first.reqif"],
+        ),
+        "refusing to overwrite non-index file",
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("output/first.reqif")).unwrap(),
+        "old first"
+    );
+    let args = ["index", "--workspace", "--output", "requirements.sqlite"];
+    assert!(success(&cli(dir.path(), &args)).contains("Indexed 2 document(s)"));
+    let path = dir.path().join("requirements.sqlite");
+    let original = fs::read(&path).unwrap();
+    {
+        let db = rusqlite::Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let schema_version: i64 = db
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(schema_version, 1);
+        let (root_path, built_at): (String, String) = db
+            .query_row("SELECT root_path, built_at FROM snapshot", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(
+            Path::new(&root_path).canonicalize().unwrap(),
+            dir.path().canonicalize().unwrap()
+        );
+        assert!(built_at.ends_with('Z'), "{built_at}");
+        for (name, priority) in [("first", 1), ("second", 2)] {
+            let values: String = db
+                .query_row(
+                    "SELECT values_json FROM objects
+                     WHERE document = ?1 AND id = 'REQ' AND type_id = 'REQ-TYPE'",
+                    [name],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let values: serde_json::Value = serde_json::from_str(&values).unwrap();
+            assert_eq!(
+                values["AD-PRIORITY"],
+                serde_json::json!({"kind": "integer", "value": priority})
+            );
+            let edge: (String, String, String) = db
+                .query_row(
+                    "SELECT type_id, source_id, target_id FROM relations
+                     WHERE document = ?1 AND id = 'REL'",
+                    [name],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(
+                edge,
+                ("TRACE".into(), "REQ".into(), format!("TARGET-{name}"))
+            );
+        }
+    }
+
+    fs::write(dir.path().join("first/document.toml"), HEADER).unwrap();
+    fs::write(
+        &policy,
+        "reqif.report({severity = 'error', rule = 'test', message = 'block the index'})",
+    )
+    .unwrap();
+    failure(&cli(dir.path(), &args), "Lua policy validation failed");
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    fs::write(policy, "").unwrap();
+    success(&cli(dir.path(), &args));
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let (documents, objects, relations): (i64, i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM documents), (SELECT count(*) FROM objects),
+                    (SELECT count(*) FROM relations WHERE document = 'second')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((documents, objects, relations), (2, 2, 1));
+}
+
+#[test]
+fn index_saves_rust_declaration_and_implementation_source_positions() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coverage.sqlite");
+    let result = cli(
+        &workspace,
+        &[
+            "--package",
+            "reqif-coverage-demo",
+            "index",
+            "--output",
+            path.to_str().unwrap(),
+        ],
+    );
+    assert!(success(&result).contains("Indexed 1 document(s)"));
+
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let source_path = workspace.join("examples/coverage-demo/src/lib.rs");
+    let source = fs::read_to_string(&source_path).unwrap();
+    let declaration_id = source.find("/// id = \"SWRS-DEMO-ADD\"").unwrap();
+    let declaration = source[..declaration_id].rfind("```reqif-spec").unwrap();
+    let implementation = source.find("#[implements(\"SWRS-DEMO-ADD\")]").unwrap();
+    for (id, offset, locator) in [
+        ("SWRS-DEMO-ADD", declaration, "reqif-rust:addition::Adder"),
+        (
+            "IMPL-FN-ADD",
+            implementation,
+            "reqif-rust:addition::Adder::add",
+        ),
+    ] {
+        let (path, start, line, column, alternative_id): (String, i64, i64, i64, String) = db
+            .query_row(
+                "SELECT source_path, byte_start, source_line, source_column, alternative_id
+                 FROM objects WHERE document = 'reqif-coverage-demo' AND id = ?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        let before = &source[..offset];
+        assert_eq!(Path::new(&path), source_path, "{id}");
+        assert_eq!(usize::try_from(start).unwrap(), offset, "{id}");
+        assert_eq!(
+            usize::try_from(line).unwrap(),
+            before.bytes().filter(|&b| b == b'\n').count() + 1,
+            "{id}"
+        );
+        assert_eq!(
+            usize::try_from(column).unwrap(),
+            before.rsplit('\n').next().unwrap().chars().count() + 1,
+            "{id}"
+        );
+        assert_eq!(alternative_id, locator, "{id}");
+    }
+    let source_id: String = db
+        .query_row(
+            "SELECT source_id FROM relations
+             WHERE document = 'reqif-coverage-demo'
+               AND type_id = 'TYPE-DEMO-IMPLEMENTS' AND target_id = 'SWRS-DEMO-ADD'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(source_id, "IMPL-FN-ADD");
+}
+
+#[test]
 fn multi_root_export_preserves_outputs_on_later_serialization_error() {
     let dir = multi_root_export_project();
     let second_input = dir.path().join("second/document.toml");

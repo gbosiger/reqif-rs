@@ -73,6 +73,16 @@ impl LoadedSource {
         &self.buffer
     }
 
+    /// Returns the one-based line and Unicode character column of an original byte offset.
+    ///
+    /// LF, CRLF, and bare CR each end a line. An offset at the end of the buffer
+    /// is valid; offsets beyond it or inside a UTF-8 character return `None`.
+    pub fn try_line_column(&self, offset: usize) -> Option<(usize, usize)> {
+        self.buffer
+            .is_char_boundary(offset)
+            .then(|| self.line_column(offset))
+    }
+
     /// Returns one-based line and character column for a validated byte offset.
     /// LF, CRLF, and bare CR each end a line.
     pub(crate) fn line_column(&self, offset: usize) -> (usize, usize) {

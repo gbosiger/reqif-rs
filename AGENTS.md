@@ -537,9 +537,9 @@ automatic policy.
 
 Metadata-configured Lua policies run in deterministic workspace/root/include order
 after every selected document has joined successfully and before `check` output or
-XML serialization. Policy files are package-relative, are not resources, and do not
-affect resource counts. Policy errors and script failures stop check and export;
-warnings do not. `cargo req ... lua SCRIPT` skips metadata policies, runs one
+XML or SQLite output. Policy files are package-relative, are not resources, and do not
+affect resource counts. Policy errors and script failures stop check, export, and
+index; warnings do not. `cargo req ... lua SCRIPT` skips metadata policies, runs one
 current-directory-relative script against each joined store, and permits `print`.
 Explicit `--input` bypasses metadata policies. Each script receives a fresh vendored
 Lua 5.4 VM with API version 1, detached identifier-based snapshots, no mutable Store
@@ -577,8 +577,12 @@ Use the read-only generic query API: `of_kind` selects an exact concrete kind,
 follows a resolved role, and `string` reads a textual scalar. Traverse containment
 through `children`; handles are arena-local. See `book/src/reference/querying.md`
 for a query example.
-Keep custom checks and output adapters separate from loading. SQL/SQLite remains
-deferred; Lua policy is a post-join read-only layer, not a loader or mutable adapter.
+Keep custom checks and output adapters separate from loading. `cargo req index`
+exports a rebuildable SQLite snapshot after the same joins and policies as
+`check`. It preserves independent document scopes, typed relation endpoints, and
+original source locations. The snapshot is a local query index; the validated
+heap store remains the model authority. Lua policy is a post-join read-only layer,
+not a loader or mutable adapter.
 Measure concurrency and memory
 costs before adding interning or alternative storage; bounded workers do not bound
 total document memory. Compact resolution retains syntax and clones owned

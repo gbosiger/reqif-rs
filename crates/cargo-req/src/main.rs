@@ -1,3 +1,5 @@
+mod snapshot;
+
 use std::{
     collections::HashSet,
     error::Error,
@@ -19,7 +21,7 @@ use reqif_core::{
 #[command(
     name = "cargo req",
     version,
-    about = "Check project requirements, run Lua policy, and export ReqIF XML"
+    about = "Check, export, and index project requirements"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -42,7 +44,7 @@ struct Cli {
     /// Export format.
     #[arg(long, global = true, value_enum, default_value = "xml")]
     format: Format,
-    /// Export destination; '-' writes to stdout.
+    /// Export or index destination; '-' writes XML to stdout for export only.
     #[arg(long, global = true, default_value = "-", value_name = "PATH")]
     output: PathBuf,
 }
@@ -53,6 +55,8 @@ enum Command {
     Check,
     /// Load, validate, and export the merged document.
     Export,
+    /// Write a local SQLite index of the selected validated documents.
+    Index,
     /// Load the document and run one Lua script without metadata policies.
     Lua {
         #[arg(value_name = "SCRIPT")]
@@ -654,6 +658,12 @@ fn reject_output_alias(output: &Path, input_paths: &[&PathBuf]) -> Result<(), Bo
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
+    let indexing = matches!(&cli.command, Command::Index);
+    if indexing && cli.output == Path::new("-") {
+        return Err(
+            "index requires --output FILE; a SQLite index cannot be written to stdout".into(),
+        );
+    }
     let inputs = inputs(&cli)?;
     let destination = matches!(&cli.command, Command::Export) && cli.output != Path::new("-");
     if matches!(&cli.command, Command::Export) && inputs.documents.len() > 1 && !destination {
@@ -673,7 +683,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
         .iter()
         .flat_map(|document| document.paths.iter().chain(&document.policies))
         .collect();
-    if destination && inputs.documents.len() == 1 {
+    if indexing || (destination && inputs.documents.len() == 1) {
         reject_output_alias(&cli.output, &all_paths)?;
     }
     let jobs = cli
@@ -753,7 +763,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 policy_failed |= run_lua_policy(store, script, true)?;
             }
         }
-        Command::Check | Command::Export => {
+        Command::Check | Command::Export | Command::Index => {
             for (index, (store, document, _)) in stores.iter().enumerate() {
                 policy_counts[index] = document.policies.len();
                 for policy in &document.policies {
@@ -826,6 +836,21 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             for (file, output) in staged {
                 file.persist(output)?;
             }
+        }
+        Command::Index => {
+            snapshot::write(
+                &cli.output,
+                &inputs.locator_root,
+                stores
+                    .iter()
+                    .map(|(store, document, _)| (document.name.as_str(), store)),
+            )?;
+            writeln!(
+                io::stdout().lock(),
+                "Indexed {} document(s) to {}.",
+                stores.len(),
+                cli.output.display(),
+            )?;
         }
         Command::Lua { .. } => {}
     }
