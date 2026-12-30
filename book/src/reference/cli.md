@@ -1,7 +1,7 @@
 # Command Line
 
 ```text
-cargo req [OPTIONS] <check|export|index|lua>
+cargo req [OPTIONS] <check|export|index|query|lua>
 ```
 
 Important options can appear before or after the subcommand:
@@ -83,3 +83,41 @@ does not provide an original source span. Paths that cannot be represented as
 UTF-8 are omitted; the selection root must be UTF-8. `alternative_id` is
 separate and may be a lexical Rust item name or a locator from an imported
 document; it does not replace the record's original file location.
+
+### Read-only queries
+
+Query an existing snapshot from any directory. Query commands open the index
+read-only and do not invoke Cargo discovery, read requirement sources, or run
+policies. JSON goes to stdout; errors go to stderr with a nonzero exit status.
+
+```sh
+cargo req query --index coverage.sqlite documents
+cargo req query --index coverage.sqlite --document reqif-coverage-demo get SWRS-DEMO-ADD
+cargo req query --index coverage.sqlite objects --type TYPE-DEMO-REQUIREMENT
+cargo req query --index coverage.sqlite neighbors SWRS-DEMO-ADD --direction incoming \
+  --relation-type TYPE-DEMO-IMPLEMENTS --object-type TYPE-DEMO-IMPLEMENTATION
+```
+
+Every successful result includes `snapshot` with `schema_version`, `root_path`,
+and `built_at`. `documents` returns the sorted list of scope names. For other
+queries, a single scope is selected automatically; an index with multiple scopes
+requires an explicit `--document NAME`. They return the selected `document`.
+
+- `get` returns the exact-ID `object`. A missing ID or scope is an error.
+- `objects` returns `objects` of the exact type in ID order, limited by
+  `--limit` (default 100). `complete` is false if more matching records exist.
+- `neighbors` returns the starting `object` and `neighbors`: an array of
+  `{relation, object}` entries ordered by relation ID. `incoming` finds edges
+  whose target is the starting object; `outgoing` finds edges whose source is
+  the starting object. The optional filters match exactly. A known object
+  with no matching links returns an empty array, and parallel relations
+  remain separate entries.
+
+Object and relation records contain `id`, `type_id`, `long_name`, `description`,
+`last_change`, explicit typed `values` (keyed by definition ID), `alternative_id`,
+and `source`. Relations also carry `source_id` and `target_id`. `source` is
+`null` when no location is available; otherwise its `path`, `line`, `column`,
+`byte_start`, and `byte_end` fields are nullable. Lines and columns are
+one-based; bytes are zero-based, half-open offsets into the original file.
+Optional record fields use `null`. Inspect source files to check cited evidence;
+the index records the snapshot at `built_at` and does not detect stale inputs.

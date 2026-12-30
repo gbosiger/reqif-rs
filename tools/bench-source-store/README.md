@@ -125,3 +125,29 @@ real storage, and verify deterministic ordering, original diagnostics/byte
 spans, one schema authority, equivalent generated IDs/locators and XML,
 cross-resource validation, and no leakage of archive IDs through arena-local
 public handles.
+
+## CLI index and warm queries (S-0c7930f5)
+
+From the workspace root, build the release CLI and run this benchmark into a
+scratch directory:
+
+```sh
+cargo build --locked --release -p cargo-req
+python3 tools/bench-source-store/query.py \
+  --binary "${CARGO_TARGET_DIR:-target}/release/cargo-req" --dest "$(mktemp -d)"
+```
+
+Dec 30, 2026 on the host above, with four index loader workers:
+
+| Corpus | Index rebuild (ms) | Exact get (ms) | Filtered neighbors (ms) |
+|---|---:|---:|---:|
+| Coverage demo (5 objects) | 23.98 | 1.37 | 1.37 |
+| Mixed, 19,000 objects and 19,000 relations | 807.01 | 1.06 | 1.36 |
+
+Build medians use five runs; query medians use 25 fresh CLI processes after a
+warm-up. Timings include process startup and JSON serialization. Rebuilds
+include source selection, load/join, and SQLite publication; they do not
+include fixture generation. Plans used the `(document, id)` primary key and
+the corresponding `(document, source_id)` or `(document, target_id)` endpoint
+index. Neighbor ordering sorts only the matching edges. These are warm-cache
+measurements, not cold-disk or arbitrary fan-out benchmarks.

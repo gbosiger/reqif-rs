@@ -17,8 +17,8 @@ use reqif_core::{
 use rusqlite::{Connection, OpenFlags, ToSql, Transaction, params, params_from_iter};
 use serde_json::{Map, Number, Value as Json, json};
 
-const APPLICATION_ID: i32 = i32::from_be_bytes(*b"RQIX");
-const SCHEMA_VERSION: i32 = 1;
+pub(super) const APPLICATION_ID: i32 = i32::from_be_bytes(*b"RQIX");
+pub(super) const SCHEMA_VERSION: i32 = 1;
 
 const SCHEMA: &str = "
 CREATE TABLE snapshot (

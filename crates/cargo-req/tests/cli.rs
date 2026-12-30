@@ -1143,6 +1143,27 @@ spec-relation = [{{id = "REL", type = "TRACE", source = "REQ", target = "TARGET-
     assert!(success(&cli(dir.path(), &args)).contains("Indexed 2 document(s)"));
     let path = dir.path().join("requirements.sqlite");
     let original = fs::read(&path).unwrap();
+    let query = |args: &[&str]| {
+        cli(
+            dir.path(),
+            &[&["query", "--index", "requirements.sqlite"][..], args].concat(),
+        )
+    };
+    failure(&query(&["get", "REQ"]), "multiple documents");
+    let scopes: serde_json::Value = serde_json::from_slice(&query(&["documents"]).stdout).unwrap();
+    assert_eq!(scopes["documents"], serde_json::json!(["first", "second"]));
+    let request = ["--document", "second", "get", "REQ"];
+    let record: serde_json::Value = serde_json::from_str(&success(&query(&request))).unwrap();
+    assert_eq!(record["object"]["values"]["AD-PRIORITY"]["value"], 2);
+    failure(
+        &query(&["--document", "missing", "get", "REQ"]),
+        "unknown document",
+    );
+    failure(
+        &query(&["--document", "first", "get", "TARGET-second"]),
+        "unknown object",
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
     {
         let db = rusqlite::Connection::open_with_flags(
             &path,
@@ -1204,7 +1225,7 @@ spec-relation = [{{id = "REL", type = "TRACE", source = "REQ", target = "TARGET-
     fs::write(policy, "").unwrap();
     success(&cli(dir.path(), &args));
     let db =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap();
     let (documents, objects, relations): (i64, i64, i64) = db
         .query_row(
@@ -1238,7 +1259,7 @@ fn index_saves_rust_declaration_and_implementation_source_positions() {
     assert!(success(&result).contains("Indexed 1 document(s)"));
 
     let db =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap();
     let source_path = workspace.join("examples/coverage-demo/src/lib.rs");
     let source = fs::read_to_string(&source_path).unwrap();
@@ -1294,6 +1315,62 @@ fn index_saves_rust_declaration_and_implementation_source_positions() {
         )
         .unwrap();
     assert_eq!(source_id, "IMPL-FN-ADD");
+    let query = |args: &[&str]| {
+        cli(
+            dir.path(),
+            &[&["query", "--index", "coverage.sqlite"][..], args].concat(),
+        )
+    };
+    let request = [
+        "neighbors",
+        "SWRS-DEMO-ADD",
+        "--direction",
+        "incoming",
+        "--relation-type",
+        "TYPE-DEMO-IMPLEMENTS",
+        "--object-type",
+        "TYPE-DEMO-IMPLEMENTATION",
+    ];
+    let bytes = success(&query(&request));
+    assert_eq!(bytes, success(&query(&request)));
+    let result: serde_json::Value = serde_json::from_str(&bytes).unwrap();
+    assert_eq!(result["object"]["id"], "SWRS-DEMO-ADD");
+    let links = result["neighbors"].as_array().unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["object"]["id"], "IMPL-FN-ADD");
+    assert_eq!(links[0]["relation"]["type_id"], "TYPE-DEMO-IMPLEMENTS");
+    assert_eq!(links[0]["relation"]["target_id"], "SWRS-DEMO-ADD");
+    assert_ne!(
+        result["object"]["source"]["line"],
+        links[0]["object"]["source"]["line"]
+    );
+    assert_eq!(
+        links[0]["object"]["source"]["path"],
+        source_path.to_str().unwrap()
+    );
+    for (index, replacement) in [(3, "outgoing"), (5, "NONEXISTENT"), (7, "TYPE-DEMO-TEST")] {
+        let mut filtered = request;
+        filtered[index] = replacement;
+        let result: serde_json::Value = serde_json::from_str(&success(&query(&filtered))).unwrap();
+        assert_eq!(result["neighbors"], serde_json::json!([]));
+    }
+    let first: serde_json::Value = serde_json::from_str(&success(&query(&[
+        "objects",
+        "--type",
+        "TYPE-DEMO-REQUIREMENT",
+        "--limit",
+        "1",
+    ])))
+    .unwrap();
+    assert_eq!(first["objects"].as_array().unwrap().len(), 1);
+    assert_eq!(first["complete"], false);
+    drop(db);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.pragma_update(None, "user_version", 99).unwrap();
+    failure(
+        &query(&["get", "SWRS-DEMO-ADD"]),
+        "unsupported ReqIF index schema 99",
+    );
 }
 
 #[test]

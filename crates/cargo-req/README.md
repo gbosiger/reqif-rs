@@ -7,6 +7,7 @@ document, runs configured Lua policy, and exports ReqIF XML or a local SQLite in
 cargo req --package my-package check
 cargo req --package my-package export --format xml --output requirements.reqif
 cargo req --package my-package index --output requirements.sqlite
+cargo req query --index requirements.sqlite get REQ-001
 cargo req check --input requirements.yaml --input design.md --input src/lib.rs
 cargo req --package my-package lua scripts/report.lua
 ```
