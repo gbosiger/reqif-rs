@@ -17,18 +17,30 @@ Validate the assembled ReqIF document with:
 cargo run -p cargo-req -- --package reqif-s-core-demo check
 ```
 
-`generated/policy.json` preserves upstream regexes, link targets, graph checks,
-and other policy metadata. ReqIF core validation checks the generated structural
-profile and typed links; S-Core semantic policy enforcement remains a separate
-validation layer.
+The demo opts into `policy.lua` with `generated/policy.json` as its rule data
+in `[package.metadata.req]`. After the ReqIF document joins, `check` and
+`export` enforce the pinned required and optional fields, ID patterns and
+part counts, linked-ID patterns, graph predicates, and wording checks. A
+violation fails validation with the rule, subject identifier, and source
+location. For example, changing `tool_req__resource_loader` to
+`safety = "UNRECOGNIZED"` fails `s-core.option.safety`. Each selected root
+runs the policies of its own assembled document.
+
+The adapter checks linked **IDs** as the pinned upstream does. It projects
+no outgoing relations to an empty Sphinx-Needs link list; unresolved ReqIF
+references fail join before policy execution. The adapter implements the
+pinned rule forms and rejects unsupported configuration entries. Standalone
+upstream checks outside the policy file, such as the hard-coded ID length
+limit, are outside this demo.
 
 ## Probe the upstream policy
 
 `policy_probe.py` runs the pinned upstream field, ID-part, link, graph, and
 wording callbacks against small fixtures and writes a per-rule JSON report.
 It accounts for 331 authored policy entries in `generated/policy.json` and
-525 effective cases. This is a design assessment; the probe does not run
-inside `cargo req check` or build a Sphinx project.
+525 effective cases. The probe can also compare upstream violations with
+the configured `cargo req check` on the same fixtures, without building a
+Sphinx project.
 
 From the ReqIF workspace root, prepare an isolated environment:
 
@@ -53,5 +65,12 @@ PYTHONPATH="$scratch/imports" "$scratch/venv/bin/python" \
 
 The report separates authored entries from effective cases: S-Core applies
 base options to each need type and derives missing ID patterns and default
-ID part counts during loading. That does not include standalone upstream
-checks such as the hard-coded ID length limit.
+ID part counts during loading. For the paired CLI comparison:
+
+```sh
+cargo build -p cargo-req
+PYTHONPATH="$scratch/imports" "$scratch/venv/bin/python" \
+  examples/s-core-demo/policy_probe.py "$scratch/docs-as-code-$pin" \
+  --cargo-req "${CARGO_TARGET_DIR:-target}/debug/cargo-req" \
+  > "$scratch/cli-parity-report.json"
+```

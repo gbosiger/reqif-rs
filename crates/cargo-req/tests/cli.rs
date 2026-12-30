@@ -267,6 +267,126 @@ fn lua_subcommand_runs_explicit_script_and_skips_metadata_policies() {
 }
 
 #[test]
+fn s_core_demo_enforces_its_policy_only_for_its_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/s-core-demo");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"score\", \"other\"]\nresolver = \"3\"\n",
+    )
+    .unwrap();
+    for (name, metadata) in [
+        (
+            "score",
+            fs::read_to_string(demo.join("Cargo.toml"))
+                .unwrap()
+                .split_once("[package.metadata.req]")
+                .unwrap()
+                .1
+                .to_owned(),
+        ),
+        (
+            "other",
+            "\nroot = true\nfiles = [\"document.toml\"]\n".into(),
+        ),
+    ] {
+        fs::create_dir_all(root.join(name).join("src")).unwrap();
+        fs::write(
+            root.join(name).join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[package.metadata.req]{metadata}"),
+        )
+        .unwrap();
+    }
+    let score = root.join("score");
+    fs::create_dir(score.join("generated")).unwrap();
+    for file in [
+        "document.toml",
+        "requirements.toml",
+        "generated/profile.toml",
+        "generated/policy.json",
+        "policy.lua",
+        "src/lib.rs",
+    ] {
+        fs::copy(demo.join(file), score.join(file)).unwrap();
+    }
+    fs::write(root.join("other/src/lib.rs"), "").unwrap();
+    fs::write(root.join("other/document.toml"), HEADER).unwrap();
+    let check = ["--package", "score", "check"];
+    assert!(success(&cli(root, &check)).contains("1 Lua policy script(s)"));
+
+    let source = score.join("src/lib.rs");
+    let original = fs::read_to_string(&source).unwrap();
+    fs::write(
+        &source,
+        original.replace("safety = \"QM\"", "safety = \"UNRECOGNIZED\""),
+    )
+    .unwrap();
+    let output = cli(root, &check);
+    failure(&output, "Lua policy validation failed");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.lines().any(|line| {
+            line.contains(&format!("{}:", source.display()))
+                && line.contains("error[s-core.option.safety] tool_req__resource_loader")
+                && line.contains("^(QM|ASIL_B)$")
+        }),
+        "{stderr}"
+    );
+    success(&cli(root, &["--package", "other", "check"]));
+
+    fs::write(&source, original).unwrap();
+    let data = score.join("generated/policy.json");
+    let mut policy: serde_json::Value = serde_json::from_slice(&fs::read(&data).unwrap()).unwrap();
+    policy["graph_checks"]["workproduct_aspice_40"]["unexpected"] = true.into();
+    fs::write(&data, serde_json::to_vec(&policy).unwrap()).unwrap();
+    failure(
+        &cli(root, &check),
+        "S-Core policy configuration: graph_checks.workproduct_aspice_40: unsupported field unexpected",
+    );
+    policy["graph_checks"] = serde_json::json!([]);
+    fs::write(&data, serde_json::to_vec(&policy).unwrap()).unwrap();
+    failure(
+        &cli(root, &check),
+        "S-Core policy configuration: graph_checks must be an object",
+    );
+}
+
+#[test]
+fn metadata_policy_receives_only_its_configured_json_data() {
+    let dir = project(
+        r#"[workspace.metadata.req]
+files = ["header.toml"]
+policies = ["plain.lua", { script = "policy.lua", data = "policy.json" }]"#,
+    );
+    let root = dir.path();
+    fs::write(root.join("plain.lua"), "assert(reqif.data == nil)").unwrap();
+    fs::write(
+        root.join("policy.lua"),
+        r#"
+assert(io == nil and loadfile == nil)
+assert(reqif.regex("^Q.")(reqif.data.allowed[1]))
+assert(getmetatable(reqif.data.allowed) == "json-array")
+assert(getmetatable(reqif.data) == nil)
+assert(reqif.data.enabled == false and reqif.data.limit == 0)
+"#,
+    )
+    .unwrap();
+    let data = root.join("policy.json");
+    let valid_json = r#"{"allowed":["QM"],"enabled":false,"limit":0}"#;
+    fs::write(&data, valid_json).unwrap();
+    assert!(success(&cli(root, &["check"])).contains("2 Lua policy script(s)"));
+    failure(
+        &cli(root, &["export", "--output", "policy.json"]),
+        "aliases input",
+    );
+    assert_eq!(fs::read_to_string(&data).unwrap(), valid_json);
+    fs::write(&data, "invalid JSON").unwrap();
+    failure(&cli(root, &["check"]), "policy.json");
+    success(&cli(root, &["--input", "header.toml", "check"]));
+}
+
+#[test]
 fn metadata_lua_policies_run_after_join_and_before_export() {
     let dir =
         project("[workspace.metadata.req]\nfiles = [\"header.toml\"]\npolicies = [\"pass.lua\"]");

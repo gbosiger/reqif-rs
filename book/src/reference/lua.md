@@ -14,6 +14,19 @@ loads the same document but skips metadata policy hooks:
 cargo req --package my-package lua scripts/report.lua
 ```
 
+For a data-driven policy, configure the script and its JSON file together:
+
+```toml
+[package.metadata.req]
+policies = [{ script = "requirements/policy.lua", data = "requirements/rules.json" }]
+```
+
+Both paths are relative to the owning manifest. The CLI parses the data for
+that script's VM; the script cannot read files directly. The JSON is available as
+`reqif.data`: objects and arrays are Lua tables, and JSON `null` is an opaque,
+non-`nil` value. `getmetatable(array)` returns `"json-array"` to distinguish
+arrays from objects. `reqif.data` is `nil` for a script without a configured file.
+
 ## API
 
 `reqif.api_version` is `1`. The query functions are:
@@ -35,6 +48,12 @@ enumeration selections become arrays of literal identifiers.
 `find` returns `nil` for an unknown identifier. `value` returns `nil` for
 an unknown identifier or absent explicit value; it does not apply definition
 defaults. `incoming` and `outgoing` reject unknown endpoint identifiers.
+
+`reqif.regex(pattern)` compiles a UTF-8 expression in
+[Rust regex syntax](https://docs.rs/regex/#syntax) and returns a function that
+tests whether a string contains a match. Anchor the expression for a prefix or
+whole-string match. One run can compile at most 128 expressions of up to 1,024
+bytes each; compiled expressions also have size limits.
 
 Report structured policy results with:
 
@@ -65,7 +84,8 @@ If execution reaches a sample beyond the configured budget, it cannot return
 diagnostics successfully, even if the script handles the hook error. The library
 rejects a zero instruction limit and memory limits outside `1..=isize::MAX` bytes.
 Neither VM control sets a wall-clock deadline or accounts for Rust-side work
-and allocations, including the detached model index and stored diagnostics.
+and allocations, including JSON parsing, regex work, the detached model index,
+and stored diagnostics.
 
 Automatic policy hooks cannot print; the explicit `lua` command can. If
 execution fails, the library returns a script error without the diagnostics

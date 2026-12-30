@@ -3,9 +3,13 @@
 import argparse
 import json
 import re
+import shutil
+import subprocess
 import sys
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -360,12 +364,204 @@ def probe_wording(model, check_for_prohibited_words):
         }
 
 
+def parity_needs(model):
+    """Build paired fixtures, including endpoints with mixed policy outcomes."""
+    types = {entry["directive"]: entry for entry in model.needs_types}
+    links = set(model.needs_links) | {"links", "parent_needs"}
+    needs = []
+
+    def need(directive, name, **overrides):
+        kind = types[directive]
+        fields = {
+            field: next(value for value in SAMPLES if re.match(pattern, value))
+            for field, pattern in kind["mandatory_options"].items()
+            if field not in {"id", "version"}
+        }
+        parts = id_sample(kind).split("__")
+        # Preserve qualified ID prefixes (e.g. std_req__iso26262__).
+        parts[-1:] = ["fixture"] * (kind["parts"] - len(parts)) + [name]
+        item = {
+            **dict.fromkeys(links, ()),
+            **fields,
+            "id": "__".join(parts),
+            "type": directive,
+            "version": 1,
+            **overrides,
+        }
+        for link in links:
+            item[link] = list(item[link])
+        needs.append(item)
+        return item
+
+    need("tool_req", "valid", safety="QM\n", title="Must-have")
+    need(
+        "tool_req",
+        "invalid__extra",
+        safety="UNRECOGNIZED",
+        version=0,
+        title="Clear\u00a0(MUST).",
+        content="The resource really works.",
+    )
+    feature = need("feat", "allowed")
+    disguised = need("stkh_req", "disguised", id="feat__disguised")
+    need("feat_req", "empty")
+    need(
+        "feat_req",
+        "valid",
+        satisfied_by=[feature["id"], disguised["id"]],
+        valid_from="v1.2٢",
+    )
+    need(
+        "feat_req",
+        "invalid",
+        satisfied_by=[feature["id"], "testcase__fixture__invalid"],
+    )
+    need("testcase", "invalid", content="Just fixture notes")
+
+    for index, (name, rule) in enumerate(model.needs_graph_check.items()):
+        (relation,) = rule["check"]
+        source, allowed, disallowed = GRAPH_CASES[name]
+        source_type = source["type"]
+        fields = {key: value for key, value in source.items() if key != "type"}
+        good = [
+            need("stkh_req", f"good_{index}_{i}", **attrs)["id"]
+            for i, attrs in enumerate(allowed)
+        ]
+        bad = need("stkh_req", f"bad_{index}", **disallowed)["id"]
+        if relation == "derived_from":
+            need(
+                source_type, f"mismatch_{index}", **fields, **{relation: [good[0], bad]}
+            )
+            bad = need("testcase", "missing_safety")["id"]
+        need(source_type, f"empty_{index}", **fields)
+        need(source_type, f"passing_{index}", **fields, **{relation: good})
+        need(source_type, f"failing_{index}", **fields, **{relation: [*good, bad]})
+    return needs, links
+
+
+def project_parity(cargo_req, model):
+    """Compare project diagnostics with pinned callbacks on the same fixtures."""
+    from score_metamodel.checks.attributes_format import (
+        check_for_prohibited_words,
+        check_id_format,
+    )
+    from score_metamodel.checks.check_options import validate_links, validate_options
+    from score_metamodel.checks.graph_checks import check_metamodel_graph
+
+    needs, links = parity_needs(model)
+    config = SimpleNamespace(needs_types=model.needs_types)
+    app = SimpleNamespace(config=config)
+    types = {entry["directive"]: entry for entry in model.needs_types}
+    expected = Counter()
+
+    def record(name, log):
+        for call in log.mock_calls:
+            rule = name
+            if name in {"option", "link"}:
+                field = call.args[1]
+                if call[0] == "warning_for_need":
+                    field = field.split("`")[1]
+                rule = f"{name}.{field}"
+            expected[rule, call.args[0]["id"]] += 1
+        log.reset_mock()
+
+    log = Mock()
+    for need in needs:
+        kind = types[need["type"]]
+        validate_options(log, kind, need)
+        record("option", log)
+        validate_links(log, kind, need)
+        record("link", log)
+        check_id_format(app, need, log)
+        record("id-parts", log)
+    for check in model.prohibited_words_checks:
+        config.prohibited_words_checks = [check]
+        for need in needs:
+            check_for_prohibited_words(app, need, log)
+        record(f"wording.{check.name}", log)
+    for name, check in model.needs_graph_check.items():
+        config.graph_checks = {name: check}
+        check_metamodel_graph(app, NeedView(needs), log)
+        record(f"graph.{name}", log)
+
+    def model_id(prefix, name):
+        return prefix + name.replace("_", "-").upper()
+
+    objects, relations = [], []
+    for need in needs:
+        objects.append(
+            {
+                "id": need["id"],
+                "type": model_id("SOT-SCORE-", need["type"]),
+                "values": {
+                    key: value
+                    for key, value in need.items()
+                    if key not in links | {"id", "type"}
+                },
+            }
+        )
+        for link in sorted(links):
+            for target in need[link]:
+                relations.append(
+                    {
+                        "id": f"REL-{len(relations)}",
+                        "type": model_id("SRT-SCORE-", link),
+                        "source": need["id"],
+                        "target": target,
+                    }
+                )
+
+    with TemporaryDirectory(prefix="reqif-score-parity-") as directory:
+        root = Path(directory)
+        (root / "Cargo.toml").write_text(
+            "[workspace]\nmembers = []\n[workspace.metadata.req]\n"
+            'files = ["profile.toml", "fixture.yaml"]\n'
+            'policies = [{script = "policy.lua", data = "policy.json"}]\n',
+            encoding="utf-8",
+        )
+        for path in ["generated/profile.toml", "generated/policy.json", "policy.lua"]:
+            shutil.copyfile(DEMO / path, root / Path(path).name)
+        fixture = {"reqif": {"spec-object": objects, "spec-relation": relations}}
+        (root / "fixture.yaml").write_text(
+            json.dumps(fixture, ensure_ascii=False), encoding="utf-8"
+        )
+        result = subprocess.run(
+            [str(cargo_req), "check"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    actual = Counter()
+    for rule, subject in re.findall(
+        r"error\[s-core\.([^]]+)] ([^:\n]+):", result.stderr
+    ):
+        actual[rule, subject] += 1
+    if result.returncode != 1 or expected != actual:
+        raise AssertionError(
+            f"project parity (exit {result.returncode}): missing {expected - actual}; "
+            f"extra {actual - expected}\n{result.stdout}{result.stderr}"
+        )
+    return {
+        "objects": len(objects),
+        "relations": len(relations),
+        "matched_violations": sum(actual.values()),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "upstream", type=Path, help="checkout of the pinned docs-as-code revision"
     )
-    upstream = parser.parse_args().upstream.resolve()
+    parser.add_argument(
+        "--cargo-req",
+        type=Path,
+        help="also compare real CLI results with the callbacks",
+    )
+    args = parser.parse_args()
+    upstream = args.upstream.resolve()
     sys.path[:0] = [str(upstream), str(upstream / "src/extensions")]
 
     from score_metamodel import postprocess_need_links
@@ -397,18 +593,16 @@ def main():
         raise ValueError(
             f"uncovered rules: {expected - covered}; unknown rules: {covered - expected}"
         )
-    print(
-        json.dumps(
-            {
-                "declared_rules": len(expected),
-                "effective_rules": len(results),
-                "need_types": len(model.needs_types),
-                "link_definitions": len(model.needs_links),
-                "results": results,
-            },
-            indent=2,
-        )
-    )
+    report = {
+        "declared_rules": len(expected),
+        "effective_rules": len(results),
+        "need_types": len(model.needs_types),
+        "link_definitions": len(model.needs_links),
+        "results": results,
+    }
+    if args.cargo_req:
+        report["project_parity"] = project_parity(args.cargo_req.resolve(), model)
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

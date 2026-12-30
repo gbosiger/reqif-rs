@@ -41,6 +41,7 @@ Keep the first version to a few named checks. Use the
 example and keep existing Lua policies and reports working during the trial.
 Use the [pinned S-Core policies](../../../book/src/examples/s-core-demo.md) as
 a real-world check of what the first rules can express (T-4363953e).
+Exercise the full pinned set through an opted-in project check in S-75d88cad.
 Decide whether Lua can be deprecated only after identifying what declarative
 rules cover and what still needs scripting.
 

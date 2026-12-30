@@ -21,10 +21,12 @@ contain exactly one header after compact defaults are resolved.
 ordered, explicit, and independent of Cargo dependencies. Missing, duplicate, and
 cyclic includes are errors.
 
-`policies` lists Lua files relative to the owning manifest. Workspace policies run
-first, followed by root and explicitly included package policies in resource order.
-They are executed only after every selected document has joined successfully and do
-not count as requirement resources. Explicit `--input` bypasses metadata policies.
+`policies` lists Lua script paths or `{ script, data }` entries that pair a script
+with a JSON file. Both paths are relative to the owning manifest. Workspace
+policies run first, followed by root and explicitly included package policies in
+resource order. They are executed only after every selected document has joined
+successfully. Policy scripts and their JSON files do not count as requirement
+resources. Explicit `--input` bypasses metadata policies.
 
 ## Selecting Roots
 

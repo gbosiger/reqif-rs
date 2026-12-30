@@ -17,3 +17,4 @@ reqif-toml = { path = "../../crates/reqif-toml" }
 root = true
 files = ["document.toml", "generated/profile.toml", "requirements.toml"]
 sources = true
+policies = [{ script = "policy.lua", data = "generated/policy.json" }]
