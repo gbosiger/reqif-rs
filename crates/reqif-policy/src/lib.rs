@@ -91,7 +91,7 @@ pub enum Check {
     },
 }
 
-/// Selects an exact SpecObject type and applies one check.
+/// Selects one or more exact SpecObject types and applies one check.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rule {
@@ -107,7 +107,7 @@ pub struct Rule {
     pub when: Option<Predicate>,
     /// The diagnostic severity.
     pub severity: Severity,
-    /// Overrides the generated diagnostic message when supplied.
+    /// Overrides the default check message, or adds context to an endpoint failure.
     pub message: Option<String>,
 }
 
@@ -140,7 +140,7 @@ pub struct Violation {
     pub message: String,
     /// The subject's location in the original input.
     pub location: Location,
-    /// Locations of distinct eligible related objects for a count violation.
+    /// Evidence locations of eligible objects for a count violation or the failed endpoint.
     pub related: Vec<Location>,
 }
 
