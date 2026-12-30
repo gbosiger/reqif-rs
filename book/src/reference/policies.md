@@ -51,6 +51,36 @@ the same normalization as authored XHTML. Enumeration operands are arrays
 of distinct literal IDs from the definition's datatype, compared without
 regard to order. Incompatible values are configuration errors.
 
+## Text and identifiers
+
+```toml
+[[rule]]
+id = "requirement.identifier-parts"
+object_types = ["SOT-REQUIREMENT", "SOT-TEST"]
+require.text = { field = "identifier", test = { parts = { separator = "__", count = 2 } } }
+
+[[rule]]
+id = "requirement.status-pattern"
+object_type = "SOT-REQUIREMENT"
+require.text = { field = { attribute = "AD-STATUS" }, test = { pattern = '\A(valid|draft)\z' } }
+```
+
+`object_types` selects a nonempty list of exact types instead of `object_type`.
+With several types, `field = { attributes = ["AD-REQ-TITLE", "AD-TEST-TITLE"] }`
+chooses the definition owned by each type. Text checks accept explicit strings
+or decimal integers and can also read the object's `identifier`. `pattern`
+uses Rust regex syntax and searches by default; `\A` and `\z` anchor the
+entire input. `parts` counts even empty parts between non-overlapping separators;
+use an additional pattern when empty parts are invalid.
+
+For wording, use `test = { forbidden_words = ["must", "really"] }`. It reports
+each forbidden token, ignoring case and trimming ASCII punctuation at the
+edges of whitespace-delimited tokens. A hyphen inside a token is retained
+(`must-have` does not match `must`). An omitted value normally fails a text
+check. Set `optional = true` to skip it, or use `empty_as_missing` and
+`zero_as_missing` to opt into treating those explicit values as missing for
+that check only.
+
 ## Distinct related objects
 
 ```toml

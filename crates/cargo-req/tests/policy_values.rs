@@ -1,5 +1,5 @@
 use reqif_core::{source::LoadedSource, store::Store};
-use reqif_policy::{Check, Literal, Rule, evaluate};
+use reqif_policy::{Check, Literal, Rule, evaluate, parse_toml};
 
 #[test]
 fn declarative_rules_check_explicit_native_values() {
@@ -111,4 +111,98 @@ spec-object = [{id = "EXPLICIT", type = "TYPE", values = {
             .to_string()
             .contains("not owned")
     );
+}
+
+#[test]
+fn text_policies_check_patterns_parts_words_and_explicit_missing_modes() {
+    let document = r#"
+[reqif]
+datatype = [{id = "STRING", kind = "string"}, {id = "NUMBER", kind = "integer"}]
+attribute-definition = [
+    {id = "STATE", key = "state", datatype = "STRING"},
+    {id = "TITLE", key = "title", datatype = "STRING"},
+    {id = "OPTIONAL", key = "note", datatype = "STRING"},
+    {id = "REVISION", key = "revision", datatype = "NUMBER"}
+]
+spec-object-type = [
+    {id = "NOTE-TYPE", attributes = ["STATE", "TITLE", "OPTIONAL", "REVISION"]},
+    {id = "APPENDIX"}
+]
+spec-object = [
+    {id = "NOTE__a__extra", type = "NOTE-TYPE", values = {state = "ready\n", title = "Clear\u00a0(MUST). must;", note = "", revision = 0}},
+    {id = "NOTE__b", type = "NOTE-TYPE", values = {state = "not ready", title = "Must-have", note = "unrecognized", revision = 3}},
+    {id = "NOTE__c", type = "NOTE-TYPE"},
+    {id = "NOTE__d", type = "APPENDIX"}
+]
+"#;
+    let file = LoadedSource::new("text.toml".into(), document.into());
+    let store = Store::join(vec![reqif_toml::load(file).unwrap()]).unwrap();
+    let rules = r#"
+[[rule]]
+id = "id-shape"
+object_types = ["NOTE-TYPE", "APPENDIX"]
+require.text = {field = "identifier", test = {pattern = '\ANOTE__[a-z_]+\z'}}
+
+[[rule]]
+id = "id-parts"
+object_types = ["NOTE-TYPE", "APPENDIX"]
+require.text = {field = "identifier", test = {parts = {separator = "__", count = 2}}}
+
+[[rule]]
+id = "state"
+object_type = "NOTE-TYPE"
+require.text = {field = {attribute = "STATE"}, test = {pattern = '\Aready(?:\n)?\z'}}
+
+[[rule]]
+id = "note"
+object_type = "NOTE-TYPE"
+require.text = {field = {attribute = "OPTIONAL"}, optional = true, empty_as_missing = true, test = {pattern = '\A(yes|no)\z'}}
+
+[[rule]]
+id = "revision"
+object_type = "NOTE-TYPE"
+require.text = {field = {attribute = "REVISION"}, zero_as_missing = true, test = {pattern = '\A[0-9]+\z'}}
+
+[[rule]]
+id = "wording"
+object_type = "NOTE-TYPE"
+require.text = {field = {attribute = "TITLE"}, optional = true, test = {forbidden_words = ["must"]}}
+"#;
+    let report = evaluate(&store, &parse_toml(rules).unwrap()).unwrap();
+    let subjects: Vec<_> = report
+        .iter()
+        .map(|message| (message.rule.as_str(), message.subject.as_str()))
+        .collect();
+    assert_eq!(
+        subjects,
+        [
+            ("id-parts", "NOTE__a__extra"),
+            ("state", "NOTE__b"),
+            ("state", "NOTE__c"),
+            ("note", "NOTE__b"),
+            ("revision", "NOTE__a__extra"),
+            ("revision", "NOTE__c"),
+            ("wording", "NOTE__a__extra"),
+            ("wording", "NOTE__a__extra"),
+        ]
+    );
+    for (invalid, needle) in [
+        (
+            rules.replace("'\\Aready(?:\\n)?\\z'", "'['"),
+            "invalid text pattern",
+        ),
+        (
+            rules.replace("attribute = \"STATE\"", "attribute = \"MISSING\""),
+            "not an attribute definition",
+        ),
+        (
+            rules.replace("forbidden_words", "unknown"),
+            "unknown variant",
+        ),
+    ] {
+        let err = parse_toml(&invalid)
+            .and_then(|rules| evaluate(&store, &rules))
+            .unwrap_err();
+        assert!(err.to_string().contains(needle), "{err}");
+    }
 }

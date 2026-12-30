@@ -2,6 +2,7 @@
 
 mod config;
 mod evaluate;
+mod text;
 
 use std::{error::Error, fmt};
 
@@ -9,6 +10,7 @@ use reqif_core::store::Location;
 
 pub use config::parse_toml;
 pub use evaluate::evaluate;
+pub use text::{Field, TextCheck, TextCondition};
 
 /// Whether a diagnostic blocks validation or is informational.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,6 +76,8 @@ pub enum Check {
         /// Inclusive upper bound, if specified.
         max: Option<u32>,
     },
+    /// Validate the text of an explicit field or the object's identifier.
+    Text(TextCheck),
 }
 
 /// Selects an exact SpecObject type and applies one check.
@@ -84,6 +88,8 @@ pub struct Rule {
     pub id: String,
     /// Exact SpecObjectType identifier.
     pub object_type: String,
+    /// Additional exact SpecObjectType identifiers selected by the same rule.
+    pub additional_object_types: Vec<String>,
     /// The condition checked on each matching SpecObject.
     pub check: Check,
     /// The diagnostic severity.
@@ -98,6 +104,7 @@ impl Rule {
         Self {
             id: id.into(),
             object_type: object_type.into(),
+            additional_object_types: Vec::new(),
             check,
             severity: Severity::Error,
             message: None,

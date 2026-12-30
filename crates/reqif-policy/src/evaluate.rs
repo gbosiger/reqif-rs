@@ -10,7 +10,9 @@ use reqif_core::{
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::{Check, ConfigurationError, Direction, Literal, Rule, Violation};
+use crate::{
+    Check, ConfigurationError, Direction, Literal, Rule, Violation, text::ResolvedTextCheck,
+};
 
 struct Compiled<'a> {
     rule: &'a Rule,
@@ -30,6 +32,7 @@ enum ResolvedCheck {
         min: Option<u32>,
         max: Option<u32>,
     },
+    Text(ResolvedTextCheck),
 }
 
 enum Expected {
@@ -39,7 +42,7 @@ enum Expected {
     Enumeration(HashSet<NodeId>),
 }
 
-/// Evaluates project rules on the current validated document in rule and store order.
+/// Evaluates rules in rule order, then selected type and store order.
 ///
 /// Only explicit values count. Link checks filter by the specified direction
 /// and type and count distinct eligible endpoint objects.
@@ -59,7 +62,16 @@ pub fn evaluate(store: &Store, rules: &[Rule]) -> Result<Vec<Violation>, Configu
                 "rule ID is empty or duplicated",
             ));
         }
-        compiled.push(compile(store, rule)?);
+        let mut types = HashSet::new();
+        for object_type in std::iter::once(&rule.object_type).chain(&rule.additional_object_types) {
+            if !types.insert(object_type) {
+                return Err(ConfigurationError::for_rule(
+                    &rule.id,
+                    format!("duplicate object type {object_type:?}"),
+                ));
+            }
+            compiled.push(compile(store, rule, object_type)?);
+        }
     }
 
     let selected: HashSet<_> = compiled.iter().map(|rule| rule.object_type).collect();
@@ -138,24 +150,46 @@ pub fn evaluate(store: &Store, rules: &[Rule]) -> Result<Vec<Violation>, Configu
                         matches.map(|object| object.location().clone()).collect(),
                     )
                 }
+                ResolvedCheck::Text(check) => {
+                    violations.extend(
+                        check
+                            .violations(store, object)
+                            .into_iter()
+                            .map(|message| violation(compiled.rule, object, message, Vec::new())),
+                    );
+                    continue;
+                }
             };
-            violations.push(Violation {
-                severity: compiled.rule.severity,
-                rule: compiled.rule.id.clone(),
-                subject: object
-                    .string(Attr::Identifier)
-                    .expect("a validated SpecObject has an ID")
-                    .to_owned(),
-                message: compiled.rule.message.clone().unwrap_or(default_message),
-                location: object.location().clone(),
-                related,
-            });
+            violations.push(violation(compiled.rule, object, default_message, related));
         }
     }
     Ok(violations)
 }
 
-fn compile<'a>(store: &Store, rule: &'a Rule) -> Result<Compiled<'a>, ConfigurationError> {
+fn violation(
+    rule: &Rule,
+    object: &Node,
+    default_message: String,
+    related: Vec<reqif_core::store::Location>,
+) -> Violation {
+    Violation {
+        severity: rule.severity,
+        rule: rule.id.clone(),
+        subject: object
+            .string(Attr::Identifier)
+            .expect("a validated SpecObject has an ID")
+            .to_owned(),
+        message: rule.message.clone().unwrap_or(default_message),
+        location: object.location().clone(),
+        related,
+    }
+}
+
+fn compile<'a>(
+    store: &Store,
+    rule: &'a Rule,
+    type_name: &str,
+) -> Result<Compiled<'a>, ConfigurationError> {
     let error = |message| ConfigurationError::for_rule(&rule.id, message);
     let resolve = |id: &str, kind: Kind| {
         store
@@ -163,7 +197,7 @@ fn compile<'a>(store: &Store, rule: &'a Rule) -> Result<Compiled<'a>, Configurat
             .filter(|handle| store.node(*handle).is_some_and(|node| node.kind() == kind))
             .ok_or_else(|| error(format!("{id:?} is not a {kind:?}")))
     };
-    let object_type = resolve(&rule.object_type, Kind::SpecObjectType)?;
+    let object_type = resolve(type_name, Kind::SpecObjectType)?;
     let check = match &rule.check {
         Check::Present { attribute } | Check::Equals { attribute, .. } => {
             let definition = store
@@ -177,8 +211,7 @@ fn compile<'a>(store: &Store, rule: &'a Rule) -> Result<Compiled<'a>, Configurat
                 })
                 .ok_or_else(|| {
                     error(format!(
-                        "attribute {attribute:?} is not owned by {:?}",
-                        rule.object_type
+                        "attribute {attribute:?} is not owned by {type_name:?}"
                     ))
                 })?;
             let equals = if let Check::Equals { value, .. } = &rule.check {
@@ -194,6 +227,9 @@ fn compile<'a>(store: &Store, rule: &'a Rule) -> Result<Compiled<'a>, Configurat
             };
             ResolvedCheck::Attribute { definition, equals }
         }
+        Check::Text(check) => ResolvedCheck::Text(
+            ResolvedTextCheck::compile(store, check, object_type).map_err(error)?,
+        ),
         Check::RelatedCount {
             direction,
             relation_type,
@@ -240,7 +276,7 @@ fn relevant_links(store: &Store, rules: &[Compiled<'_>]) -> HashMap<LinkKey, Vec
                 relation_type,
                 ..
             } => Some((direction, relation_type)),
-            ResolvedCheck::Attribute { .. } => None,
+            ResolvedCheck::Attribute { .. } | ResolvedCheck::Text(_) => None,
         })
         .collect();
     let mut result: HashMap<_, Vec<_>> = HashMap::new();
@@ -271,7 +307,11 @@ fn relevant_links(store: &Store, rules: &[Compiled<'_>]) -> HashMap<LinkKey, Vec
     result
 }
 
-fn explicit_value<'a>(store: &'a Store, object: &Node, definition: NodeId) -> Option<&'a Node> {
+pub(super) fn explicit_value<'a>(
+    store: &'a Store,
+    object: &Node,
+    definition: NodeId,
+) -> Option<&'a Node> {
     object
         .children()
         .iter()
