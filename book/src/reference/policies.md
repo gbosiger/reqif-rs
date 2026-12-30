@@ -1,0 +1,98 @@
+# Declarative Policies
+
+Configure per-document checks on the validated ReqIF model without Lua or SQL:
+
+```toml
+[package.metadata.req]
+policies = [{ rules = "requirements/rules.toml" }]
+```
+
+Paths are relative to the owning manifest. `check`, `export`, and `index` run
+all configured policies after join, in workspace, selected root, and explicit
+include order. A policy error blocks validation and publication, even if a
+previously published index is still valid for its old inputs. Warnings only
+report violations. `--input` and the explicit `lua` command skip metadata
+policies. [Lua scripts](lua.md) and declarative files can share the ordered
+`policies` list.
+
+A rule selects all `SpecObject`s of one exact `object_type` ID. Each rule has
+a nonempty unique `id` within its file and one `require` table. Omitted
+`severity` defaults to `"error"`; `"warning"` is also supported. Omit
+`message` to report the reason for the failure, or set it to project-specific
+instructions. Diagnostics cite the rule, subject ID, and original source span
+when available. Unknown type, attribute and relation IDs are configuration
+errors even when there are no objects of the selected type.
+
+## Explicit values
+
+```toml
+[[rule]]
+id = "record.status"
+object_type = "SOT-REQUIREMENT"
+require = { attribute = "AD-STATUS" }
+
+[[rule]]
+id = "requirement.valid-status"
+object_type = "SOT-REQUIREMENT"
+require = { attribute = "AD-STATUS", equals = "valid" }
+```
+
+`attribute` is a definition ID owned by the selected object type. With no
+`equals` field, an explicit value passes regardless of its contents: `false`,
+`0`, and `""` are present. An omitted value fails, even when the definition
+has a default. In the equality example, an explicit `"valid"` passes;
+`"draft"` and an omitted status fail.
+
+Equality uses the definition's native value family. Use TOML booleans,
+integers, and numbers for the corresponding scalar values; an integer may be
+used for a real definition. Strings are compared as authored. Dates use
+quoted RFC 3339 strings and compare by instant. XHTML strings compare after
+the same normalization as authored XHTML. Enumeration operands are arrays
+of distinct literal IDs from the definition's datatype, compared without
+regard to order. Incompatible values are configuration errors.
+
+## Distinct related objects
+
+```toml
+[[rule]]
+id = "requirement.verification"
+object_type = "SOT-REQUIREMENT"
+message = "Link exactly one test or inspection."
+
+[rule.require]
+incoming = "SRT-VERIFIES"
+related_types = ["SOT-TEST", "SOT-INSPECTION"]
+min = 1
+max = 1
+```
+
+`incoming` selects relations whose target is the subject; `outgoing` selects
+relations whose source is the subject. Specify exactly one direction with an
+exact relation type ID. `related_types` lists exact object type IDs for the
+other endpoint; an omitted or empty list accepts any type. Count each
+eligible endpoint once, even when several relations lead to it. Supply at
+least one inclusive bound, `min` or `max`.
+
+Two links to the same test pass the example. One test and one inspection fail
+because there are two distinct eligible objects. A link of another type, or
+a link to an object of an ineligible type, does not contribute to the count.
+Use `min = 1` alone for at least one, or separate rules to require one object
+of each type. This rule does not require every endpoint to be eligible. On
+failure, available locations of counted endpoints are included as related
+evidence.
+
+The [policy demo](../examples/lua-policy-demo.md) contains a working
+translation from Lua. Rust callers can construct `reqif_policy::Rule` values
+or use `parse_toml`, then call `evaluate(&store, &rules)`. Evaluation does not
+open a snapshot or read source files. The `tools/bench-source-store/README.md`
+benchmark records explicit field and link-count evaluation separately from
+loading and joining: the two checks took a median **15.34 ms** against the
+19,000-object mixed-format fixture, excluding parsing, loading and join.
+
+## When to use Lua
+
+Use declarative rules for explicit values and typed link counts. Use a configured
+[Lua policy](lua.md) for checks that compare fields on different objects, require
+each endpoint to pass a condition, or attach custom evidence. Use `cargo req lua
+SCRIPT` for ad hoc reports. The S-Core demo is a working example of a
+project-owned policy with more specialized rule forms.

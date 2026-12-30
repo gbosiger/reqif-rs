@@ -1,0 +1,11 @@
+[[rule]]
+id = "requirement.valid-status"
+object_type = "SOT-REQUIREMENT"
+message = "requirements must have status valid"
+require = { attribute = "AD-STATUS", equals = "valid" }
+
+[[rule]]
+id = "requirement.verification"
+object_type = "SOT-REQUIREMENT"
+message = "requirements must have verification evidence"
+require = { incoming = "SRT-VERIFIES", min = 1 }

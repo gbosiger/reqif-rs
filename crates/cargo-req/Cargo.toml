@@ -18,4 +18,5 @@ reqif-yaml = { path = "../reqif-yaml" }
 reqif-md = { path = "../reqif-md" }
 reqif-rust = { path = "../reqif-rust" }
 reqif-lua = { path = "../reqif-lua" }
+reqif-policy = { path = "../reqif-policy" }
 reqif-xml = { path = "../reqif-xml" }

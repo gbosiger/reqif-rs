@@ -151,3 +151,25 @@ include fixture generation. Plans used the `(document, id)` primary key and
 the corresponding `(document, source_id)` or `(document, target_id)` endpoint
 index. Neighbor ordering sorts only the matching edges. These are warm-cache
 measurements, not cold-disk or arbitrary fan-out benchmarks.
+
+## Declarative rule evaluation (S-c6639c8b)
+
+From the workspace root, generate the same 19,000-object and 19,000-relation
+corpus, then run the separately timed rule phase:
+
+```sh
+scratch="$(mktemp -d)"
+PYTHONPATH=tools/bench-source-store python3 -c \
+  'from bench import generate; from pathlib import Path; import sys; generate(Path(sys.argv[1]), 2000, 8)' \
+  "$scratch/mixed-2000"
+REQIF_POLICY_BENCH_FIXTURE="$scratch/mixed-2000" \
+  cargo test --release --locked -p cargo-req --test policy_benchmark -- --ignored --nocapture
+```
+
+Dec 30, 2026 on the host above, the median of 25 release-mode trials was
+**15.34 ms** for an explicit-text-presence rule and an exactly-one-outgoing-link
+rule over all 19,000 objects. The measurement includes resolving both rules
+and building the in-memory lookup for their related objects. It excludes
+TOML policy parsing, source loading, join, and index publication; evaluation
+reads the already-joined model without SQL. The fixture has no violations
+and does not measure large diagnostic output.

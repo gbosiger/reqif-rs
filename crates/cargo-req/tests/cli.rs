@@ -267,6 +267,279 @@ fn lua_subcommand_runs_explicit_script_and_skips_metadata_policies() {
 }
 
 #[test]
+fn s_core_demo_enforces_its_policy_only_for_its_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/s-core-demo");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"score\", \"other\"]\nresolver = \"3\"\n",
+    )
+    .unwrap();
+    for (name, metadata) in [
+        (
+            "score",
+            fs::read_to_string(demo.join("Cargo.toml"))
+                .unwrap()
+                .split_once("[package.metadata.req]")
+                .unwrap()
+                .1
+                .to_owned(),
+        ),
+        (
+            "other",
+            "\nroot = true\nfiles = [\"document.toml\"]\n".into(),
+        ),
+    ] {
+        fs::create_dir_all(root.join(name).join("src")).unwrap();
+        fs::write(
+            root.join(name).join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[package.metadata.req]{metadata}"),
+        )
+        .unwrap();
+    }
+    let score = root.join("score");
+    fs::create_dir(score.join("generated")).unwrap();
+    for file in [
+        "document.toml",
+        "requirements.toml",
+        "generated/profile.toml",
+        "generated/policy.json",
+        "policy.lua",
+        "src/lib.rs",
+    ] {
+        fs::copy(demo.join(file), score.join(file)).unwrap();
+    }
+    fs::write(root.join("other/src/lib.rs"), "").unwrap();
+    fs::write(root.join("other/document.toml"), HEADER).unwrap();
+    let check = ["--package", "score", "check"];
+    assert!(success(&cli(root, &check)).contains("1 Lua policy script(s)"));
+
+    let source = score.join("src/lib.rs");
+    let original = fs::read_to_string(&source).unwrap();
+    fs::write(
+        &source,
+        original.replace("safety = \"QM\"", "safety = \"UNRECOGNIZED\""),
+    )
+    .unwrap();
+    let output = cli(root, &check);
+    failure(&output, "Lua policy validation failed");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.lines().any(|line| {
+            line.contains(&format!("{}:", source.display()))
+                && line.contains("error[s-core.option.safety] tool_req__resource_loader")
+                && line.contains("^(QM|ASIL_B)$")
+        }),
+        "{stderr}"
+    );
+    success(&cli(root, &["--package", "other", "check"]));
+
+    fs::write(&source, original).unwrap();
+    let data = score.join("generated/policy.json");
+    let mut policy: serde_json::Value = serde_json::from_slice(&fs::read(&data).unwrap()).unwrap();
+    policy["graph_checks"]["workproduct_aspice_40"]["unexpected"] = true.into();
+    fs::write(&data, serde_json::to_vec(&policy).unwrap()).unwrap();
+    failure(
+        &cli(root, &check),
+        "S-Core policy configuration: graph_checks.workproduct_aspice_40: unsupported field unexpected",
+    );
+    policy["graph_checks"] = serde_json::json!([]);
+    fs::write(&data, serde_json::to_vec(&policy).unwrap()).unwrap();
+    failure(
+        &cli(root, &check),
+        "S-Core policy configuration: graph_checks must be an object",
+    );
+}
+
+#[test]
+fn declarative_demo_agrees_with_lua_and_blocks_stale_index_refresh() {
+    let dir = project(
+        r#"[workspace.metadata.req]
+files = ["document.toml", "requirements.toml"]
+policies = [{ rules = "rules.toml" }]"#,
+    );
+    let root = dir.path();
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lua-policy-demo");
+    for file in [
+        "document.toml",
+        "requirements.toml",
+        "policy.lua",
+        "rules.toml",
+    ] {
+        fs::copy(demo.join(file), root.join(file)).unwrap();
+    }
+    let check = ["check"];
+    let lua = ["lua", "policy.lua"];
+    assert!(success(&cli(root, &check)).contains("1 declarative policy file(s)"));
+    success(&cli(root, &lua));
+    let index = ["index", "--output", "requirements.sqlite"];
+    success(&cli(root, &index));
+    let snapshot = root.join("requirements.sqlite");
+    let original = fs::read(&snapshot).unwrap();
+    let requirements = root.join("requirements.toml");
+    let valid = fs::read_to_string(&requirements).unwrap();
+    let (front, remaining) = valid.split_once("spec-relation =").unwrap();
+    let (_, back) = remaining.split_once("specification =").unwrap();
+
+    for (invalid, rule) in [
+        (
+            valid.replace(", values = {status = \"valid\"}", ""),
+            "requirement.valid-status",
+        ),
+        (
+            valid.replace("status = \"valid\"", "status = \"draft\""),
+            "requirement.valid-status",
+        ),
+        (
+            format!("{front}specification ={back}"),
+            "requirement.verification",
+        ),
+    ] {
+        fs::write(&requirements, invalid).unwrap();
+        let expected = format!("error[{rule}] REQ-LUA-001:");
+        let declarative = cli(root, &check);
+        failure(&declarative, &expected);
+        failure(&cli(root, &lua), &expected);
+        let stderr = String::from_utf8_lossy(&declarative.stderr);
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line.contains("requirements.toml:") && line.contains(&expected))
+        );
+        failure(&cli(root, &index), &expected);
+        assert_eq!(fs::read(&snapshot).unwrap(), original);
+    }
+}
+
+#[test]
+fn declarative_counts_deduplicate_eligible_objects_and_reject_bad_configuration() {
+    let dir = project(
+        r#"[workspace.metadata.req]
+files = ["graph.toml"]
+policies = [{ rules = "graph-rules.toml" }]"#,
+    );
+    let root = dir.path();
+    let graph = r#"
+[reqif]
+datatype = [{id = "TEXT", kind = "string"}]
+attribute-definition = [{id = "AD-STATUS", key = "status", datatype = "TEXT"}]
+spec-object-type = [{id = "REQ-TYPE", attributes = ["AD-STATUS"]},
+                    {id = "TEST-TYPE"}, {id = "INSPECTION-TYPE"}, {id = "OTHER-TYPE"}]
+spec-relation-type = [{id = "VERIFIES"}, {id = "REFERENCES"}]
+spec-object = [{id = "REQ", type = "REQ-TYPE"}, {id = "TEST", type = "TEST-TYPE"},
+               {id = "INSPECTION", type = "INSPECTION-TYPE"}, {id = "OTHER", type = "OTHER-TYPE"}]
+spec-relation = [
+    {id = "R1", type = "VERIFIES", source = "TEST", target = "REQ"},
+    {id = "R2", type = "VERIFIES", source = "TEST", target = "REQ"},
+    {id = "R3", type = "VERIFIES", source = "OTHER", target = "REQ"},
+    {id = "R4", type = "REFERENCES", source = "INSPECTION", target = "REQ"},
+]
+"#;
+    let rule = r#"
+[[rule]]
+id = "verification-count"
+object_type = "REQ-TYPE"
+require = { incoming = "VERIFIES", related_types = ["TEST-TYPE", "INSPECTION-TYPE"], min = 1, max = 1 }
+"#;
+    let input = root.join("graph.toml");
+    let policy = root.join("graph-rules.toml");
+    fs::write(&input, graph).unwrap();
+    fs::write(&policy, rule).unwrap();
+    success(&cli(root, &["check"]));
+    fs::write(
+        &input,
+        graph.replace("R4\", type = \"REFERENCES", "R4\", type = \"VERIFIES"),
+    )
+    .unwrap();
+    let result = cli(root, &["check"]);
+    failure(
+        &result,
+        "expected exactly 1 distinct eligible related objects; found 2",
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&result.stderr)
+            .matches("related: ")
+            .count(),
+        2
+    );
+    fs::write(&policy, rule.replace(", max = 1", "")).unwrap();
+    success(&cli(root, &["check"]));
+    fs::write(
+        &policy,
+        rule.replace(
+            "id = \"verification-count\"",
+            "id = \"verification-count\"\nseverity = \"warning\"",
+        ),
+    )
+    .unwrap();
+    let result = cli(root, &["check"]);
+    success(&result);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("warning[verification-count] REQ:"));
+
+    for (bad, expected) in [
+        (rule.replace("REQ-TYPE", "MISSING"), "not a SpecObjectType"),
+        (
+            rule.replace("VERIFIES", "MISSING"),
+            "not a SpecRelationType",
+        ),
+        (
+            rule.replace("INSPECTION-TYPE", "MISSING"),
+            "not a SpecObjectType",
+        ),
+        (
+            rule.replace("min = 1, max = 1", "min = 2, max = 1"),
+            "min no greater than max",
+        ),
+        (
+            r#"[[rule]]
+id = "status"
+object_type = "REQ-TYPE"
+require = { attribute = "MISSING" }"#
+                .to_owned(),
+            "attribute \"MISSING\" is not owned",
+        ),
+    ] {
+        fs::write(&policy, bad).unwrap();
+        failure(&cli(root, &["check"]), expected);
+    }
+}
+
+#[test]
+fn metadata_policy_receives_only_its_configured_json_data() {
+    let dir = project(
+        r#"[workspace.metadata.req]
+files = ["header.toml"]
+policies = ["plain.lua", { script = "policy.lua", data = "policy.json" }]"#,
+    );
+    let root = dir.path();
+    fs::write(root.join("plain.lua"), "assert(reqif.data == nil)").unwrap();
+    fs::write(
+        root.join("policy.lua"),
+        r#"
+assert(io == nil and loadfile == nil)
+assert(reqif.regex("^Q.")(reqif.data.allowed[1]))
+assert(getmetatable(reqif.data.allowed) == "json-array")
+assert(getmetatable(reqif.data) == nil)
+assert(reqif.data.enabled == false and reqif.data.limit == 0)
+"#,
+    )
+    .unwrap();
+    let data = root.join("policy.json");
+    let valid_json = r#"{"allowed":["QM"],"enabled":false,"limit":0}"#;
+    fs::write(&data, valid_json).unwrap();
+    assert!(success(&cli(root, &["check"])).contains("2 Lua policy script(s)"));
+    failure(
+        &cli(root, &["export", "--output", "policy.json"]),
+        "aliases input",
+    );
+    assert_eq!(fs::read_to_string(&data).unwrap(), valid_json);
+    fs::write(&data, "invalid JSON").unwrap();
+    failure(&cli(root, &["check"]), "policy.json");
+    success(&cli(root, &["--input", "header.toml", "check"]));
+}
+
+#[test]
 fn metadata_lua_policies_run_after_join_and_before_export() {
     let dir =
         project("[workspace.metadata.req]\nfiles = [\"header.toml\"]\npolicies = [\"pass.lua\"]");

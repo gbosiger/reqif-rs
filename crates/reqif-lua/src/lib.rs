@@ -10,6 +10,7 @@ use std::{
 use mlua::{
     Error as LuaError, HookTriggers, Lua, LuaOptions, StdLib, Table, Value as LuaValue, VmState,
 };
+use regex::RegexBuilder;
 use reqif_core::{
     events::Value,
     model::{
@@ -126,13 +127,34 @@ impl LuaPolicy {
     }
 
     pub fn run(&self, store: &Store) -> Result<Vec<PolicyDiagnostic>, PolicyError> {
-        self.run_inner(store).map_err(|source| PolicyError {
+        self.run_with_input(store, None)
+    }
+
+    /// Runs the policy with the supplied JSON data available as `reqif.data`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the JSON is invalid or if the policy fails to run.
+    pub fn run_with_json(
+        &self,
+        store: &Store,
+        json: &str,
+    ) -> Result<Vec<PolicyDiagnostic>, PolicyError> {
+        self.run_with_input(store, Some(json))
+    }
+
+    fn run_with_input(
+        &self,
+        store: &Store,
+        json: Option<&str>,
+    ) -> Result<Vec<PolicyDiagnostic>, PolicyError> {
+        self.run_inner(store, json).map_err(|source| PolicyError {
             script_name: self.name.clone(),
             source,
         })
     }
 
-    fn run_inner(&self, store: &Store) -> mlua::Result<Vec<PolicyDiagnostic>> {
+    fn run_inner(&self, store: &Store, json: Option<&str>) -> mlua::Result<Vec<PolicyDiagnostic>> {
         if self.memory_limit == 0 {
             return Err(LuaError::runtime("policy memory limit must be nonzero"));
         }
@@ -161,7 +183,15 @@ impl LuaPolicy {
 
         let data = Rc::new(PolicyData::from_store(store));
         let diagnostics = Rc::new(RefCell::new(Vec::new()));
-        install_api(&lua, data, Rc::clone(&diagnostics))?;
+        let api = install_api(&lua, data, Rc::clone(&diagnostics))?;
+        if let Some(json) = json {
+            let value: serde_json::Value =
+                serde_json::from_str(json).map_err(LuaError::external)?;
+            let array_metatable = lua.create_table()?;
+            array_metatable.set("__metatable", "json-array")?;
+            api.set("data", json_value(&lua, &value, &array_metatable)?)?;
+        }
+        lua.globals().set("reqif", api)?;
 
         let budget = Rc::new(InstructionBudget {
             limit: self.instruction_limit,
@@ -347,9 +377,10 @@ fn install_api(
     lua: &Lua,
     data: Rc<PolicyData>,
     diagnostics: Rc<RefCell<Vec<PolicyDiagnostic>>>,
-) -> mlua::Result<()> {
+) -> mlua::Result<Table> {
     let reqif = lua.create_table()?;
     reqif.set("api_version", 1)?;
+    reqif.set("regex", regex_compiler(lua)?)?;
 
     let query_data = Rc::clone(&data);
     reqif.set(
@@ -460,7 +491,70 @@ fn install_api(
         })?,
     )?;
 
-    lua.globals().set("reqif", reqif)
+    Ok(reqif)
+}
+
+fn regex_compiler(lua: &Lua) -> mlua::Result<mlua::Function> {
+    // Compiled expressions live outside the VM allocator. Bound both the
+    // number of compilations and the size of each automaton and search cache.
+    const MAX_COMPILATIONS: u32 = 128;
+    const MAX_PATTERN_BYTES: usize = 1024;
+    const REGEX_SIZE_LIMIT: usize = 64 * 1024;
+
+    let compilations = Cell::new(0);
+    lua.create_function(move |lua, pattern: String| {
+        if pattern.len() > MAX_PATTERN_BYTES {
+            return Err(LuaError::runtime("policy regex pattern is too long"));
+        }
+        if compilations.get() >= MAX_COMPILATIONS {
+            return Err(LuaError::runtime("policy regex compilation limit exceeded"));
+        }
+        compilations.set(compilations.get() + 1);
+        let regex = RegexBuilder::new(&pattern)
+            .size_limit(REGEX_SIZE_LIMIT)
+            .dfa_size_limit(REGEX_SIZE_LIMIT)
+            .build()
+            .map_err(LuaError::external)?;
+        lua.create_function(move |_, text: mlua::String| Ok(regex.is_match(&text.to_str()?)))
+    })
+}
+
+fn json_value(
+    lua: &Lua,
+    value: &serde_json::Value,
+    array_metatable: &Table,
+) -> mlua::Result<LuaValue> {
+    use serde_json::Value as Json;
+
+    Ok(match value {
+        Json::Null => LuaValue::NULL,
+        Json::Bool(value) => LuaValue::Boolean(*value),
+        Json::String(value) => LuaValue::String(lua.create_string(value)?),
+        Json::Number(value) => {
+            if let Some(value) = value.as_i64() {
+                LuaValue::Integer(value)
+            } else {
+                LuaValue::Number(value.as_f64().ok_or_else(|| {
+                    LuaError::runtime("JSON number is outside Lua's numeric range")
+                })?)
+            }
+        }
+        Json::Array(values) => {
+            let table = lua.create_table_with_capacity(values.len(), 0)?;
+            table.set_metatable(Some(array_metatable.clone()))?;
+            for (index, value) in values.iter().enumerate() {
+                table.raw_set(index + 1, json_value(lua, value, array_metatable)?)?;
+            }
+            LuaValue::Table(table)
+        }
+        Json::Object(values) => {
+            let table = lua.create_table_with_capacity(0, values.len())?;
+            for (key, value) in values {
+                table.raw_set(key.as_str(), json_value(lua, value, array_metatable)?)?;
+            }
+            LuaValue::Table(table)
+        }
+    })
 }
 
 fn snapshot_list(

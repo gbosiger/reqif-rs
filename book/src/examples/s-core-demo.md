@@ -22,6 +22,9 @@ cargo run -p cargo-req -- --package reqif-s-core-demo check
 ```
 
 ReqIF validation enforces the generated structure, ownership, datatypes, and links.
-The generated `policy.json` is the input for a separate S-Core semantic validator;
-the CLI does not claim that core validation enforces upstream regex, wording,
-graph, or endpoint policies.
+After validation, the demo's configured Lua policy reads the generated
+`policy.json` and enforces the pinned field, ID, link, graph, and wording rules.
+For example, `safety = "UNRECOGNIZED"` on `tool_req__resource_loader` fails the
+project check with the rule and its Rust source location. The S-Core rules run
+only for documents configured to use them. The demo README describes the paired
+tests against the upstream evaluator and the rules outside this policy file.

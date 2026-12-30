@@ -1,0 +1,6 @@
+2026-12-29T11:33:52.224Z	v2	created		backlog	
+2026-12-30T14:03:36.769Z	v2	started	backlog	wip	
+2026-12-30T14:04:15.799Z	v2	reviewed	wip	review	
+2026-12-30T14:04:15.878Z	v2	accepted	review	implemented	
+2026-12-30T14:04:16.155Z	v2	committed	implemented	done	
+2026-12-30T14:05:01.563Z	v2	archived	done		

@@ -15,7 +15,7 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum, error:
 use reqif_core::{
     loader::{LoadRequest, ResourceLoader, load_resources},
     model::kinds::ReqIfNodeKind,
-    store::{Diagnostic, Store},
+    store::{Diagnostic, Location, Store},
 };
 
 #[derive(Parser)]
@@ -132,11 +132,71 @@ fn main() -> ExitCode {
 #[derive(Default)]
 struct ReqMetadata {
     files: Vec<String>,
-    policies: Vec<String>,
+    policies: Vec<PolicyInput>,
     sources: bool,
     root: bool,
     includes: Vec<String>,
     source_hierarchy: bool,
+}
+
+#[derive(Clone)]
+enum PolicyInput {
+    Lua {
+        script: PathBuf,
+        data: Option<PathBuf>,
+    },
+    Rules(PathBuf),
+}
+
+impl PolicyInput {
+    fn parse(value: &serde_json::Value, owner: &str) -> Result<Self, Box<dyn Error>> {
+        let path = |value: &serde_json::Value| {
+            value
+                .as_str()
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+        };
+        if let Some(script) = path(value) {
+            return Ok(Self::Lua { script, data: None });
+        }
+        if let Some(fields) = value.as_object() {
+            if fields.len() == 1
+                && let Some(rules) = fields.get("rules").and_then(path)
+            {
+                return Ok(Self::Rules(rules));
+            }
+            if fields.len() == 2
+                && let Some(script) = fields.get("script").and_then(path)
+                && let Some(data) = fields.get("data").and_then(path)
+            {
+                return Ok(Self::Lua {
+                    script,
+                    data: Some(data),
+                });
+            }
+        }
+        Err(format!(
+            "{owner}: metadata.req.policies entries must be a nonempty Lua path, a script/data table, or a rules table"
+        ).into())
+    }
+
+    fn relative_to(&self, base: &Path) -> Self {
+        match self {
+            Self::Lua { script, data } => Self::Lua {
+                script: base.join(script),
+                data: data.as_ref().map(|path| base.join(path)),
+            },
+            Self::Rules(path) => Self::Rules(base.join(path)),
+        }
+    }
+
+    fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        let (file, data) = match self {
+            Self::Lua { script, data } => (script, data.as_ref()),
+            Self::Rules(path) => (path, None),
+        };
+        std::iter::once(file).chain(data)
+    }
 }
 
 fn metadata_req(metadata: &serde_json::Value, owner: &str) -> Result<ReqMetadata, Box<dyn Error>> {
@@ -187,7 +247,15 @@ fn metadata_req(metadata: &serde_json::Value, owner: &str) -> Result<ReqMetadata
             .collect()
     };
     let files = strings("files")?;
-    let policies = strings("policies")?;
+    let policies = match req.get("policies") {
+        None => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .ok_or_else(|| format!("{owner}: metadata.req.policies must be an array"))?
+            .iter()
+            .map(|value| PolicyInput::parse(value, owner))
+            .collect::<Result<_, _>>()?,
+    };
     if req.get("files").is_none()
         && !sources
         && req.get("root").is_none()
@@ -260,7 +328,7 @@ fn source_files(base: &Path, paths: &mut Vec<PathBuf>) -> Result<(), Box<dyn Err
 struct DocumentInputs {
     paths: Vec<PathBuf>,
     packages: std::collections::HashMap<PathBuf, String>,
-    policies: Vec<PathBuf>,
+    policies: Vec<PolicyInput>,
     name: String,
     source_hierarchy: bool,
 }
@@ -277,7 +345,7 @@ fn add_package_files(
     paths: &mut Vec<PathBuf>,
     discovered: &mut Vec<(PathBuf, String)>,
     packages: &mut std::collections::HashMap<PathBuf, String>,
-    policies: &mut Vec<PathBuf>,
+    policies: &mut Vec<PolicyInput>,
 ) -> Result<(), Box<dyn Error>> {
     let base = package
         .manifest_path
@@ -290,7 +358,7 @@ fn add_package_files(
             .or_insert_with(|| package.name.to_string());
         paths.push(path);
     }
-    policies.extend(req.policies.iter().map(|policy| base.join(policy)));
+    policies.extend(req.policies.iter().map(|policy| policy.relative_to(base)));
     if scan_sources {
         let mut member_sources = Vec::new();
         source_files(base, &mut member_sources)?;
@@ -326,14 +394,14 @@ fn root_document(
     root: &Package,
     configs: &std::collections::HashMap<String, ReqMetadata>,
     packages: &std::collections::HashMap<String, &Package>,
-    workspace_policies: &[PathBuf],
+    workspace_policies: &[PolicyInput],
     workspace_sources: bool,
 ) -> Result<DocumentInputs, Box<dyn Error>> {
     struct Collected {
         paths: Vec<PathBuf>,
         discovered: Vec<(PathBuf, String)>,
         packages: std::collections::HashMap<PathBuf, String>,
-        policies: Vec<PathBuf>,
+        policies: Vec<PolicyInput>,
         workspace_sources: bool,
     }
 
@@ -447,7 +515,7 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
         let workspace_policies: Vec<_> = workspace_req
             .policies
             .iter()
-            .map(|policy| locator_root.join(policy))
+            .map(|policy| policy.relative_to(&locator_root))
             .collect();
         let mut members: Vec<_> = metadata
             .packages
@@ -540,7 +608,12 @@ fn inputs(cli: &Cli) -> Result<Inputs, Box<dyn Error>> {
                     .or_insert_with(|| member.name.to_string());
                 paths.push(path);
             }
-            policies.extend(config.policies.iter().map(|policy| base.join(policy)));
+            policies.extend(
+                config
+                    .policies
+                    .iter()
+                    .map(|policy| policy.relative_to(base)),
+            );
             if workspace_req.sources || config.sources {
                 let mut member_sources = Vec::new();
                 source_files(base, &mut member_sources)?;
@@ -595,25 +668,81 @@ fn diagnostics(errors: Vec<Diagnostic>) -> String {
         .join("\n")
 }
 
-fn run_lua_policy(store: &Store, path: &Path, allow_print: bool) -> Result<bool, Box<dyn Error>> {
+fn run_lua_policy(
+    store: &Store,
+    path: &Path,
+    data: Option<&Path>,
+    allow_print: bool,
+) -> Result<bool, Box<dyn Error>> {
     let script =
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let policy =
         reqif_lua::LuaPolicy::new(path.display().to_string(), script).with_print(allow_print);
-    let diagnostics = policy.run(store)?;
+    let diagnostics = if let Some(data) = data {
+        let json = std::fs::read_to_string(data)
+            .map_err(|error| format!("{}: {error}", data.display()))?;
+        policy
+            .run_with_json(store, &json)
+            .map_err(|error| format!("{}: {error}", data.display()))?
+    } else {
+        policy.run(store)?
+    };
     let mut failed = false;
     for diagnostic in diagnostics {
-        let severity = match diagnostic.severity {
-            reqif_lua::Severity::Error => {
-                failed = true;
-                "error"
-            }
-            reqif_lua::Severity::Warning => "warning",
-        };
+        let error = diagnostic.severity == reqif_lua::Severity::Error;
+        failed |= error;
+        PolicyReport {
+            error,
+            rule: &diagnostic.rule,
+            subject: diagnostic.subject.as_deref(),
+            message: &diagnostic.message,
+            location: diagnostic.location.as_ref(),
+            related: &diagnostic.related,
+        }
+        .emit(path);
+    }
+    Ok(failed)
+}
+
+fn run_rule_policy(store: &Store, path: &Path) -> Result<bool, Box<dyn Error>> {
+    let input =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let config_error = |error| format!("{}: policy configuration: {error}", path.display());
+    let rules = reqif_policy::parse_toml(&input).map_err(config_error)?;
+    let diagnostics = reqif_policy::evaluate(store, &rules).map_err(config_error)?;
+    let mut failed = false;
+    for diagnostic in diagnostics {
+        let error = diagnostic.severity == reqif_policy::Severity::Error;
+        failed |= error;
+        PolicyReport {
+            error,
+            rule: &diagnostic.rule,
+            subject: Some(&diagnostic.subject),
+            message: &diagnostic.message,
+            location: Some(&diagnostic.location),
+            related: &diagnostic.related,
+        }
+        .emit(path);
+    }
+    Ok(failed)
+}
+
+struct PolicyReport<'a> {
+    error: bool,
+    rule: &'a str,
+    subject: Option<&'a str>,
+    message: &'a str,
+    location: Option<&'a Location>,
+    related: &'a [Location],
+}
+
+impl PolicyReport<'_> {
+    fn emit(&self, path: &Path) {
+        let severity = if self.error { "error" } else { "warning" };
         let mut at = String::new();
-        if let Some(location) = diagnostic.location {
+        if let Some(location) = self.location {
             at.push_str(&format!("{}", location.path.display()));
-            if let Some(span) = location.span {
+            if let Some(span) = &location.span {
                 at.push_str(&format!(":{}..{}", span.start, span.end));
             }
             at.push_str(": ");
@@ -621,23 +750,21 @@ fn run_lua_policy(store: &Store, path: &Path, allow_print: bool) -> Result<bool,
         eprintln!(
             "{}: {at}{severity}[{}]{}: {}",
             path.display(),
-            diagnostic.rule,
-            diagnostic
-                .subject
-                .as_deref()
+            self.rule,
+            self.subject
                 .map(|subject| format!(" {subject}"))
                 .unwrap_or_default(),
-            diagnostic.message
+            self.message
         );
-        for related in diagnostic.related {
+        for related in self.related {
             let span = related
                 .span
+                .as_ref()
                 .map(|span| format!(":{}..{}", span.start, span.end))
                 .unwrap_or_default();
             eprintln!("  related: {}{span}", related.path.display());
         }
     }
-    Ok(failed)
 }
 
 fn reject_output_alias(output: &Path, input_paths: &[&PathBuf]) -> Result<(), Box<dyn Error>> {
@@ -698,7 +825,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let all_paths: Vec<_> = inputs
         .documents
         .iter()
-        .flat_map(|document| document.paths.iter().chain(&document.policies))
+        .flat_map(|document| {
+            document
+                .paths
+                .iter()
+                .chain(document.policies.iter().flat_map(PolicyInput::paths))
+        })
         .collect();
     if indexing || (destination && inputs.documents.len() == 1) {
         reject_output_alias(&cli.output, &all_paths)?;
@@ -772,37 +904,52 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             resource_count,
         ))
     }).collect::<Result<Vec<_>, _>>()?;
-    let mut policy_counts = vec![0; stores.len()];
-    let mut policy_failed = false;
+    let mut policy_counts = vec![(0, 0); stores.len()];
+    let mut lua_failed = false;
+    let mut rules_failed = false;
     match &cli.command {
         Command::Lua { script } => {
             for (store, _, _) in &stores {
-                policy_failed |= run_lua_policy(store, script, true)?;
+                lua_failed |= run_lua_policy(store, script, None, true)?;
             }
         }
         Command::Check | Command::Export | Command::Index => {
             for (index, (store, document, _)) in stores.iter().enumerate() {
-                policy_counts[index] = document.policies.len();
                 for policy in &document.policies {
-                    policy_failed |= run_lua_policy(store, policy, false)?;
+                    match policy {
+                        PolicyInput::Lua { script, data } => {
+                            policy_counts[index].0 += 1;
+                            lua_failed |= run_lua_policy(store, script, data.as_deref(), false)?;
+                        }
+                        PolicyInput::Rules(path) => {
+                            policy_counts[index].1 += 1;
+                            rules_failed |= run_rule_policy(store, path)?;
+                        }
+                    }
                 }
             }
         }
         Command::Query(_) => unreachable!("query runs without loading documents"),
     }
-    if policy_failed {
+    if rules_failed {
+        return Err("declarative policy validation failed".into());
+    }
+    if lua_failed {
         return Err("Lua policy validation failed".into());
     }
 
     match cli.command {
         Command::Check => {
             for (index, (store, document, resource_count)) in stores.into_iter().enumerate() {
-                let policy_count = policy_counts[index];
-                let policy_summary = if policy_count == 0 {
-                    ".".to_owned()
-                } else {
-                    format!(", {policy_count} Lua policy script(s).")
-                };
+                let (lua_count, rule_count) = policy_counts[index];
+                let mut policy_summary = String::new();
+                if lua_count != 0 {
+                    policy_summary.push_str(&format!(", {lua_count} Lua policy script(s)"));
+                }
+                if rule_count != 0 {
+                    policy_summary.push_str(&format!(", {rule_count} declarative policy file(s)"));
+                }
+                policy_summary.push('.');
                 if inputs.documents.len() == 1 {
                     writeln!(
                         io::stdout().lock(),
