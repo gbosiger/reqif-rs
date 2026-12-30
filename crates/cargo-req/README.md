@@ -1,7 +1,7 @@
 # cargo-req
 
 `cargo-req` discovers project requirement resources, validates the assembled ReqIF
-document, runs configured Lua policy, and exports ReqIF XML or a local SQLite index.
+document, runs configured policies, and exports ReqIF XML or a local SQLite index.
 
 ```sh
 cargo req --package my-package check
@@ -13,7 +13,8 @@ cargo req --package my-package lua scripts/report.lua
 ```
 
 `--input` overrides Cargo metadata discovery. Without it, configure package roots,
-ordered files, Lua policies, source scanning, and included workspace fragments through
+ordered files, [TOML rules](../../book/src/reference/policies.md) or Lua policies,
+source scanning, and included workspace fragments through
 `[package.metadata.req]`.
 
 Set `source-hierarchy = true` on a selected root to generate a dedicated ReqIF
@@ -26,7 +27,7 @@ resources. YAML uses the compact authoring model; Markdown extracts recognized
 ReqIF fences and does not render prose. Marker-free Markdown is omitted. The
 `sources = true` metadata option scans Rust only, so YAML and Markdown must be
 listed in `files`. After core model validation, `check`, `export`, and `index` run
-metadata-configured Lua policies. The `lua` subcommand skips those policies and
+metadata-configured policies. The `lua` subcommand skips those policies and
 runs one explicit script for ad hoc queries. Project tests remain separate. File
 export rejects output paths that alias an input or policy and writes and flushes
 all temporary XML files before replacing any outputs. Each replacement is atomic;

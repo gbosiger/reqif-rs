@@ -23,7 +23,7 @@ YAML is compact authoring input, and Markdown extracts recognized ReqIF fences
 without rendering other content. Marker-free Markdown and Rust resources are
 omitted. Stdin input is not supported.
 
-`check` reports joined resources, `SpecObject`s, total nodes, and configured Lua
+`check` reports joined resources, `SpecObject`s, total nodes, and configured
 policy count. It runs metadata policies after every selected document has joined;
 project-specific Rust tests remain separate.
 
@@ -34,8 +34,8 @@ replacing any outputs. Existing outputs survive validation or staging failures.
 Each file replacement is atomic; if a later replacement fails, earlier files
 may already have been updated.
 
-`check`, `export`, and `index` run metadata-configured Lua policies. Policy
-errors and Lua execution failures stop the command; warnings do not. Policies
+`check`, `export`, and `index` run metadata-configured [TOML rules](policies.md)
+and Lua policies. Policy errors and Lua execution failures stop the command; warnings do not. Policies
 run before writing XML or publishing an index. Use
 `cargo req --package NAME lua SCRIPT` to load and join a document, skip metadata
 policies, and run one explicit script with `print` enabled.

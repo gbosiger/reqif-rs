@@ -123,6 +123,7 @@ dependencies = [
  "reqif-core",
  "reqif-lua",
  "reqif-md",
+ "reqif-policy",
  "reqif-rust",
  "reqif-toml",
  "reqif-xml",
@@ -633,6 +634,16 @@ dependencies = [
  "pulldown-cmark",
  "reqif-core",
  "reqif-yaml",
+]
+
+[[package]]
+name = "reqif-policy"
+version = "0.1.3"
+dependencies = [
+ "reqif-core",
+ "serde",
+ "time",
+ "toml",
 ]
 
 [[package]]

@@ -1,0 +1,13 @@
+[package]
+name = "reqif-policy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Declarative checks over validated ReqIF documents"
+
+[dependencies]
+reqif-core = { path = "../reqif-core" }
+serde = { version = "1", features = ["derive"] }
+time = { version = "0.3", features = ["parsing"] }
+toml = "1"

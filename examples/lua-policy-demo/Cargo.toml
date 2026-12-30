@@ -8,4 +8,4 @@ publish = false
 [package.metadata.req]
 root = true
 files = ["document.toml", "requirements.toml"]
-policies = ["policy.lua"]
+policies = [{ rules = "rules.toml" }]

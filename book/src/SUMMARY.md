@@ -13,6 +13,7 @@
 - [Reference](reference/README.md)
     - [Command Line](reference/cli.md)
     - [Querying a Store](reference/querying.md)
+    - [Declarative Policies](reference/policies.md)
     - [Lua Policies](reference/lua.md)
     - [Source Provenance](reference/provenance.md)
     - [Supported Profile](reference/supported-profile.md)

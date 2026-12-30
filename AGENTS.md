@@ -484,7 +484,7 @@ cargo req --package reqif-lua-policy-demo lua examples/lua-policy-demo/report.lu
 
 Without explicit inputs, `cargo metadata --no-deps` selects package document roots.
 `[package.metadata.req]` accepts `root`, `files`, `sources`, `source-hierarchy`,
-ordered `includes`, and ordered Lua `policies`.
+ordered `includes`, and ordered `policies`.
 A selected root loads its files/sources, then each explicitly included workspace
 package's files/sources. The ReqIF header is ordinary authored input and the
 assembled document must contain exactly one; included packages are headerless
@@ -535,7 +535,7 @@ includes all `SpecObject`s. The Lua policy demo loads two TOML resources, has tw
 `SpecObject`s, and runs one metadata policy; its explicit report script is not an
 automatic policy.
 
-Metadata-configured Lua policies run in deterministic workspace/root/include order
+Metadata-configured TOML rules and Lua policies run in deterministic workspace/root/include order
 after every selected document has joined successfully and before `check` output or
 XML or SQLite output. Policy files are package-relative, are not resources, and do not
 affect resource counts. Policy errors and script failures stop check, export, and
@@ -546,7 +546,9 @@ Lua 5.4 VM with API version 1, detached identifier-based snapshots, no mutable S
 access, and no filesystem/process/package/debug/dynamic-code facilities. Lua's
 allocator limit and instruction hook do not account for Rust-side work, including
 snapshot preparation and diagnostic storage. They are not a wall-clock deadline.
-See `reqif-lua` for the query/report API.
+Use `{ rules = "rules.toml" }` to select a declarative policy. `reqif-policy`
+evaluates explicit field checks and distinct typed endpoint counts directly on
+the current joined store. See `reqif-lua` for the script query/report API.
 
 `check` prints resource/object/node/policy counts after validation. `export` defaults
 to XML on stdout (`--output -`); diagnostics go
