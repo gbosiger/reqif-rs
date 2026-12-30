@@ -3,13 +3,13 @@
   "id": "E-e76f51f2",
   "kind": "epic",
   "title": "Query project requirements from a local index",
-  "status": "backlog",
+  "status": "done",
   "parent": null,
   "depends_on": [],
-  "implementer": null,
-  "reviewer": null,
-  "branch": null,
-  "base_branch": null
+  "implementer": "agent",
+  "reviewer": "agent",
+  "branch": "feature/E-e76f51f2-query-project-requirements-from-a-local-index",
+  "base_branch": "master"
 }
 ---
 # Query project requirements from a local index
@@ -38,8 +38,23 @@ See the [existing query API](../../../book/src/reference/querying.md),
 
 ## Acceptance criteria
 
-- [ ] After indexing `reqif-coverage-demo` once, an agent can use the documented
+- [x] After indexing `reqif-coverage-demo` once, an agent can use the documented
   read-only queries to find `SWRS-DEMO-ADD`, cite its declaration and its
   `IMPL-FN-ADD` implementation link at distinct source locations, and follow a
   selected link type for impact analysis without reloading the project for each
   question. Missing evidence and incomplete traversal are visible in the answer.
+
+## Verification
+
+The [query skill](../../../.agents/skills/reqif-query/SKILL.md) was exercised
+against the real coverage demo, including its distinct Rust requirement,
+implementation and test locations, no matching implementation, and a bounded
+trace. The synthetic and mixed-format tests verify lookups without source
+loading, cycles, and incomplete bounds. The measured 19,000-object rebuild and warm
+queries are recorded in the [benchmark](../../../tools/bench-source-store/README.md).
+All 268 workspace tests and doctests passed on Rust 1.91.
+
+
+## Acceptance record
+
+2026-12-30T13:52:32+00:00 — agent: Verified the coverage demo end to end using the agent skill: separate declaration, implementation and test source positions, missing evidence, and a typed bounded path. Mixed-format performance is recorded. Rust 1.91 passed 268 workspace tests and doctests.

@@ -1,3 +1,6 @@
+mod query;
+mod snapshot;
+
 use std::{
     collections::HashSet,
     error::Error,
@@ -19,7 +22,7 @@ use reqif_core::{
 #[command(
     name = "cargo req",
     version,
-    about = "Check project requirements, run Lua policy, and export ReqIF XML"
+    about = "Check, export, index, and query project requirements"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -31,18 +34,18 @@ struct Cli {
     #[arg(long, global = true)]
     jobs: Option<NonZeroUsize>,
     /// Input file relative to the current directory; repeat to override discovery.
-    #[arg(long, global = true, value_name = "FILE", conflicts_with_all = ["package", "workspace"])]
+    #[arg(long, global = true, value_name = "FILE")]
     input: Vec<PathBuf>,
     /// Package whose requirement document to load; repeat to select multiple roots.
-    #[arg(short = 'p', long, global = true, value_name = "PACKAGE", conflicts_with_all = ["input", "workspace"])]
+    #[arg(short = 'p', long, global = true, value_name = "PACKAGE")]
     package: Vec<String>,
     /// Load every package marked metadata.req.root = true as a separate document.
-    #[arg(long, global = true, conflicts_with_all = ["input", "package"])]
+    #[arg(long, global = true)]
     workspace: bool,
     /// Export format.
     #[arg(long, global = true, value_enum, default_value = "xml")]
     format: Format,
-    /// Export destination; '-' writes to stdout.
+    /// Export or index destination; '-' writes XML to stdout for export only.
     #[arg(long, global = true, default_value = "-", value_name = "PATH")]
     output: PathBuf,
 }
@@ -53,6 +56,10 @@ enum Command {
     Check,
     /// Load, validate, and export the merged document.
     Export,
+    /// Write a local SQLite index of the selected validated documents.
+    Index,
+    /// Read a previously built index without loading the project.
+    Query(query::QueryArgs),
     /// Load the document and run one Lua script without metadata policies.
     Lua {
         #[arg(value_name = "SCRIPT")]
@@ -97,8 +104,7 @@ fn main() -> ExitCode {
     {
         cli.package.extend(packages.cloned());
     }
-    // Clap checks conflicts within each command level. Check the merged selectors
-    // before explicit input or package discovery can take precedence.
+    // Validate the merged selectors, including conflicts across command levels.
     let mut selectors = [
         (!cli.input.is_empty(), "--input"),
         (!cli.package.is_empty(), "--package"),
@@ -724,6 +730,27 @@ fn reject_output_alias(output: &Path, input_paths: &[&PathBuf]) -> Result<(), Bo
 }
 
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
+    if let Command::Query(args) = cli.command {
+        if cli.manifest_path.is_some()
+            || cli.jobs.is_some()
+            || !cli.input.is_empty()
+            || !cli.package.is_empty()
+            || cli.workspace
+            || cli.output != Path::new("-")
+        {
+            return Err(
+                "query takes an index and optional document, not project loading or output options"
+                    .into(),
+            );
+        }
+        return query::run(args, io::stdout().lock());
+    }
+    let indexing = matches!(&cli.command, Command::Index);
+    if indexing && cli.output == Path::new("-") {
+        return Err(
+            "index requires --output FILE; a SQLite index cannot be written to stdout".into(),
+        );
+    }
     let inputs = inputs(&cli)?;
     let destination = matches!(&cli.command, Command::Export) && cli.output != Path::new("-");
     if matches!(&cli.command, Command::Export) && inputs.documents.len() > 1 && !destination {
@@ -748,7 +775,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 .chain(document.policies.iter().flat_map(PolicyInput::paths))
         })
         .collect();
-    if destination && inputs.documents.len() == 1 {
+    if indexing || (destination && inputs.documents.len() == 1) {
         reject_output_alias(&cli.output, &all_paths)?;
     }
     let jobs = cli
@@ -828,7 +855,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 policy_failed |= run_lua_policy(store, script, None, true)?;
             }
         }
-        Command::Check | Command::Export => {
+        Command::Check | Command::Export | Command::Index => {
             for (index, (store, document, _)) in stores.iter().enumerate() {
                 policy_counts[index] = document.policies.len();
                 for policy in &document.policies {
@@ -837,6 +864,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 }
             }
         }
+        Command::Query(_) => unreachable!("query runs without loading documents"),
     }
     if policy_failed {
         return Err("Lua policy validation failed".into());
@@ -903,7 +931,23 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
                 file.persist(output)?;
             }
         }
+        Command::Index => {
+            snapshot::write(
+                &cli.output,
+                &inputs.locator_root,
+                stores
+                    .iter()
+                    .map(|(store, document, _)| (document.name.as_str(), store)),
+            )?;
+            writeln!(
+                io::stdout().lock(),
+                "Indexed {} document(s) to {}.",
+                stores.len(),
+                cli.output.display(),
+            )?;
+        }
         Command::Lua { .. } => {}
+        Command::Query(_) => unreachable!("query runs without loading documents"),
     }
     Ok(())
 }

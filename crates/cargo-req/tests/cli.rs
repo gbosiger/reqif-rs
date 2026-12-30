@@ -1208,6 +1208,374 @@ fn multi_root_export_project() -> TempDir {
 }
 
 #[test]
+fn index_keeps_roots_separate_and_refreshes_only_after_policies_pass() {
+    let dir = multi_root_export_project();
+    for (name, priority) in [("first", 1), ("second", 2)] {
+        fs::write(
+            dir.path().join(name).join("document.toml"),
+            format!(
+                r#"
+[reqif]
+datatype = [{{id = "PRIORITY", kind = "integer"}}]
+attribute-definition = [{{id = "AD-PRIORITY", key = "priority", datatype = "PRIORITY"}}]
+spec-object-type = [{{id = "REQ-TYPE", attributes = ["AD-PRIORITY"]}}]
+spec-relation-type = [{{id = "TRACE"}}]
+spec-object = [
+    {{id = "REQ", type = "REQ-TYPE", values = {{priority = {priority}}}}},
+    {{id = "TARGET-{name}", type = "REQ-TYPE"}},
+]
+spec-relation = [{{id = "REL", type = "TRACE", source = "REQ", target = "TARGET-{name}"}}]
+"#
+            ),
+        )
+        .unwrap();
+    }
+    let manifest = dir.path().join("second/Cargo.toml");
+    let mut metadata = fs::read_to_string(&manifest).unwrap();
+    metadata.push_str("policies = [\"policy.lua\"]\n");
+    fs::write(manifest, metadata).unwrap();
+    let policy = dir.path().join("second/policy.lua");
+    fs::write(&policy, "").unwrap();
+
+    failure(
+        &cli(dir.path(), &["index", "--workspace"]),
+        "requires --output",
+    );
+    failure(
+        &cli(
+            dir.path(),
+            &["index", "--workspace", "--output", "first/document.toml"],
+        ),
+        "aliases input",
+    );
+    failure(
+        &cli(
+            dir.path(),
+            &["index", "--workspace", "--output", "output/first.reqif"],
+        ),
+        "refusing to overwrite non-index file",
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("output/first.reqif")).unwrap(),
+        "old first"
+    );
+    let args = ["index", "--workspace", "--output", "requirements.sqlite"];
+    assert!(success(&cli(dir.path(), &args)).contains("Indexed 2 document(s)"));
+    let path = dir.path().join("requirements.sqlite");
+    let original = fs::read(&path).unwrap();
+    let query = |args: &[&str]| {
+        cli(
+            dir.path(),
+            &[&["query", "--index", "requirements.sqlite"][..], args].concat(),
+        )
+    };
+    failure(&query(&["get", "REQ"]), "multiple documents");
+    let scopes: serde_json::Value = serde_json::from_slice(&query(&["documents"]).stdout).unwrap();
+    assert_eq!(scopes["documents"], serde_json::json!(["first", "second"]));
+    let request = ["--document", "second", "get", "REQ"];
+    let record: serde_json::Value = serde_json::from_str(&success(&query(&request))).unwrap();
+    assert_eq!(record["object"]["values"]["AD-PRIORITY"]["value"], 2);
+    failure(
+        &query(&["--document", "missing", "get", "REQ"]),
+        "unknown document",
+    );
+    failure(
+        &query(&["--document", "first", "get", "TARGET-second"]),
+        "unknown object",
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    {
+        let db = rusqlite::Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let schema_version: i64 = db
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(schema_version, 1);
+        let (root_path, built_at): (String, String) = db
+            .query_row("SELECT root_path, built_at FROM snapshot", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(
+            Path::new(&root_path).canonicalize().unwrap(),
+            dir.path().canonicalize().unwrap()
+        );
+        assert!(built_at.ends_with('Z'), "{built_at}");
+        for (name, priority) in [("first", 1), ("second", 2)] {
+            let values: String = db
+                .query_row(
+                    "SELECT values_json FROM objects
+                     WHERE document = ?1 AND id = 'REQ' AND type_id = 'REQ-TYPE'",
+                    [name],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let values: serde_json::Value = serde_json::from_str(&values).unwrap();
+            assert_eq!(
+                values["AD-PRIORITY"],
+                serde_json::json!({"kind": "integer", "value": priority})
+            );
+            let edge: (String, String, String) = db
+                .query_row(
+                    "SELECT type_id, source_id, target_id FROM relations
+                     WHERE document = ?1 AND id = 'REL'",
+                    [name],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(
+                edge,
+                ("TRACE".into(), "REQ".into(), format!("TARGET-{name}"))
+            );
+        }
+    }
+
+    fs::write(dir.path().join("first/document.toml"), HEADER).unwrap();
+    fs::write(
+        &policy,
+        "reqif.report({severity = 'error', rule = 'test', message = 'block the index'})",
+    )
+    .unwrap();
+    failure(&cli(dir.path(), &args), "Lua policy validation failed");
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    fs::write(policy, "").unwrap();
+    success(&cli(dir.path(), &args));
+    let db =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let (documents, objects, relations): (i64, i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM documents), (SELECT count(*) FROM objects),
+                    (SELECT count(*) FROM relations WHERE document = 'second')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((documents, objects, relations), (2, 2, 1));
+}
+
+#[test]
+fn index_saves_rust_declaration_and_implementation_source_positions() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("coverage.sqlite");
+    let result = cli(
+        &workspace,
+        &[
+            "--package",
+            "reqif-coverage-demo",
+            "index",
+            "--output",
+            path.to_str().unwrap(),
+        ],
+    );
+    assert!(success(&result).contains("Indexed 1 document(s)"));
+
+    let db =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let source_path = workspace.join("examples/coverage-demo/src/lib.rs");
+    let source = fs::read_to_string(&source_path).unwrap();
+    let declaration_id = source.find("/// id = \"SWRS-DEMO-ADD\"").unwrap();
+    let declaration = source[..declaration_id].rfind("```reqif-spec").unwrap();
+    let implementation = source.find("#[implements(\"SWRS-DEMO-ADD\")]").unwrap();
+    for (id, offset, locator) in [
+        ("SWRS-DEMO-ADD", declaration, "reqif-rust:addition::Adder"),
+        (
+            "IMPL-FN-ADD",
+            implementation,
+            "reqif-rust:addition::Adder::add",
+        ),
+    ] {
+        let (path, start, line, column, alternative_id): (String, i64, i64, i64, String) = db
+            .query_row(
+                "SELECT source_path, byte_start, source_line, source_column, alternative_id
+                 FROM objects WHERE document = 'reqif-coverage-demo' AND id = ?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        let before = &source[..offset];
+        assert_eq!(Path::new(&path), source_path, "{id}");
+        assert_eq!(usize::try_from(start).unwrap(), offset, "{id}");
+        assert_eq!(
+            usize::try_from(line).unwrap(),
+            before.bytes().filter(|&b| b == b'\n').count() + 1,
+            "{id}"
+        );
+        assert_eq!(
+            usize::try_from(column).unwrap(),
+            before.rsplit('\n').next().unwrap().chars().count() + 1,
+            "{id}"
+        );
+        assert_eq!(alternative_id, locator, "{id}");
+    }
+    let source_id: String = db
+        .query_row(
+            "SELECT source_id FROM relations
+             WHERE document = 'reqif-coverage-demo'
+               AND type_id = 'TYPE-DEMO-IMPLEMENTS' AND target_id = 'SWRS-DEMO-ADD'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(source_id, "IMPL-FN-ADD");
+    let query = |args: &[&str]| {
+        cli(
+            dir.path(),
+            &[&["query", "--index", "coverage.sqlite"][..], args].concat(),
+        )
+    };
+    let request = [
+        "neighbors",
+        "SWRS-DEMO-ADD",
+        "--direction",
+        "incoming",
+        "--relation-type",
+        "TYPE-DEMO-IMPLEMENTS",
+        "--object-type",
+        "TYPE-DEMO-IMPLEMENTATION",
+    ];
+    let bytes = success(&query(&request));
+    assert_eq!(bytes, success(&query(&request)));
+    let result: serde_json::Value = serde_json::from_str(&bytes).unwrap();
+    assert_eq!(result["object"]["id"], "SWRS-DEMO-ADD");
+    let links = result["neighbors"].as_array().unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["object"]["id"], "IMPL-FN-ADD");
+    assert_eq!(links[0]["relation"]["type_id"], "TYPE-DEMO-IMPLEMENTS");
+    assert_eq!(links[0]["relation"]["target_id"], "SWRS-DEMO-ADD");
+    assert_ne!(
+        result["object"]["source"]["line"],
+        links[0]["object"]["source"]["line"]
+    );
+    assert_eq!(
+        links[0]["object"]["source"]["path"],
+        source_path.to_str().unwrap()
+    );
+    for (index, replacement) in [(3, "outgoing"), (5, "NONEXISTENT"), (7, "TYPE-DEMO-TEST")] {
+        let mut filtered = request;
+        filtered[index] = replacement;
+        let result: serde_json::Value = serde_json::from_str(&success(&query(&filtered))).unwrap();
+        assert_eq!(result["neighbors"], serde_json::json!([]));
+    }
+    let first: serde_json::Value = serde_json::from_str(&success(&query(&[
+        "objects",
+        "--type",
+        "TYPE-DEMO-REQUIREMENT",
+        "--limit",
+        "1",
+    ])))
+    .unwrap();
+    assert_eq!(first["objects"].as_array().unwrap().len(), 1);
+    assert_eq!(first["complete"], false);
+    drop(db);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.pragma_update(None, "user_version", 99).unwrap();
+    failure(
+        &query(&["get", "SWRS-DEMO-ADD"]),
+        "unsupported ReqIF index schema 99",
+    );
+}
+
+#[test]
+fn index_impact_chooses_shortest_paths_and_reports_only_incomplete_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("graph.toml"),
+        r#"
+[reqif]
+spec-object-type = [{id = "ITEM"}]
+spec-relation-type = [{id = "TRACE"}, {id = "OTHER"}]
+spec-object = [{id = "A", type = "ITEM"}, {id = "B", type = "ITEM"},
+               {id = "C", type = "ITEM"}, {id = "D", type = "ITEM"},
+               {id = "E", type = "ITEM"}, {id = "F", type = "ITEM"}]
+spec-relation = [
+    {id = "R02", type = "TRACE", source = "A", target = "C"},
+    {id = "R01", type = "TRACE", source = "A", target = "B"},
+    {id = "R03", type = "TRACE", source = "A", target = "B"},
+    {id = "R04", type = "TRACE", source = "B", target = "D"},
+    {id = "R05", type = "TRACE", source = "C", target = "D"},
+    {id = "R06", type = "TRACE", source = "D", target = "A"},
+    {id = "R07", type = "TRACE", source = "D", target = "E"},
+    {id = "R08", type = "OTHER", source = "B", target = "F"},
+]
+"#,
+    )
+    .unwrap();
+    success(&cli(
+        dir.path(),
+        &["index", "--input", "graph.toml", "--output", "graph.sqlite"],
+    ));
+    let trace = |direction, extra: &[&str]| {
+        let args = [
+            "query",
+            "--index",
+            "graph.sqlite",
+            "impact",
+            "A",
+            "--direction",
+            direction,
+            "--relation-type",
+            "TRACE",
+        ];
+        serde_json::from_str::<serde_json::Value>(&success(&cli(
+            dir.path(),
+            &[&args[..], extra].concat(),
+        )))
+        .unwrap()
+    };
+    let ids = |result: &serde_json::Value| {
+        result["affected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| record["object"]["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let exact = trace("outgoing", &["--max-depth", "3", "--limit", "4"]);
+    assert_eq!(ids(&exact), ["B", "C", "D", "E"]);
+    assert_eq!(exact["complete"], true);
+    assert!(exact["truncated_by"].is_null());
+    assert_eq!(
+        exact["affected"][2]["path"],
+        serde_json::json!([
+            {"id": "R01", "type_id": "TRACE", "source_id": "A", "target_id": "B"},
+            {"id": "R04", "type_id": "TRACE", "source_id": "B", "target_id": "D"},
+        ])
+    );
+    assert_eq!(trace("outgoing", &[]), exact);
+    assert_eq!(ids(&trace("incoming", &[])), ["D", "B", "C"]);
+    assert_eq!(
+        ids(&trace("outgoing", &["--relation-type", "OTHER"])),
+        ["B", "C", "D", "F", "E"]
+    );
+    let depth = trace("outgoing", &["--max-depth", "1"]);
+    assert_eq!(ids(&depth), ["B", "C"]);
+    assert_eq!(depth["complete"], false);
+    assert_eq!(depth["truncated_by"], "depth");
+    let count = trace("outgoing", &["--limit", "1"]);
+    assert_eq!(ids(&count), ["B"]);
+    assert_eq!(count["complete"], false);
+    assert_eq!(count["truncated_by"], "results");
+}
+
+#[test]
 fn multi_root_export_preserves_outputs_on_later_serialization_error() {
     let dir = multi_root_export_project();
     let second_input = dir.path().join("second/document.toml");
