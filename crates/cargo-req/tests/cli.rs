@@ -305,6 +305,7 @@ fn s_core_demo_enforces_its_policy_only_for_its_root() {
         "requirements.toml",
         "generated/profile.toml",
         "generated/policy.json",
+        "generated/rules.toml",
         "policy.lua",
         "src/lib.rs",
     ] {
@@ -313,7 +314,16 @@ fn s_core_demo_enforces_its_policy_only_for_its_root() {
     fs::write(root.join("other/src/lib.rs"), "").unwrap();
     fs::write(root.join("other/document.toml"), HEADER).unwrap();
     let check = ["--package", "score", "check"];
-    assert!(success(&cli(root, &check)).contains("1 Lua policy script(s)"));
+    let lua = [
+        "--package",
+        "score",
+        "lua",
+        "score/policy.lua",
+        "--data",
+        "score/generated/policy.json",
+    ];
+    assert!(success(&cli(root, &check)).contains("1 declarative policy file(s)"));
+    success(&cli(root, &lua));
 
     let source = score.join("src/lib.rs");
     let original = fs::read_to_string(&source).unwrap();
@@ -323,12 +333,16 @@ fn s_core_demo_enforces_its_policy_only_for_its_root() {
     )
     .unwrap();
     let output = cli(root, &check);
-    failure(&output, "Lua policy validation failed");
+    failure(&output, "declarative policy validation failed");
+    failure(
+        &cli(root, &lua),
+        "error[s-core.option.safety] tool_req__resource_loader",
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.lines().any(|line| {
             line.contains(&format!("{}:", source.display()))
-                && line.contains("error[s-core.option.safety] tool_req__resource_loader")
+                && line.contains("error[s-core.option.safety.tool_req] tool_req__resource_loader")
                 && line.contains("^(QM|ASIL_B)$")
         }),
         "{stderr}"
@@ -341,15 +355,16 @@ fn s_core_demo_enforces_its_policy_only_for_its_root() {
     policy["graph_checks"]["workproduct_aspice_40"]["unexpected"] = true.into();
     fs::write(&data, serde_json::to_vec(&policy).unwrap()).unwrap();
     failure(
-        &cli(root, &check),
+        &cli(root, &lua),
         "S-Core policy configuration: graph_checks.workproduct_aspice_40: unsupported field unexpected",
     );
     policy["graph_checks"] = serde_json::json!([]);
     fs::write(&data, serde_json::to_vec(&policy).unwrap()).unwrap();
     failure(
-        &cli(root, &check),
+        &cli(root, &lua),
         "S-Core policy configuration: graph_checks must be an object",
     );
+    success(&cli(root, &check));
 }
 
 #[test]

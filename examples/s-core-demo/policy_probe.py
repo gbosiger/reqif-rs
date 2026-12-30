@@ -6,12 +6,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock
+from xml.etree import ElementTree
 
 DEMO = Path(__file__).resolve().parent
 OPTION_SECTIONS = ("mandatory_options", "optional_options")
@@ -364,13 +366,13 @@ def probe_wording(model, check_for_prohibited_words):
         }
 
 
-def parity_needs(model):
+def parity_needs(model, cases):
     """Build paired fixtures, including endpoints with mixed policy outcomes."""
     types = {entry["directive"]: entry for entry in model.needs_types}
     links = set(model.needs_links) | {"links", "parent_needs"}
     needs = []
 
-    def need(directive, name, **overrides):
+    def need(directive, suffix, /, **overrides):
         kind = types[directive]
         fields = {
             field: next(value for value in SAMPLES if re.match(pattern, value))
@@ -379,7 +381,7 @@ def parity_needs(model):
         }
         parts = id_sample(kind).split("__")
         # Preserve qualified ID prefixes (e.g. std_req__iso26262__).
-        parts[-1:] = ["fixture"] * (kind["parts"] - len(parts)) + [name]
+        parts[-1:] = ["fixture"] * (kind["parts"] - len(parts)) + [suffix]
         item = {
             **dict.fromkeys(links, ()),
             **fields,
@@ -436,11 +438,55 @@ def parity_needs(model):
         need(source_type, f"empty_{index}", **fields)
         need(source_type, f"passing_{index}", **fields, **{relation: good})
         need(source_type, f"failing_{index}", **fields, **{relation: [*good, bad]})
+
+    # Carry the effective inventory through the CLI as well as the upstream
+    # unit probes. Version is an integer in the generated ReqIF profile.
+    endpoints = {id_sample(kind): kind["directive"] for kind in types.values()}
+    endpoints["not_a_need_id"] = "feat"
+    used_endpoints = set()
+    for index, case in enumerate(cases):
+        operation = case["operation"]
+        if operation not in {"pattern", "id-part-count", "linked-id-pattern"}:
+            continue
+        directive = case["directive"]
+        name = f"parity_{index}"
+        if operation == "id-part-count":
+            item = need(directive, name)
+            item["id"] += "__extra"
+        elif operation == "linked-id-pattern":
+            field = case["field"]
+            good = case["valid_sample"]
+            # The upstream sentinel starts with punctuation; use the same
+            # nonmatching text without it to satisfy ReqIF's NCName syntax.
+            bad = case["invalid_sample"].removeprefix("!")
+            used_endpoints.update((good, bad))
+            need(directive, name, **{field: [good]})
+            need(directive, name + "_mixed", **{field: [good, bad]})
+            need(directive, name + "_empty")
+        else:
+            field = case["field"]
+            if field == "id":
+                need(directive, name)
+                item = need(directive, name + "_bad")
+                item["id"] = "invalid_" + item["id"]
+                continue
+            good, bad, empty = case["valid_sample"], case["invalid_sample"], ""
+            if field == "version":
+                # The profile admits only nonnegative integers; none of those
+                # fail the digit pattern, but zero tests S-Core's missing mode.
+                good, bad, empty = 1, None, 0
+            need(directive, name, **{field: good})
+            need(directive, name + "_absent").pop(field, None)
+            need(directive, name + "_empty", **{field: empty})
+            if bad is not None:
+                need(directive, name + "_bad", **{field: bad})
+    for identifier in sorted(used_endpoints):
+        need(endpoints[identifier], "link_target", id=identifier)
     return needs, links
 
 
-def project_parity(cargo_req, model):
-    """Compare project diagnostics with pinned callbacks on the same fixtures."""
+def upstream_violations(model, needs):
+    """Run only the pinned policy-file callbacks on an already assembled view."""
     from score_metamodel.checks.attributes_format import (
         check_for_prohibited_words,
         check_id_format,
@@ -448,26 +494,32 @@ def project_parity(cargo_req, model):
     from score_metamodel.checks.check_options import validate_links, validate_options
     from score_metamodel.checks.graph_checks import check_metamodel_graph
 
-    needs, links = parity_needs(model)
     config = SimpleNamespace(needs_types=model.needs_types)
     app = SimpleNamespace(config=config)
     types = {entry["directive"]: entry for entry in model.needs_types}
-    expected = Counter()
+    diagnostics = []
 
     def record(name, log):
         for call in log.mock_calls:
             rule = name
+            message = call.args[1] if call[0] == "warning_for_need" else call.args[2]
             if name in {"option", "link"}:
                 field = call.args[1]
                 if call[0] == "warning_for_need":
                     field = field.split("`")[1]
                 rule = f"{name}.{field}"
-            expected[rule, call.args[0]["id"]] += 1
+                if call[0] == "warning_for_link":
+                    message = f"linked identifier {message!r} does not meet {field!r}"
+            diagnostics.append(
+                {"rule": rule, "subject": call.args[0]["id"], "message": message}
+            )
         log.reset_mock()
 
     log = Mock()
     for need in needs:
-        kind = types[need["type"]]
+        kind = types.get(need["type"])
+        if kind is None:
+            continue
         validate_options(log, kind, need)
         record("option", log)
         validate_links(log, kind, need)
@@ -477,22 +529,29 @@ def project_parity(cargo_req, model):
     for check in model.prohibited_words_checks:
         config.prohibited_words_checks = [check]
         for need in needs:
-            check_for_prohibited_words(app, need, log)
+            if need["type"] in types:
+                check_for_prohibited_words(app, need, log)
         record(f"wording.{check.name}", log)
     for name, check in model.needs_graph_check.items():
         config.graph_checks = {name: check}
         check_metamodel_graph(app, NeedView(needs), log)
         record(f"graph.{name}", log)
+    return diagnostics
 
-    def model_id(prefix, name):
-        return prefix + name.replace("_", "-").upper()
+
+def project_parity(cargo_req, model, cases):
+    """Compare TOML and Lua reports with pinned Python on the same fixtures."""
+    needs, links = parity_needs(model, cases)
+    expected = Counter(
+        (item["rule"], item["subject"]) for item in upstream_violations(model, needs)
+    )
 
     objects, relations = [], []
     for need in needs:
         objects.append(
             {
                 "id": need["id"],
-                "type": model_id("SOT-SCORE-", need["type"]),
+                "type": "SOT-SCORE-" + need["type"].replace("_", "-").upper(),
                 "values": {
                     key: value
                     for key, value in need.items()
@@ -505,7 +564,7 @@ def project_parity(cargo_req, model):
                 relations.append(
                     {
                         "id": f"REL-{len(relations)}",
-                        "type": model_id("SRT-SCORE-", link),
+                        "type": "SRT-SCORE-" + link.replace("_", "-").upper(),
                         "source": need["id"],
                         "target": target,
                     }
@@ -516,38 +575,114 @@ def project_parity(cargo_req, model):
         (root / "Cargo.toml").write_text(
             "[workspace]\nmembers = []\n[workspace.metadata.req]\n"
             'files = ["profile.toml", "fixture.yaml"]\n'
-            'policies = [{script = "policy.lua", data = "policy.json"}]\n',
+            'policies = [{rules = "rules.toml"}]\n',
             encoding="utf-8",
         )
-        for path in ["generated/profile.toml", "generated/policy.json", "policy.lua"]:
+        for path in [
+            "generated/profile.toml",
+            "generated/policy.json",
+            "generated/rules.toml",
+            "policy.lua",
+        ]:
             shutil.copyfile(DEMO / path, root / Path(path).name)
-        fixture = {"reqif": {"spec-object": objects, "spec-relation": relations}}
-        (root / "fixture.yaml").write_text(
-            json.dumps(fixture, ensure_ascii=False), encoding="utf-8"
-        )
-        result = subprocess.run(
-            [str(cargo_req), "check"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-    actual = Counter()
-    for rule, subject in re.findall(
-        r"error\[s-core\.([^]]+)] ([^:\n]+):", result.stderr
-    ):
-        actual[rule, subject] += 1
-    if result.returncode != 1 or expected != actual:
-        raise AssertionError(
-            f"project parity (exit {result.returncode}): missing {expected - actual}; "
-            f"extra {actual - expected}\n{result.stdout}{result.stderr}"
-        )
+        # One inline mapping per object with a known UTF-8 byte range.
+        fixture = bytearray(b"reqif:\n  spec-object:\n")
+        spans = {}
+        for obj in objects:
+            fixture.extend(b"    - ")
+            start = len(fixture)
+            fixture.extend(json.dumps(obj, ensure_ascii=False).encode())
+            spans[obj["id"]] = (start, len(fixture))
+            fixture.extend(b"\n")
+        fixture.extend(b"  spec-relation:\n")
+        for relation in relations:
+            fixture.extend(b"    - " + json.dumps(relation).encode() + b"\n")
+        (root / "fixture.yaml").write_bytes(fixture)
+        for backend, command in (
+            ("TOML", ["check"]),
+            ("Lua", ["lua", "policy.lua", "--data", "policy.json"]),
+        ):
+            result = subprocess.run(
+                [str(cargo_req), *command],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            actual = Counter()
+            for line in result.stderr.splitlines():
+                if "error[s-core." not in line:
+                    continue
+                diagnostic = re.search(
+                    r"fixture\.yaml:(\d+)\.\.(\d+): error\[s-core\.([^]]+)] ([^:]+):",
+                    line,
+                )
+                if not diagnostic:
+                    raise AssertionError(f"{backend}: missing source span: {line}")
+                start, end, rule, subject = diagnostic.groups()
+                if (int(start), int(end)) != spans[subject]:
+                    raise AssertionError(
+                        f"{backend}: source span {start}..{end} for {subject!r} "
+                        f"does not match {spans[subject]}"
+                    )
+                if backend == "TOML":
+                    if rule.startswith(("option.", "link.")):
+                        rule = ".".join(rule.split(".")[:2])
+                    elif rule.startswith("id-parts."):
+                        rule = "id-parts"
+                actual[rule, subject] += 1
+            if result.returncode != 1 or expected != actual:
+                raise AssertionError(
+                    f"{backend} project parity (exit {result.returncode}): missing {expected - actual}; "
+                    f"extra {actual - expected}\n{result.stdout}{result.stderr}"
+                )
     return {
         "objects": len(objects),
         "relations": len(relations),
-        "matched_violations": sum(actual.values()),
+        "matched_violations_per_backend": sum(expected.values()),
+        "backends": ["TOML", "Lua", "Python"],
     }
+
+
+def reqif_needs(file, model):
+    """Project a ReqIF exchange document exported from the S-Core profile."""
+    profile = tomllib.loads(
+        (DEMO / "generated/profile.toml").read_text(encoding="utf-8")
+    )["reqif"]
+    fields = {item["id"]: item["key"] for item in profile["attribute-definition"]}
+    directives = {
+        binding["type"]: name for name, binding in profile["declarations"].items()
+    }
+    relation_types = {
+        item["id"]: item["long_name"] for item in profile["spec-relation-type"]
+    }
+    links = set(model.needs_links) | set(relation_types.values())
+    document = ElementTree.parse(file)
+    needs = {}
+
+    def reference(node, role):
+        return node.find(f"{{*}}{role}")[0].text
+
+    for node in document.findall(".//{*}SPEC-OBJECT"):
+        identifier = node.attrib["IDENTIFIER"]
+        directive = directives.get(reference(node, "TYPE"))
+        need = {link: [] for link in links}
+        need.update(id=identifier, type=directive)
+        if directive is not None:
+            for value in node.findall("{*}VALUES/*"):
+                definition = reference(value, "DEFINITION")
+                text = value.attrib["THE-VALUE"]
+                if value.tag.endswith("}ATTRIBUTE-VALUE-INTEGER"):
+                    text = int(text)
+                need[fields[definition]] = text
+        needs[identifier] = need
+    for relation in document.findall(".//{*}SPEC-RELATION"):
+        link = relation_types.get(reference(relation, "TYPE"))
+        if link is not None:
+            needs[reference(relation, "SOURCE")][link].append(
+                reference(relation, "TARGET")
+            )
+    return list(needs.values())
 
 
 def main():
@@ -559,6 +694,11 @@ def main():
         "--cargo-req",
         type=Path,
         help="also compare real CLI results with the callbacks",
+    )
+    parser.add_argument(
+        "--reqif",
+        type=Path,
+        help="also validate an exported S-Core ReqIF document using Python",
     )
     args = parser.parse_args()
     upstream = args.upstream.resolve()
@@ -601,8 +741,16 @@ def main():
         "results": results,
     }
     if args.cargo_req:
-        report["project_parity"] = project_parity(args.cargo_req.resolve(), model)
+        report["project_parity"] = project_parity(
+            args.cargo_req.resolve(), model, results
+        )
+    violations = []
+    if args.reqif:
+        violations = upstream_violations(model, reqif_needs(args.reqif, model))
+        report["document_violations"] = violations
     print(json.dumps(report, indent=2))
+    if violations:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

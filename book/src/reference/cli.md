@@ -38,7 +38,8 @@ may already have been updated.
 and Lua policies. Policy errors and Lua execution failures stop the command; warnings do not. Policies
 run before writing XML or publishing an index. Use
 `cargo req --package NAME lua SCRIPT` to load and join a document, skip metadata
-policies, and run one explicit script with `print` enabled.
+policies, and run one explicit script with `print` enabled. Add `--data FILE`
+to pass a JSON file to that script as `reqif.data`.
 
 Multi-root export requires an existing output directory and writes one
 `<package>.reqif` file per root. Multiple roots cannot be exported to stdout.

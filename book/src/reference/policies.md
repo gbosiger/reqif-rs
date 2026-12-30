@@ -153,5 +153,6 @@ loading and joining: the two checks took a median **15.34 ms** against the
 Use declarative rules for explicit values, typed link counts, and endpoint
 predicates. Use a configured [Lua policy](lua.md) for checks that compare fields
 on different objects or attach custom evidence. Use `cargo req lua
-SCRIPT` for ad hoc reports. The S-Core demo is a working example of a
-project-owned policy with more specialized rule forms.
+SCRIPT` for ad hoc reports. The [S-Core demo](../examples/s-core-demo.md)
+shows the same generic rule forms applied to a complete pinned policy, with
+Lua and Python available for comparison.
