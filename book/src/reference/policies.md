@@ -88,3 +88,11 @@ open a snapshot or read source files. The `tools/bench-source-store/README.md`
 benchmark records explicit field and link-count evaluation separately from
 loading and joining: the two checks took a median **15.34 ms** against the
 19,000-object mixed-format fixture, excluding parsing, loading and join.
+
+## When to use Lua
+
+Use declarative rules for explicit values and typed link counts. Use a configured
+[Lua policy](lua.md) for checks that compare fields on different objects, require
+each endpoint to pass a condition, or attach custom evidence. Use `cargo req lua
+SCRIPT` for ad hoc reports. The S-Core demo is a working example of a
+project-owned policy with more specialized rule forms.
