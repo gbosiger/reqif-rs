@@ -581,7 +581,9 @@ Keep custom checks and output adapters separate from loading. `cargo req index`
 exports a rebuildable SQLite snapshot after the same joins and policies as
 `check`. It preserves independent document scopes, typed relation endpoints, and
 original source locations. The snapshot is a local query index; the validated
-heap store remains the model authority. Lua policy is a post-join read-only layer,
+heap store remains the model authority. Use the `reqif-query` skill to look up
+requirements, open their evidence, or follow bounded typed paths with
+`cargo req query`. Lua policy is a post-join read-only layer,
 not a loader or mutable adapter.
 Measure concurrency and memory
 costs before adding interning or alternative storage; bounded workers do not bound
