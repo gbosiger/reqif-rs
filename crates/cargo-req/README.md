@@ -28,7 +28,8 @@ ReqIF fences and does not render prose. Marker-free Markdown is omitted. The
 `sources = true` metadata option scans Rust only, so YAML and Markdown must be
 listed in `files`. After core model validation, `check`, `export`, and `index` run
 metadata-configured policies. The `lua` subcommand skips those policies and
-runs one explicit script for ad hoc queries. Project tests remain separate. File
+runs one explicit script for ad hoc queries; `--data FILE` supplies optional
+JSON data to that script. Project tests remain separate. File
 export rejects output paths that alias an input or policy and writes and flushes
 all temporary XML files before replacing any outputs. Each replacement is atomic;
 if a later replacement fails, earlier files may already have been updated.

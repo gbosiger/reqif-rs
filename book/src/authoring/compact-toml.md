@@ -77,7 +77,8 @@ max_length = 4096
 
 These are the only supported default keys. Without overrides, compact declarations
 use `1970-01-01T00:00:00Z`; generated headers use ID `DOC-REQIF`, title
-`Requirements`, ReqIF version `1.2`, and tool/source tool `cargo-reqif2`.
+`Requirements`, ReqIF version `1.2`, and `cargo-req` as both tool IDs.
+An explicit header supplies its own tool IDs.
 
 Omitted integer bounds are `i64::MIN` and `i64::MAX`. Real bounds use finite `f64`
 extremes and default to accuracy 16. Numeric constraints belong on datatypes.

@@ -4,12 +4,13 @@
 lang = "en"
 
 [reqif.header]
+# Existing document identity; the title and tool IDs use the current names.
 identifier = "DOC-CARGO-REQIF2"
 creation_time = "2026-09-07T00:00:00Z"
-reqif_tool_id = "cargo-reqif2"
+reqif_tool_id = "cargo-req"
 reqif_version = "1.2"
-source_tool_id = "cargo-reqif2"
-title = "cargo-reqif2 tooling requirements"
+source_tool_id = "cargo-req"
+title = "reqif-rs tooling requirements"
 
 [reqif.defaults]
 last_change = "2026-09-08T00:00:00Z"

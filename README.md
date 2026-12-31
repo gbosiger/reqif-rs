@@ -1,4 +1,4 @@
-# ReqIF Requirements Tooling
+# reqif-rs
 
 An early ReqIF 1.2 toolchain for authoring, validating, querying, and exchanging
 requirements in Rust projects. The supported workflow combines compact TOML or
@@ -44,9 +44,10 @@ mdbook serve --open
 - `reqif-yaml`: strict compact YAML input
 - `reqif-md`: YAML-backed declarations extracted from Markdown fences
 - `reqif-rust`: Rustdoc declarations and configured project annotations
+- `reqif-policy`: declarative TOML validation rules
 - `reqif-lua`: sandboxed read-only policy and query scripts
 - `reqif-xml`: ReqIF XML input and output
-- `cargo-req`: Cargo discovery, validation, Lua policy, and XML export
+- `cargo-req`: CLI for discovery, validation, policy, XML export, and SQLite indexing and queries
 
 ## Development
 

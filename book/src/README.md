@@ -1,4 +1,4 @@
-# cargo-reqif2
+# reqif-rs
 
 ## Requirements That Can Travel
 
@@ -20,9 +20,10 @@ might define requirement attributes for status, priority, verification method, a
 owner, while another uses different fields. The exchanged document preserves those
 definitions together with their values and relationships.
 
-## What cargo-reqif2 Offers
+## What reqif-rs Offers
 
-`cargo-reqif2` is an early ReqIF 1.2 toolchain for Rust projects. It lets projects:
+`reqif-rs` is an early ReqIF 1.2 toolchain for Rust projects. Its command-line
+tool is the `cargo-req` binary, normally invoked as `cargo req`. It lets projects:
 
 - Define custom requirement datatypes, attributes, object types, and relation types.
 - Author shared model configuration and requirements in compact TOML or YAML.
@@ -35,8 +36,8 @@ definitions together with their values and relationships.
 - Preserve source locations so exchanged records can be traced back to their
   authored TOML, YAML, Markdown, or Rust declarations.
 - Import and export ReqIF XML for exchange across tools, products, and teams.
-- Query the validated model and apply project-specific policy separately from core
-  format validation.
+- Apply project-specific TOML or Lua policies after core validation and query a
+  local SQLite snapshot of the validated model.
 
 The toolchain loads a deliberately limited, validated ReqIF profile from compact
 TOML or YAML, structural TOML, declarations in Markdown or Rust documentation, and
@@ -45,14 +46,14 @@ validation path.
 
 ## Workspace Components
 
-The workspace contains four main layers:
-
 - `reqif-core` owns the schema, resource builder, validation, and read-only store.
 - `reqif-toml`, `reqif-yaml`, `reqif-md`, `reqif-rust`, and `reqif-xml` translate
   source formats into core data.
-- `reqif-lua` runs sandboxed read-only policy over validated documents.
-- `cargo-req` discovers resources, runs validation and policy, and exports ReqIF XML.
-- The generic and coverage demos exercise the supported authoring workflows.
+- `reqif-policy` evaluates declarative TOML rules over validated documents.
+- `reqif-lua` runs sandboxed read-only policy and query scripts.
+- `cargo-req` discovers resources, runs validation and policy, exports ReqIF XML,
+  and builds and queries SQLite indexes.
+- The [examples](examples/README.md) cover authoring, validation, and policy.
 
 The project does not claim complete ReqIF or XSD conformance. Unsupported content
 is rejected rather than silently discarded.

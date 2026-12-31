@@ -1,7 +1,7 @@
 [reqif.header]
 identifier = "DOC-COVERAGE-DEMO"
 creation_time = "2026-09-08T00:00:00Z"
-reqif_tool_id = "cargo-reqif2"
+reqif_tool_id = "cargo-req"
 reqif_version = "1.2"
-source_tool_id = "cargo-reqif2"
+source_tool_id = "cargo-req"
 title = "Coverage demo"

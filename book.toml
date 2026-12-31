@@ -1,7 +1,7 @@
 [book]
-title = "cargo-reqif2"
+title = "reqif-rs"
 description = "Authoring, validating, and exchanging ReqIF requirements with Rust"
-authors = ["cargo-reqif2 contributors"]
+authors = ["reqif-rs contributors"]
 language = "en"
 src = "book/src"
 

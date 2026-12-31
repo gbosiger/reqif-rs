@@ -20,7 +20,7 @@ lang = "en"
 identifier = "DOC-001"
 creation_time = "2026-07-31T12:00:00Z"
 repository_id = "requirements-repository"
-reqif_tool_id = "cargo-reqif2"
+reqif_tool_id = "cargo-req"
 reqif_version = "1.2"
 source_tool_id = "example-authoring-tool"
 title = "Example System Requirements"
@@ -348,6 +348,7 @@ are specification ID, child index, and object ID. Source line/column changes aff
 source locators, not Rust locators or generated identity; trace IDs remain
 caller-source-path dependent.
 Previously exported experimental generated IDs change with this algorithm.
+The domain string is retained for identity compatibility.
 
 Compact defaults are deterministic: omitted `last_change` and generated header
 `creation_time` use `1970-01-01T00:00:00Z`, never the current time.
@@ -355,7 +356,7 @@ Compact defaults are deterministic: omitted `last_change` and generated header
 `title`, and `max_length`. Dates must be RFC3339 strings or TOML datetime literals.
 `identifier`/`title` customize the generated header, not declarations. If no
 resource supplies an explicit header, a compact batch generates one with ID
-`DOC-REQIF`, title `Requirements`, version `1.2`, and tool/source tool `cargo-reqif2`.
+`DOC-REQIF`, title `Requirements`, version `1.2`, and tool/source tool `cargo-req`.
 An explicit header suppresses generation; multiple explicit headers fail. Equal
 defaults merge across resources; conflicts fail, and explicit declaration fields
 win. Compact defaults do not fill missing required fields in legacy input.

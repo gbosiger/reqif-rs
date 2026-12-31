@@ -32,6 +32,8 @@ cargo install --locked --git https://github.com/gbosiger/reqif-rs.git --tag v0.1
 
 If the repository requires authentication, configure Git credentials first.
 Set `CARGO_NET_GIT_FETCH_WITH_CLI=true` to have Cargo use your Git CLI setup.
+The book describes the current checkout; use a checkout build for commands
+and policy features added after the tag.
 
 ## A Minimal Document
 

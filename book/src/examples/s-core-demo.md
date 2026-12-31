@@ -34,6 +34,6 @@ cargo run -p cargo-req -- --package reqif-s-core-demo \
   lua examples/s-core-demo/policy.lua --data examples/s-core-demo/generated/policy.json
 ```
 
-The demo README describes independent Python validation of an exported
-document and the paired tests comparing TOML, Lua, and the pinned upstream
-evaluator.
+The [demo README](https://github.com/gbosiger/reqif-rs/blob/master/examples/s-core-demo/README.md#probe-the-upstream-policy)
+shows how to validate an exported document with the pinned Python evaluator
+and how to compare TOML, Lua, and Python on the same fixtures.
