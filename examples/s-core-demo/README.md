@@ -17,30 +17,44 @@ Validate the assembled ReqIF document with:
 cargo run -p cargo-req -- --package reqif-s-core-demo check
 ```
 
-The demo opts into `policy.lua` with `generated/policy.json` as its rule data
-in `[package.metadata.req]`. After the ReqIF document joins, `check` and
-`export` enforce the pinned required and optional fields, ID patterns and
+The demo configures [`generated/rules.toml`](generated/rules.toml) in
+`[package.metadata.req]`. Its rules use the same
+[TOML policy engine](../../book/src/reference/policies.md) as any other project.
+After the ReqIF document joins, `check`, `export`, and `index` enforce the
+pinned required and optional fields, ID patterns and
 part counts, linked-ID patterns, graph predicates, and wording checks. A
 violation fails validation with the rule, subject identifier, and source
 location. For example, changing `tool_req__resource_loader` to
-`safety = "UNRECOGNIZED"` fails `s-core.option.safety`. Each selected root
+`safety = "UNRECOGNIZED"` fails `s-core.option.safety.tool_req`. Each selected root
 runs the policies of its own assembled document.
 
-The adapter checks linked **IDs** as the pinned upstream does. It projects
-no outgoing relations to an empty Sphinx-Needs link list; unresolved ReqIF
-references fail join before policy execution. The adapter implements the
-pinned rule forms and rejects unsupported configuration entries. Standalone
-upstream checks outside the policy file, such as the hard-coded ID length
-limit, are outside this demo.
+The generator translates all 331 authored policy entries into 525 effective
+cases and emits 22 companion counts for required links. Checks on linked **IDs**
+remain separate from counting links. Graph predicates check each endpoint.
+No outgoing relations means an empty link list; unresolved references fail
+join. Standalone checks outside the pinned policy file, such as the hard-coded
+ID length limit, are outside this demo.
+
+Run the Lua policy independently on the same project:
+
+```sh
+cargo run -p cargo-req -- --package reqif-s-core-demo \
+  lua examples/s-core-demo/policy.lua --data examples/s-core-demo/generated/policy.json
+```
+
+For automatic Lua validation instead of TOML, set
+`policies = [{ script = "policy.lua", data = "generated/policy.json" }]`
+in the demo manifest. Both paths are relative to that manifest.
 
 ## Probe the upstream policy
 
 `policy_probe.py` runs the pinned upstream field, ID-part, link, graph, and
 wording callbacks against small fixtures and writes a per-rule JSON report.
 It accounts for 331 authored policy entries in `generated/policy.json` and
-525 effective cases. The probe can also compare upstream violations with
-the configured `cargo req check` on the same fixtures, without building a
-Sphinx project.
+525 effective cases. The probe can also compare the rule, subject, and
+number of violations from all three evaluators on the same ReqIF fixtures,
+without building a Sphinx project. It checks that both CLI paths report
+the original byte range of each subject in the YAML source.
 
 From the ReqIF workspace root, prepare an isolated environment:
 
@@ -73,4 +87,21 @@ PYTHONPATH="$scratch/imports" "$scratch/venv/bin/python" \
   examples/s-core-demo/policy_probe.py "$scratch/docs-as-code-$pin" \
   --cargo-req "${CARGO_TARGET_DIR:-target}/debug/cargo-req" \
   > "$scratch/cli-parity-report.json"
+```
+
+To validate an exported S-Core document independently through the pinned
+Python evaluator, give the probe `--reqif FILE`. It records the document's
+violations by rule and subject and exits unsuccessfully if there are any.
+For a document that may violate policy, use explicit inputs to do a
+structural export for comparison:
+
+```sh
+cargo run -p cargo-req -- export --output "$scratch/score.reqif" \
+  --input examples/s-core-demo/document.toml \
+  --input examples/s-core-demo/generated/profile.toml \
+  --input examples/s-core-demo/requirements.toml \
+  --input examples/s-core-demo/src/lib.rs
+PYTHONPATH="$scratch/imports" "$scratch/venv/bin/python" \
+  examples/s-core-demo/policy_probe.py "$scratch/docs-as-code-$pin" \
+  --reqif "$scratch/score.reqif"
 ```

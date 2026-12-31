@@ -22,11 +22,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             fs::write(output.join("profile.toml"), generated.profile)?;
             fs::write(output.join("macros.rs"), generated.macros)?;
             fs::write(output.join("policy.json"), generated.policy)?;
+            fs::write(output.join("rules.toml"), generated.rules)?;
         }
         "check" => {
             check(output.join("profile.toml"), &generated.profile)?;
             check(output.join("macros.rs"), &generated.macros)?;
             check(output.join("policy.json"), &generated.policy)?;
+            check(output.join("rules.toml"), &generated.rules)?;
         }
         _ => return Err(usage(&format!("unknown command {command:?}")).into()),
     }

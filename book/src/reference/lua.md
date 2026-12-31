@@ -26,6 +26,8 @@ that script's VM; the script cannot read files directly. The JSON is available a
 `reqif.data`: objects and arrays are Lua tables, and JSON `null` is an opaque,
 non-`nil` value. `getmetatable(array)` returns `"json-array"` to distinguish
 arrays from objects. `reqif.data` is `nil` for a script without a configured file.
+An explicit `lua SCRIPT --data FILE` can supply the same JSON input using
+current-directory-relative paths. It still skips all metadata policies.
 
 ## API
 

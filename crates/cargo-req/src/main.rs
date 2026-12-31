@@ -64,6 +64,9 @@ enum Command {
     Lua {
         #[arg(value_name = "SCRIPT")]
         script: PathBuf,
+        /// Read JSON data into reqif.data for this script.
+        #[arg(long, value_name = "JSON")]
+        data: Option<PathBuf>,
     },
 }
 
@@ -908,9 +911,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     let mut lua_failed = false;
     let mut rules_failed = false;
     match &cli.command {
-        Command::Lua { script } => {
+        Command::Lua { script, data } => {
             for (store, _, _) in &stores {
-                lua_failed |= run_lua_policy(store, script, None, true)?;
+                lua_failed |= run_lua_policy(store, script, data.as_deref(), true)?;
             }
         }
         Command::Check | Command::Export | Command::Index => {
