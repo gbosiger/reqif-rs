@@ -1,20 +1,48 @@
 # reqif-rs
 
-An early ReqIF 1.2 toolchain for authoring, validating, querying, and exchanging
-requirements in Rust projects. The supported workflow combines compact TOML or
-YAML, declarations in Markdown or Rustdoc, and ReqIF XML behind the `cargo req`
-command.
+Keep requirements close to the design docs, code, and tests they describe.
+`reqif-rs` brings them together into a single document you can check, query, and
+share with other requirements tools.
+
+**What is ReqIF?** The Requirements Interchange Format is an open standard from
+the Object Management Group (OMG). It lets tools exchange requirement text
+together with stable IDs, custom fields such as priority or status, document
+hierarchy, and links between requirements and other items.
+
+## What you can do with `cargo req`
+
+1. **Define what you want to track.** Create *SpecObjects* (individual records
+   such as requirements or verification evidence), give them types with custom
+   fields, organize them into specifications, and connect them with typed links.
+2. **Collect requirements from different sources.** Use TOML or YAML for shared
+   definitions and requirements, embed declarations in Markdown design docs or
+   Rustdoc, and import existing ReqIF XML. List files explicitly or configure
+   Cargo to gather them from workspace packages and scan opted-in Rust sources.
+3. **Connect requirements to code and tests.** Map project attributes such as
+   `#[implements("REQ-001")]` to typed trace links. Build a local SQLite index to
+   look up a requirement, find where it was declared, and follow its links.
+4. **Check and share the result.** Validate field types and references, apply
+   project rules written in TOML or Lua, and export the assembled document as
+   ReqIF XML.
+
+## Try it
+
+From this checkout, run the coverage example. It combines types defined in TOML,
+requirements written in Rustdoc, and attributes that link those requirements to
+implementation and test code:
 
 ```sh
-cargo run -p cargo-req -- --package reqif-generic-demo check
+cargo run -p cargo-req -- --package reqif-coverage-demo check
 cargo run -p cargo-req -- \
   --package reqif-coverage-demo \
   export --format xml --output target/coverage-demo.reqif
 ```
 
-The validated profile is deliberately limited. Unsupported ReqIF content is
-rejected rather than silently discarded, and successful validation is not a claim
-of complete ReqIF or XSD conformance.
+Ready to write your own? [Start with a single requirement in TOML](book/src/getting-started.md#a-minimal-document).
+
+`reqif-rs` supports a [subset of ReqIF 1.2](book/src/reference/supported-profile.md).
+It rejects unsupported content, and validation does not establish full ReqIF or
+XSD conformance.
 
 ## Documentation
 
